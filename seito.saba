@@ -1,4 +1,4 @@
-# 📌 星燈（general）SabaLang版試作（v0.20.0追随）
+# 📌 星燈（general）SabaLang版試作（v0.21.0追随）
 # 💡 nightcalm 5体のうち星燈19コマンドを近似実装した試作です
 # 💡 本番nightcalm・実Discord・トークン・実ギルドIDには一切触れません。秘密情報は書きません
 # 💡 第15〜20段階へ追随済み: bot_permission、env許可リスト＋owner_env＋
@@ -8,8 +8,14 @@
 # 💡 状態で複数保持、招待追跡の実績集計、ブラックジャックの手札表示まで
 # 💡 既知の近似: 永続ボタンのラベルは固定のため、ロール表示名は本文の対応表で
 # 💡 示します。既存DB移行は対象外です（import-storeの手順はREADME参照）
+# 💡 v0.20.1〜v0.21.0追随: intent名対応表の修正でguild_members・
+# 💡 guild_invites等が実接続でも有効になり、2秒自動defer・期限切れ時の
+# 💡 送信先倒し・部品容量とID重複の検査が入りました。額縁生成
+# 💡 frame_imageは現行星燈に額縁コマンドが無いため使っていません
 bot "星燈" {
-  intents guilds, guild_members, guild_messages, guild_invites
+  # 💡 message_contentは/ticket closeの会話要約（fetch_messagesの本文）に必要です
+  # 💡 特権intentのため、実接続時は開発者ポータル側でも有効化してください
+  intents guilds, guild_members, guild_messages, message_content, guild_invites
   presence online watching "星燈"
   # 💡 Botオーナーは環境変数で指定します（未設定の間は/ownerを誰も実行できません）
   owner_env "NIGHTCALM_OWNER_IDS"
@@ -1423,6 +1429,8 @@ command profile {
 }
 
 # 📌 /ranking ゲームポイントランキング
+# 💡 集計が長引いても本体の2秒自動defer（v0.20.2）と期限切れ時の
+# 💡 送信先倒しで届くため、明示deferは書きません
 command ranking {
   description "ゲームポイントランキングを表示します"
   guild_only
@@ -1452,6 +1460,9 @@ command ai {
     max_length 500
   }
 
+  # 💡 本体の自動deferは非ephemeralの「考え中」のため、質問と回答を
+  # 💡 本人だけに見せる目的で明示のdefer ephemeralを残します
+  # 💡 （自動defer後に明示deferが来ても成功扱いになる修正済みです）
   defer ephemeral
   try {
     let model = env("NIGHTCALM_AI_MODEL", "local-model")
@@ -1464,7 +1475,7 @@ command ai {
     }
   } catch error {
     log error "ローカルAIへの接続に失敗しました: {error.message}"
-    followup ephemeral "🤖 ローカルAIへ接続できませんでした。llamaが起動しているか確認してください。"
+    followup ephemeral "🤖 ローカルAIへ接続できませんでした。llamaが起動しているか確認してください。（{error.message}）"
   }
 }
 

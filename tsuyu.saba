@@ -1,4 +1,4 @@
-# 📌 月結（tsuyu）試作：サイト連携通知Bot（SabaLang v0.20.0版nightcalm試作）
+# 📌 月結（tsuyu）試作：サイト連携通知Bot（SabaLang v0.21.0版nightcalm試作）
 # 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
 # 💡 許可・ブラックリストはenv overrideで星燈の/ownerから初期リストも変更できます
 # 💡 コマンドは持たず、サイトAPIポーリング通知とheartbeatだけを行います
@@ -7,6 +7,9 @@
 # 💡 （NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID）はenv許可リストで読みます。シークレットは
 # 💡 bearer_env経由です。実ホストはbot宣言のhttp allowにも合わせて差し替えてください
 # 💡 （環境変数だけでは許可先は広がりません）。未設定時は安全側に倒して送信しません
+# 💡 v0.20.1〜v0.21.0追随: 例外は日本語で捕捉できる形にそろい、
+# 💡 schedule側のtry/catchでerror.messageをそのまま記録できます。
+# 💡 intentはguild_joinとチャンネル解決に必要なguildsだけで足ります
 bot "tsuyu" {
   intents guilds
   presence online watching "サイトの更新"

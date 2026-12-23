@@ -1,10 +1,14 @@
-# 📌 影縫（backstage）試作：管理・裏方Bot（SabaLang v0.20.0版nightcalm試作）
+# 📌 影縫（backstage）試作：管理・裏方Bot（SabaLang v0.21.0版nightcalm試作）
 # 💡 本番nightcalm・実Discord・トークン・実ギルドIDには触れない試作です
 # 💡 設定はguild storeへ保存し、イベント側で実際に参照します
 # 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
 # 💡 許可・ブラックリストはenv override、ゲーム履歴は共有履歴で星燈と共有し、
 # 💡 ログ設定・スティッキー・VCロビーはstore辞書型で複数保持、スティッキーは
 # 💡 sendの戻り値でメッセージIDを保持、招待経由の参加・退出も記録します
+# 💡 v0.20.4でintent名対応表が修正され、guild_members・guild_invites・
+# 💡 guild_voice_states・message_contentが実接続でも有効になりました
+# 💡 （宣言名はDiscord API名のままで正しく、変更は不要でした）。
+# 💡 イベントハンドラ1件の失敗で後続が止まる問題も本体側で修正済みです
 bot "kagenui" {
   intents guilds, guild_members, guild_messages, message_content, guild_voice_states, guild_invites
   presence online watching "サーバーの裏側"

@@ -1,6 +1,6 @@
 # 🌙 SabaLang版「nightcalm」試作
 
-SabaLang v0.20.0 で、nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）をどこまで書けるか試した試作です。第15〜20段階の新機能へ追随済みです。
+SabaLang v0.21.0 で、nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）をどこまで書けるか試した試作です。第15〜20段階の新機能と、v0.20.1〜v0.21.0の実接続監査修正・額縁生成追加へ追随済みです（2026-12-24確認）。
 
 **本番置き換え用ではありません。** 本番の nightcalm には触れておらず、実Discord接続も未実施です。トークンは使っていません。秘密情報や実ギルドIDは書かず、プレースホルダと環境変数名だけを使っています（値は書きません）。
 
@@ -19,15 +19,24 @@ saba test .                  # 偽Discordでテスト（接続しません）
 
 | ファイル | Bot | 行数 | 内容 |
 |---|---|---:|---|
-| `seito.saba` | 星燈（general） | 2,100行 | 汎用Bot。19コマンド（サブコマンド込み35件）＋schedule 2件 |
-| `kagenui.saba` | 影縫（backstage） | 896行 | 管理・裏方Bot。11コマンド（サブコマンド込み20件）＋イベント自動化 |
-| `tsuyu.saba` | 月結（tsuyu） | 178行 | サイト連携通知Bot。コマンド0件、schedule 2件 |
-| `kotonoha.saba` | 言ノ葉（read_aloud_a） | 745行 | 読み上げBot（A）。8コマンド（サブコマンド込み16件） |
-| `tsumugikoto.saba` | 紡言（read_aloud_b） | 745行 | 読み上げBot（B）。言ノ葉と同一機能で、差分はbot名・表示名のみ |
+| `seito.saba` | 星燈（general） | 2,111行 | 汎用Bot。19コマンド（サブコマンド込み35件）＋schedule 2件 |
+| `kagenui.saba` | 影縫（backstage） | 900行 | 管理・裏方Bot。11コマンド（サブコマンド込み20件）＋イベント自動化 |
+| `tsuyu.saba` | 月結（tsuyu） | 181行 | サイト連携通知Bot。コマンド0件、schedule 2件 |
+| `kotonoha.saba` | 言ノ葉（read_aloud_a） | 761行 | 読み上げBot（A）。8コマンド（サブコマンド込み16件） |
+| `tsumugikoto.saba` | 紡言（read_aloud_b） | 761行 | 読み上げBot（B）。言ノ葉と同一機能で、差分はbot名・表示名のみ |
 | `*.test.json` | 各Bot | — | `saba test` 用の期待文字列 |
 | `MISSING_FEATURES.md` | — | — | 解消済み・残件・対象外と理由 |
 
 言ノ葉・紡言の共通部分は、import先ファイルが単体で検査・テスト対象になる懸念を避けるため、各ファイルへ複製しています。
+
+## v0.20.1〜v0.21.0への追随（実接続監査修正・額縁生成）
+
+- **intent名対応表（v0.20.4）**: 本体側でDiscord API名からdiscord.py属性名への対応が入り、`guild_members`・`guild_invites`・`guild_voice_states`・`message_content`等が実接続でも有効になりました。試作側の宣言名はもともと正しく、変更は不要でした。あわせて星燈は `/ticket close` の会話要約で `fetch_messages` の本文を読むため、不足していた特権intent `message_content` を追加しました（実接続時は開発者ポータル側でも有効化が必要です）。影縫・言ノ葉・紡言は宣言済み、月結は `guilds` だけで足ります。
+- **自動defer（v0.20.2・v0.20.4）**: 処理が2秒を超えると本体が自動でdeferし、応答期限切れ時はチャンネル送信（ephemeralはDM）へ倒します。星燈 `/ranking` 等は明示deferなしでこの経路に任せます。`/ai` は自動deferが非ephemeralの「考え中」のため、質問と回答を本人だけに見せる明示の `defer ephemeral` を残しています（自動defer後に明示deferが来ても成功扱いになる競合修正済みです）。
+- **例外の日本語化・捕捉可能化（v0.20.3・v0.20.4）**: Botフォルダへの書き込み失敗、ファイル読み込み、録音フォルダ作成、store破損が日本語の捕捉できるエラーになりました。言ノ葉・紡言の `/transcribe start`・`stop` をtry/catchで包み、失敗時は開始要求の状態を戻して理由（`error.message`）を案内します。星燈 `/ai`・言ノ葉／紡言の文字起こし失敗案内にも理由を添えます。
+- **部品容量・ID重複の検査（v0.20.4）**: 部品の行数容量とbutton/select間のID重複が検査で弾かれるようになりました。星燈のゲームパネル（13ボタン）・数字当て（9ボタン）・ロールパネル（5ボタン）は容量内で、`saba check` を通過します。招待発行ボタンIDの再利用は別メッセージ・同一ハンドラのため問題ありません。
+- **額縁生成 `frame_image`（v0.21.0）**: 素材なしで額縁を生成する組み込みが追加されましたが、現行nightcalm 5体に額縁・画像加工コマンドは無く、置き換え対象（`overlay_image` 等の使用箇所）もありません。現行コマンド集合から外れる新コマンドは追加せず、未使用であることを明記します。
+- **その他**: 部品なし送信・`overwrites`代入・mediaチャンネル作成・フォーラムタグ編集／削除・イベントハンドラ失敗の波及は本体側の修正で、試作側に該当する回避策はありませんでした（フォーラムはチケット記録の `create_forum_post` のみ使用）。録音ファイル削除操作はv0.21.0でも本体に無く、残件のままです。
 
 ## 新機能の使い方（第15〜20段階）
 
@@ -43,7 +52,7 @@ saba test .                  # 偽Discordでテスト（接続しません）
 - **運営役職判定の共有**: 星燈 `/staff-roles` の登録を共有storeへ入れ、影縫・言ノ葉・紡言の運営判定（サーバー設定変更・サーバー辞書変更・文字起こし開始／停止）にも同じ登録が効きます。サーバー管理権限保持者も従来どおり許可します。
 - **チケット記録の改善**: 開いた人・時刻を辞書で保持し、close時に直近の会話要約（最大20件）つきで記録先へ送ります。記録先がフォーラムならフォーラム投稿、それ以外は通常送信です。
 - **localhost HTTP**: 星燈 `/ai` は `http allow_local "127.0.0.1:8080"`（プレースホルダのポート）への `http_post` です。実ポートへ差し替えてください。dry-run／テストでは実通信しません。
-- **文字起こし実接続**: 言ノ葉・紡言 `/transcribe` は告知つき録音→停止後 `transcribe_file`→投稿先へ送信の形です。実接続は下記 `SABA_STT_*` の設定時だけで、試作では実接続していません。録音ファイルの削除操作は本体に無いため、`recordings/` の掃除は運用側に残ります。
+- **文字起こし実接続**: 言ノ葉・紡言 `/transcribe` は告知つき録音→停止後 `transcribe_file`→投稿先へ送信の形です。実接続は下記 `SABA_STT_*` の設定時だけで、試作では実接続していません。開始・停止の失敗はtry/catchで理由を案内し状態を戻します。録音ファイルの削除操作はv0.21.0でも本体に無いため、`recordings/` の掃除は運用側に残ります。
 
 ### 共有storeの起動方法
 
@@ -109,11 +118,11 @@ saba import-store seito.saba --from migrated.json --shared-store /var/lib/sabala
 
 - 実装済み: 各8コマンド。`/join`・`/leave`、`/say`（辞書適用後に `speak`、上限1000字・分割）、`/config`・`/guild-config`（show/set/reset、サーバー→個人の順に解決、speakerはinteger型）、`/dictionary`（add/remove/list、target先行、辞書型＋`replace_dict`）、`/speakers`（`tts_speakers` 実取得、未設定時は固定リストへ倒して明記）、`/transcribe`（start/stop/status、投稿先はtext_channel型。告知つき録音→`transcribe_file`→投稿先へ送信、実接続は `SABA_STT_*` 設定時）。メッセージ自動読み上げ（VC参加中かつ有効時のみ）と、VC空室時の自動退出も書いています。
 - サーバー設定変更・サーバー辞書変更・文字起こし開始／停止は、星燈 `/staff-roles` の登録を共有した運営役職判定です。
-- 録音ファイルは `keep_recording` で残るため掃除は運用側です（削除操作は本体にありません）。
+- 録音ファイルは `keep_recording` で残るため掃除は運用側です（削除操作はv0.21.0でも本体にありません）。開始・停止失敗時は理由を案内し、開始要求の状態を戻します。
 
 ## 検証
 
-実Discordへ接続せず、偽Discordで確認しました。
+実Discordへ接続せず、偽Discordで確認しました（SabaLang v0.21.0、2026-12-24）。本試作は実Discord未接続です（水無瀬組試作の実接続確認とは別で、本試作の5体は未確認です）。
 
 ```bash
 for f in seito kagenui tsuyu kotonoha tsumugikoto; do
@@ -137,4 +146,4 @@ saba run --dry-run kotonoha.saba --command join
 
 ## 残る不足
 
-旧P0と第18〜20段階で解消した項目は [MISSING_FEATURES.md](MISSING_FEATURES.md) の解消済みにまとめました。残る主なものは、録音ファイル削除操作の不在、サイトAPIの実ホスト差し替えと応答JSONの調整、実接続の未検証です。
+旧P0と第18〜20段階、v0.20.1〜v0.21.0で解消・確認した項目は [MISSING_FEATURES.md](MISSING_FEATURES.md) の解消済みにまとめました。残る主なものは、録音ファイル削除操作の不在（v0.21.0でも未追加）、サイトAPIの実ホスト差し替えと応答JSONの調整、実接続の未検証です。

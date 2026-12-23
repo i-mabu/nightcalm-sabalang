@@ -1,4 +1,4 @@
-# 📌 言ノ葉（read_aloud_a）のSabaLang版試作（v0.20.0追随）
+# 📌 言ノ葉（read_aloud_a）のSabaLang版試作（v0.21.0追随）
 # 💡 紡言（read_aloud_b）と同じ機能の読み上げBot 2台のうちの1台で、差分はbot名・表示名だけです
 # 💡 本番nightcalmとは無関係の試作です。トークンや実ギルドIDは書かず、接続先は環境変数で渡します
 # 💡 読み上げには SABA_TTS_URL（VOICEVOX互換API）か SABA_TTS_COMMAND の設定が必要です
@@ -6,7 +6,9 @@
 # 💡 ブラックリストはenv override、辞書はstore辞書型＋replace_dict、話者は
 # 💡 tts_speakers実取得、読み上げ上限はspeech宣言、運営役職判定は星燈と共有します
 # 💡 文字起こしはSABA_STT_URL等の設定でwhisperへ実接続します。録音ファイルの
-# 💡 削除操作は本体に無いため、recordings/の掃除は運用側に残ります
+# 💡 削除操作はv0.21.0でも本体に無いため、recordings/の掃除は運用側に残ります
+# 💡 v0.20.4で録音フォルダ作成等の失敗が日本語で捕捉できるようになったため、
+# 💡 /transcribeの開始・停止失敗をtry/catchで案内し、状態を戻します
 bot "kotonoha" {
   intents guilds, guild_messages, message_content, guild_voice_states
   owner_env "NIGHTCALM_OWNER_IDS"
@@ -676,12 +678,19 @@ command_group transcribe {
       # 💡 オプション名channelが文脈変数を上書きするため、実行チャンネルはinteractionから取ります
       guild_store.transcribe_channel = interaction.channel.id
     }
-    # 💡 通常参加はself_deafのため、受信できるlisten参加へ入り直してから録音します。
-    # 💡 告知先はオプション名channelの上書きを避けるためinteractionから明示します
-    join_voice voice.channel listen
-    let notice = interaction.channel
-    start_recording consent_notice "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先チャンネルへ送信されます。" notice_channel notice max_seconds 600 language "ja" keep_recording
-    reply ephemeral "文字起こしを開始しました。投稿先は <#{guild_store.transcribe_channel}> です。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
+    try {
+      # 💡 通常参加はself_deafのため、受信できるlisten参加へ入り直してから録音します。
+      # 💡 告知先はオプション名channelの上書きを避けるためinteractionから明示します
+      join_voice voice.channel listen
+      let notice = interaction.channel
+      start_recording consent_notice "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先チャンネルへ送信されます。" notice_channel notice max_seconds 600 language "ja" keep_recording
+      reply ephemeral "文字起こしを開始しました。投稿先は <#{guild_store.transcribe_channel}> です。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
+    } catch error {
+      # 💡 録音フォルダ作成等の失敗も日本語で捕捉できます（v0.20.4）
+      guild_store.transcribe_requested = false
+      log error "文字起こしの開始に失敗しました: {error.message}"
+      reply ephemeral "文字起こしを開始できませんでした。（{error.message}）"
+    }
   }
 
   command stop {
@@ -694,8 +703,15 @@ command_group transcribe {
     }
     if guild_store.transcribe_requested {
       guild_store.transcribe_requested = false
-      stop_recording keep_recording
-      reply ephemeral "文字起こしを停止しました。録音を文字起こしして投稿先へ送信します。"
+      try {
+        stop_recording keep_recording
+        reply ephemeral "文字起こしを停止しました。録音を文字起こしして投稿先へ送信します。"
+      } catch error {
+        # 💡 停止に失敗したら開始要求を戻し、再試行できるようにします
+        guild_store.transcribe_requested = true
+        log error "文字起こしの停止に失敗しました: {error.message}"
+        reply ephemeral "文字起こしを停止できませんでした。もう一度 /transcribe stop を試してください。（{error.message}）"
+      }
     } else {
       reply ephemeral "文字起こしは開始されていませんでした。変更はありません。"
     }
@@ -740,6 +756,6 @@ on recording_end {
     }
   } catch error {
     log error "文字起こしに失敗しました: {error.message}"
-    send target "🎙️ 文字起こしに失敗しました。SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。"
+    send target "🎙️ 文字起こしに失敗しました。SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{error.message}）"
   }
 }
