@@ -1,0 +1,5 @@
+# 📌 試作の生成物を除外する
+*.store.db
+.env
+__pycache__/
+recordings/

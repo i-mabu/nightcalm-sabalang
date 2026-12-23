@@ -1,0 +1,745 @@
+# 📌 言ノ葉（read_aloud_a）のSabaLang版試作（v0.20.0追随）
+# 💡 紡言（read_aloud_b）と同じ機能の読み上げBot 2台のうちの1台で、差分はbot名・表示名だけです
+# 💡 本番nightcalmとは無関係の試作です。トークンや実ギルドIDは書かず、接続先は環境変数で渡します
+# 💡 読み上げには SABA_TTS_URL（VOICEVOX互換API）か SABA_TTS_COMMAND の設定が必要です
+# 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、許可・
+# 💡 ブラックリストはenv override、辞書はstore辞書型＋replace_dict、話者は
+# 💡 tts_speakers実取得、読み上げ上限はspeech宣言、運営役職判定は星燈と共有します
+# 💡 文字起こしはSABA_STT_URL等の設定でwhisperへ実接続します。録音ファイルの
+# 💡 削除操作は本体に無いため、recordings/の掃除は運用側に残ります
+bot "kotonoha" {
+  intents guilds, guild_messages, message_content, guild_voice_states
+  owner_env "NIGHTCALM_OWNER_IDS"
+  # 💡 許可外サーバーからBot自身が退出する明示opt-inです
+  guild_leave enabled
+  env {
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
+    override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
+  }
+  # 💡 読み上げ上限は現行版と同じ1000字で、超えたら文で分割します
+  speech {
+    max_chars 1000
+    on_exceed split
+  }
+  # 💡 音声受信・録音の明示opt-in（/transcribeでだけ使います）
+  voice_recording enabled
+}
+
+# 💡 個人設定。-1は未設定を表し、サーバー設定→既定値の順に倒します
+# 💡 辞書はstoreの辞書型（単語→読み）で保持します
+store member {
+  ra_enabled: number default -1
+  ra_speaker: number default -1
+  ra_speed: number default -1
+  ra_volume: number default -1
+  ra_dictionary: dict default {}
+}
+
+# 💡 サーバー設定と文字起こしの状態。transcribe_channelは投稿先チャンネルIDです
+store guild {
+  ra_enabled: number default -1
+  ra_speaker: number default -1
+  ra_speed: number default -1
+  ra_volume: number default -1
+  ra_dictionary: dict default {}
+  transcribe_requested: boolean default false
+  transcribe_channel: string default ""
+  # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
+  staff_roles: dict default {} shared
+}
+
+# ⚙️ 既定値（自動読み上げ無効・話者ID 1・話速1.0・音量1.0）へサーバー設定と個人設定を重ねます
+fn effective_settings() {
+  let enabled = false
+  if guild_store.ra_enabled == 1 {
+    enabled = true
+  }
+  if member_store.ra_enabled == 0 {
+    enabled = false
+  }
+  if member_store.ra_enabled == 1 {
+    enabled = true
+  }
+  let speaker = 1
+  if guild_store.ra_speaker > -1 {
+    speaker = guild_store.ra_speaker
+  }
+  if member_store.ra_speaker > -1 {
+    speaker = member_store.ra_speaker
+  }
+  let speed = 1.0
+  if guild_store.ra_speed > -1 {
+    speed = guild_store.ra_speed
+  }
+  if member_store.ra_speed > -1 {
+    speed = member_store.ra_speed
+  }
+  let volume = 1.0
+  if guild_store.ra_volume > -1 {
+    volume = guild_store.ra_volume
+  }
+  if member_store.ra_volume > -1 {
+    volume = member_store.ra_volume
+  }
+  return {enabled: enabled, speaker: speaker, speed: speed, volume: volume}
+}
+
+# ⚙️ サーバー設定だけを既定値へ重ねた解決結果です
+fn guild_settings() {
+  let enabled = false
+  if guild_store.ra_enabled == 1 {
+    enabled = true
+  }
+  let speaker = 1
+  if guild_store.ra_speaker > -1 {
+    speaker = guild_store.ra_speaker
+  }
+  let speed = 1.0
+  if guild_store.ra_speed > -1 {
+    speed = guild_store.ra_speed
+  }
+  let volume = 1.0
+  if guild_store.ra_volume > -1 {
+    volume = guild_store.ra_volume
+  }
+  return {enabled: enabled, speaker: speaker, speed: speed, volume: volume}
+}
+
+# ⚙️ 設定表示の本文を組み立てます。話者名は引けないためID表示です
+fn format_settings(enabled: boolean, speaker: number, speed: number, volume: number) {
+  let enabled_label = "無効"
+  if enabled {
+    enabled_label = "有効"
+  }
+  return "自動読み上げ：{enabled_label}\n話者：ID：{speaker}\n話速：{speed}\n音量：{volume}"
+}
+
+# 📌 読み上げ辞書（storeの辞書型で保持し、区切り文字の制約はありません）
+# 💡 サーバー用と自分用を合流して自分用を優先し、replace_dictの
+# 💡 最長一致・二重置換防止で置換します
+fn spoken_text(text: string) {
+  let merged = dict_merge(guild_store.ra_dictionary, member_store.ra_dictionary)
+  return replace_dict(text, merged)
+}
+
+# 💡 辞書を表示用の行一覧へ変換します（最大20件まで表示します）
+fn dictionary_lines(dictionary: dict) {
+  let lines = []
+  for word, reading in dictionary {
+    if count(lines) < 20 {
+      append(lines, "{word} → {reading}")
+    }
+  }
+  return lines
+}
+
+# 💡 運営役職判定は星燈の/staff-roles登録（共有storeのstaff_roles）を共有します。
+# 💡 サーバー管理権限保持者も従来どおり許可します
+fn staff_role_names() {
+  let names = []
+  for role_id in values(guild_store.staff_roles) {
+    if role_id != "" {
+      let role = find_role(guild, role_id)
+      if role exists {
+        append(names, role.name)
+      }
+    }
+  }
+  return names
+}
+
+fn is_staff() {
+  if has_permission(author, "manage_guild") {
+    return true
+  }
+  let names = staff_role_names()
+  if count(names) == 0 {
+    return false
+  }
+  return has_any_role(author, names)
+}
+
+on ready {
+  let allowed_count = count(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"))
+  log "言ノ葉（読み上げBot A）が起動しました（環境変数の許可サーバー {allowed_count} 件）"
+}
+
+# 💡 許可判定: env overrideで上書きされた許可リストにあり、
+# 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
+fn guild_join_allowed() {
+  if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+    return false
+  }
+  return env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild.id
+}
+
+# 💡 許可外・ブラックリスト対象なら、理由を記録してBot自身が退出します
+# 💡 （guild_leave enabled の明示opt-inと leave_guild 明示文がそろった場合だけ）
+on guild_join {
+  if guild_join_allowed() {
+    log "{guild.name} は許可サーバーです"
+  } else {
+    log warn "{guild.name} は許可リストに無い、またはブラックリスト対象のため退出します"
+    leave_guild guild reason "許可サーバーではありません"
+  }
+}
+
+# 💡 VCへ参加中で自動読み上げが有効なときだけ、メッセージを読み上げます
+on message {
+  bot_permission speak
+  guild_only
+  if message.author.bot {
+    stop
+  }
+  if voice.connected == false {
+    stop
+  }
+  let settings = effective_settings()
+  if settings.enabled == false {
+    stop
+  }
+  if is_blank(message.content) {
+    stop
+  }
+  speak spoken_text(message.content) speaker settings.speaker rate settings.speed volume settings.volume
+}
+
+# 💡 人間がBotのいるVCからいなくなったら自動で退出します
+# ⚠️ 参加者一覧の更新タイミングに依存する近似で、Bot自身の移動では退出しません
+on voice_state {
+  bot_permission connect
+  if member.bot {
+    stop
+  }
+  if voice.connected == false {
+    stop
+  }
+  if before.channel == none {
+    stop
+  }
+  if before.channel.id == voice.channel.id {
+    let humans = 0
+    for vc_member in voice.channel.members {
+      if vc_member.bot == false {
+        humans += 1
+      }
+    }
+    if humans == 0 {
+      guild_store.transcribe_requested = false
+      leave_voice
+      log "VCに人間がいなくなったため自動で退出しました"
+    }
+  }
+}
+
+# 🔊 指定されたVC、省略時は実行者のいるVCへ参加します
+command join {
+  description "ボイスチャンネルに接続します"
+  bot_permission connect
+  guild_only
+
+  option channel: voice_channel {
+    description "接続先のボイスチャンネル（省略時はあなたのいるVC）"
+  }
+
+  if channel exists {
+    join_voice channel
+    reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+  } else {
+    if author.voice_channel exists {
+      join_voice author.voice_channel
+      reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+    } else {
+      reply ephemeral "ボイスチャンネルに接続できませんでした。先にVCへ入るか、接続先のボイスチャンネルを指定してください。"
+    }
+  }
+}
+
+# 🔊 接続中のVCから退出します
+command leave {
+  description "接続中のボイスチャンネルから退出します"
+  bot_permission connect
+  guild_only
+
+  if voice.connected {
+    guild_store.transcribe_requested = false
+    leave_voice
+    reply ephemeral "ボイスチャンネルから退出しました。"
+  } else {
+    reply ephemeral "ボイスチャンネルには接続していませんでした。変更はありません。"
+  }
+}
+
+# 🔊 入力した文章を辞書適用のうえ読み上げます
+# 💡 読み上げ上限はbot宣言のspeech（1000字・分割）で現行版に合わせています
+command say {
+  description "入力した文章を読み上げます"
+  bot_permission speak
+  guild_only
+
+  option text: string {
+    description "読み上げる文章（1000字まで）"
+    required
+    max_length 1000
+  }
+
+  if is_blank(text) {
+    reply ephemeral "読み上げできませんでした。読み上げる文章を入力してください。"
+    stop
+  }
+  if voice.connected == false {
+    reply ephemeral "読み上げを受け付けできませんでした。ボイスチャンネルに接続していません。先に /join で接続してください。"
+    stop
+  }
+  let settings = effective_settings()
+  speak spoken_text(text) speaker settings.speaker rate settings.speed volume settings.volume
+  reply ephemeral "読み上げキューに追加しました。"
+}
+
+# ⚙️ 自分の読み上げ設定を管理します
+command_group config {
+  description "自分の読み上げ設定を管理します"
+  guild_only
+
+  command show {
+    description "現在の読み上げ設定を表示します"
+    let settings = effective_settings()
+    reply ephemeral "あなたの現在の読み上げ設定です。\n{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+  }
+
+  command set {
+    description "指定した項目だけ読み上げ設定を変更します"
+
+    option enabled: boolean {
+      description "自動読み上げを有効にするかどうか"
+    }
+
+    option speaker: integer {
+      description "話者ID（/speakers で確認できます）"
+      min 0
+      max 100000
+    }
+
+    option speed: number {
+      description "話速（0.5〜2.0、既定値は1.0）"
+      min 0.5
+      max 2.0
+    }
+
+    option volume: number {
+      description "音量（0.0〜2.0、既定値は1.0）"
+      min 0.0
+      max 2.0
+    }
+
+    let changed = 0
+    if enabled exists {
+      if enabled {
+        member_store.ra_enabled = 1
+      } else {
+        member_store.ra_enabled = 0
+      }
+      changed += 1
+    }
+    if speaker exists {
+      member_store.ra_speaker = speaker
+      changed += 1
+    }
+    if speed exists {
+      member_store.ra_speed = speed
+      changed += 1
+    }
+    if volume exists {
+      member_store.ra_volume = volume
+      changed += 1
+    }
+    if changed == 0 {
+      reply ephemeral "読み上げ設定を変更できませんでした。変更する項目を1つ以上指定してください。"
+      stop
+    }
+    let settings = effective_settings()
+    reply ephemeral "あなたの読み上げ設定を更新しました。\n{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+  }
+
+  command reset {
+    description "読み上げ設定を削除し、既定値に戻します"
+    let saved = 0
+    if member_store.ra_enabled > -1 {
+      saved += 1
+    }
+    if member_store.ra_speaker > -1 {
+      saved += 1
+    }
+    if member_store.ra_speed > -1 {
+      saved += 1
+    }
+    if member_store.ra_volume > -1 {
+      saved += 1
+    }
+    reset member_store.ra_enabled
+    reset member_store.ra_speaker
+    reset member_store.ra_speed
+    reset member_store.ra_volume
+    if saved == 0 {
+      reply ephemeral "あなたの読み上げ設定は保存されていなかったため、変更はありません。"
+    } else {
+      reply ephemeral "あなたの読み上げ設定を削除し、既定値に戻しました。"
+    }
+  }
+}
+
+# ⚙️ サーバーの読み上げ設定を管理します（変更は運営役職またはサーバー管理権限）
+command_group guild-config {
+  description "サーバーの読み上げ設定を管理します（変更には運営役職が必要です）"
+  guild_only
+
+  command show {
+    description "現在の読み上げ設定を表示します"
+    let settings = guild_settings()
+    reply ephemeral "サーバーの現在の読み上げ設定です。\n{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+  }
+
+  command set {
+    description "指定した項目だけ読み上げ設定を変更します"
+
+    option enabled: boolean {
+      description "自動読み上げを有効にするかどうか"
+    }
+
+    option speaker: integer {
+      description "話者ID（/speakers で確認できます）"
+      min 0
+      max 100000
+    }
+
+    option speed: number {
+      description "話速（0.5〜2.0、既定値は1.0）"
+      min 0.5
+      max 2.0
+    }
+
+    option volume: number {
+      description "音量（0.0〜2.0、既定値は1.0）"
+      min 0.0
+      max 2.0
+    }
+
+    if not is_staff() {
+      reply ephemeral "運営役職が必要です。サーバーの読み上げ設定は変更できませんでした。"
+      stop
+    }
+    let changed = 0
+    if enabled exists {
+      if enabled {
+        guild_store.ra_enabled = 1
+      } else {
+        guild_store.ra_enabled = 0
+      }
+      changed += 1
+    }
+    if speaker exists {
+      guild_store.ra_speaker = speaker
+      changed += 1
+    }
+    if speed exists {
+      guild_store.ra_speed = speed
+      changed += 1
+    }
+    if volume exists {
+      guild_store.ra_volume = volume
+      changed += 1
+    }
+    if changed == 0 {
+      reply ephemeral "読み上げ設定を変更できませんでした。変更する項目を1つ以上指定してください。"
+      stop
+    }
+    let settings = guild_settings()
+    reply ephemeral "サーバーの読み上げ設定を更新しました。\n{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+  }
+
+  command reset {
+    description "読み上げ設定を削除し、既定値に戻します"
+    if not is_staff() {
+      reply ephemeral "運営役職が必要です。サーバーの読み上げ設定は変更できませんでした。"
+      stop
+    }
+    let saved = 0
+    if guild_store.ra_enabled > -1 {
+      saved += 1
+    }
+    if guild_store.ra_speaker > -1 {
+      saved += 1
+    }
+    if guild_store.ra_speed > -1 {
+      saved += 1
+    }
+    if guild_store.ra_volume > -1 {
+      saved += 1
+    }
+    reset guild_store.ra_enabled
+    reset guild_store.ra_speaker
+    reset guild_store.ra_speed
+    reset guild_store.ra_volume
+    if saved == 0 {
+      reply ephemeral "サーバーの読み上げ設定は保存されていなかったため、変更はありません。"
+    } else {
+      reply ephemeral "サーバーの読み上げ設定を削除し、既定値に戻しました。"
+    }
+  }
+}
+
+# 📌 読み上げ辞書の単語と読みを管理します
+# 💡 オプション順は現行版どおりtargetを先に書きます（宣言順は自由で、
+# 💡 Discord登録時は必須が前に並び替わります）。サーバー用の変更は
+# 💡 運営役職判定（星燈の/staff-roles登録を共有）で行います
+command_group dictionary {
+  description "読み上げ辞書の単語と読みを管理します"
+  guild_only
+
+  command add {
+    description "単語の読みを登録します"
+
+    option target: string {
+      description "辞書の対象（サーバー用の変更には運営役職が必要です）"
+      choices {
+        choice "自分用" "user"
+        choice "サーバー用" "guild"
+      }
+    }
+
+    option word: string {
+      description "登録する単語"
+      required
+      max_length 100
+    }
+
+    option reading: string {
+      description "単語の読み（かな）"
+      required
+      max_length 100
+    }
+
+    if is_blank(word) or is_blank(reading) {
+      reply ephemeral "辞書に登録できませんでした。単語と読みは空欄にできません。"
+      stop
+    }
+    if target == "guild" {
+      if not is_staff() {
+        reply ephemeral "運営役職が必要です。サーバー用辞書は変更できませんでした。"
+        stop
+      }
+      let guild_dictionary = guild_store.ra_dictionary
+      guild_dictionary[word] = reading
+      guild_store.ra_dictionary = guild_dictionary
+      reply ephemeral "サーバー用辞書に登録しました：「{word}」→「{reading}」"
+    } else {
+      let member_dictionary = member_store.ra_dictionary
+      member_dictionary[word] = reading
+      member_store.ra_dictionary = member_dictionary
+      reply ephemeral "自分用辞書に登録しました：「{word}」→「{reading}」"
+    }
+  }
+
+  command remove {
+    description "単語の読みを削除します"
+
+    option target: string {
+      description "辞書の対象（サーバー用の変更には運営役職が必要です）"
+      choices {
+        choice "自分用" "user"
+        choice "サーバー用" "guild"
+      }
+    }
+
+    option word: string {
+      description "削除する単語"
+      required
+      max_length 100
+    }
+
+    if target == "guild" {
+      if not is_staff() {
+        reply ephemeral "運営役職が必要です。サーバー用辞書は変更できませんでした。"
+        stop
+      }
+      if dict_has(guild_store.ra_dictionary, word) {
+        let guild_dictionary = guild_store.ra_dictionary
+        dict_remove(guild_dictionary, word)
+        guild_store.ra_dictionary = guild_dictionary
+        reply ephemeral "サーバー用辞書から「{word}」を削除しました。"
+      } else {
+        reply ephemeral "サーバー用辞書に「{word}」の登録はありませんでした。変更はありません。"
+      }
+    } else {
+      if dict_has(member_store.ra_dictionary, word) {
+        let member_dictionary = member_store.ra_dictionary
+        dict_remove(member_dictionary, word)
+        member_store.ra_dictionary = member_dictionary
+        reply ephemeral "自分用辞書から「{word}」を削除しました。"
+      } else {
+        reply ephemeral "自分用辞書に「{word}」の登録はありませんでした。変更はありません。"
+      }
+    }
+  }
+
+  command list {
+    description "登録済みの単語と読みを一覧表示します"
+
+    option target: string {
+      description "辞書の対象"
+      choices {
+        choice "自分用" "user"
+        choice "サーバー用" "guild"
+      }
+    }
+
+    if target == "guild" {
+      let guild_lines = dictionary_lines(guild_store.ra_dictionary)
+      if count(guild_lines) == 0 {
+        reply ephemeral "サーバー用辞書に登録されている単語はありません。"
+      } else {
+        reply ephemeral "サーバー用辞書の登録一覧（{count(guild_store.ra_dictionary)}件）\n{join(guild_lines, \"\\n\")}"
+      }
+    } else {
+      let member_lines = dictionary_lines(member_store.ra_dictionary)
+      if count(member_lines) == 0 {
+        reply ephemeral "自分用辞書に登録されている単語はありません。"
+      } else {
+        reply ephemeral "自分用辞書の登録一覧（{count(member_store.ra_dictionary)}件）\n{join(member_lines, \"\\n\")}"
+      }
+    }
+  }
+}
+
+# 🔊 利用できる話者の一覧を表示します
+# 💡 SABA_TTS_URL設定時はtts_speakers()でエンジンから実取得します。
+# 💡 未設定・取得失敗時は固定リストへ倒して、その旨を明記します
+command speakers {
+  description "利用できる話者（声）の一覧を表示します"
+  guild_only
+  try {
+    let speakers = tts_speakers()
+    let lines = []
+    for speaker in speakers {
+      if count(lines) < 25 {
+        append(lines, "{speaker.id}：{speaker.name}（{speaker.style}）")
+      }
+    }
+    if count(lines) == 0 {
+      reply ephemeral "利用できる話者はエンジンから取得できませんでした（0件でした）。"
+    } else {
+      reply ephemeral "利用できる話者の一覧です（ID：キャラクター（スタイル）、エンジンから取得）。\n{join(lines, \"\\n\")}"
+    }
+  } catch error {
+    log warn "話者一覧を取得できませんでした: {error.message}"
+    reply ephemeral "利用できる話者の一覧です（ID：キャラクター（スタイル））。\n0：四国めたん（あまあま）\n1：ずんだもん（あまあま）\n2：四国めたん（ノーマル）\n3：ずんだもん（ノーマル）\n8：春日部つむぎ（ノーマル）\n※エンジン未設定・取得失敗のため固定リストによる近似です。SABA_TTS_URLを設定すると実取得します。"
+  }
+}
+
+# 🎙️ ボイスチャンネルの発言を文字起こしします
+# 💡 録音（告知つき・listen参加）→停止後にtranscribe_file→投稿先へ送信、の形です。
+# 💡 実接続は環境変数SABA_STT_URL（Whisper互換。whisper.cppはSABA_STT_FORMAT=whisper）
+# 💡 かSABA_STT_COMMANDの設定時だけで、未設定時は日本語エラーで案内します。
+# 💡 dry-run / saba testでは実接続せず、未接続時の案内まで通ります。
+# 💡 開始・停止は運営役職判定（星燈の/staff-roles登録を共有）で行います。
+# ⚠️ transcribe_fileへ渡すためkeep_recordingで録音ファイルを残します（削除操作は
+# ⚠️ 言語に無いため、recordings/の掃除は運用側で行ってください）
+command_group transcribe {
+  description "ボイスチャンネルの発言を文字起こしします"
+  guild_only
+
+  command start {
+    description "文字起こしを開始します（運営役職が必要です）"
+    bot_permission connect
+    guild_only
+
+    option channel: text_channel {
+      description "文字起こしの投稿先（省略時はこのチャンネル）"
+    }
+
+    if not is_staff() {
+      reply ephemeral "運営役職が必要です。文字起こしの開始と停止はできませんでした。"
+      stop
+    }
+    if voice.connected == false {
+      reply ephemeral "文字起こしを開始できませんでした。ボイスチャンネルに接続していません。先に /join で接続してください。"
+      stop
+    }
+    if voice.recording {
+      reply ephemeral "文字起こしはすでに開始されています。停止は /transcribe stop で行ってください。"
+      stop
+    }
+    guild_store.transcribe_requested = true
+    if channel exists {
+      guild_store.transcribe_channel = channel.id
+    } else {
+      # 💡 オプション名channelが文脈変数を上書きするため、実行チャンネルはinteractionから取ります
+      guild_store.transcribe_channel = interaction.channel.id
+    }
+    # 💡 通常参加はself_deafのため、受信できるlisten参加へ入り直してから録音します。
+    # 💡 告知先はオプション名channelの上書きを避けるためinteractionから明示します
+    join_voice voice.channel listen
+    let notice = interaction.channel
+    start_recording consent_notice "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先チャンネルへ送信されます。" notice_channel notice max_seconds 600 language "ja" keep_recording
+    reply ephemeral "文字起こしを開始しました。投稿先は <#{guild_store.transcribe_channel}> です。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
+  }
+
+  command stop {
+    description "文字起こしを停止します（運営役職が必要です）"
+    bot_permission connect
+    guild_only
+    if not is_staff() {
+      reply ephemeral "運営役職が必要です。文字起こしの開始と停止はできませんでした。"
+      stop
+    }
+    if guild_store.transcribe_requested {
+      guild_store.transcribe_requested = false
+      stop_recording keep_recording
+      reply ephemeral "文字起こしを停止しました。録音を文字起こしして投稿先へ送信します。"
+    } else {
+      reply ephemeral "文字起こしは開始されていませんでした。変更はありません。"
+    }
+  }
+
+  command status {
+    description "文字起こしの状態を表示します"
+    let requested = "なし"
+    if guild_store.transcribe_requested {
+      requested = "あり"
+    }
+    let destination = "未設定"
+    if guild_store.transcribe_channel != "" {
+      destination = "<#{guild_store.transcribe_channel}>"
+    }
+    let receiving = "停止しています"
+    if voice.recording {
+      receiving = "録音中です"
+    }
+    reply ephemeral "文字起こし：whisper実接続（SABA_STT_URL設定時）\n開始要求：{requested}\n投稿先：{destination}\n受信状態：{receiving}"
+  }
+}
+
+
+# 🎙️ 録音終了後に文字起こしして投稿先へ送ります
+on recording_end {
+  if guild_store.transcribe_channel == "" {
+    log warn "文字起こしの投稿先が未設定のため、結果を送れませんでした"
+    stop
+  }
+  let target = find_channel(guild, guild_store.transcribe_channel)
+  if target == none {
+    log warn "文字起こしの投稿先チャンネルが見つからないため、結果を送れませんでした"
+    stop
+  }
+  try {
+    let transcript = transcribe_file(recording.path, {language: "ja"})
+    if is_blank(transcript.text) {
+      send target "🎙️ 文字起こし結果は空でした（発言が聞き取れなかった可能性があります）。"
+    } else {
+      send target "🎙️ **文字起こし**\n{transcript.text}"
+    }
+  } catch error {
+    log error "文字起こしに失敗しました: {error.message}"
+    send target "🎙️ 文字起こしに失敗しました。SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。"
+  }
+}

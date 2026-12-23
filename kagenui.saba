@@ -1,0 +1,896 @@
+# 📌 影縫（backstage）試作：管理・裏方Bot（SabaLang v0.20.0版nightcalm試作）
+# 💡 本番nightcalm・実Discord・トークン・実ギルドIDには触れない試作です
+# 💡 設定はguild storeへ保存し、イベント側で実際に参照します
+# 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
+# 💡 許可・ブラックリストはenv override、ゲーム履歴は共有履歴で星燈と共有し、
+# 💡 ログ設定・スティッキー・VCロビーはstore辞書型で複数保持、スティッキーは
+# 💡 sendの戻り値でメッセージIDを保持、招待経由の参加・退出も記録します
+bot "kagenui" {
+  intents guilds, guild_members, guild_messages, message_content, guild_voice_states, guild_invites
+  presence online watching "サーバーの裏側"
+  owner_env "NIGHTCALM_OWNER_IDS"
+  # 💡 許可外サーバーからBot自身が退出する明示opt-inです
+  guild_leave enabled
+  env {
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
+    override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
+  }
+}
+
+# 💡 サーバーごとの設定（チャンネル・ロールはID文字列で保存します）
+# 💡 ログ送信先・スティッキー・VCロビーは辞書型で複数保持します
+store guild {
+  welcome_channel_id: string default ""
+  welcome_message: string default ""
+  goodbye_channel_id: string default ""
+  goodbye_message: string default ""
+  autorole_user_role_id: string default ""
+  autorole_bot_role_id: string default ""
+  # 💡 ログ種別→送信先チャンネルID。対象つき種別は「種別_target」に対象ID
+  log_channels: dict default {}
+  # 💡 チャンネルID→{message: 固定文, message_id: 投稿済みメッセージID}
+  sticky_messages: dict default {}
+  game_points_per_message: number default 1
+  game_cooldown_seconds: number default 60
+  game_daily_limit: number default 50
+  game_lottery_cost: number default 10
+  game_lottery_prize: number default 50
+  game_lottery_chance: number default 20
+  # 💡 ロビーチャンネルID→{category_id, mode, base}（複数ロビー対応）
+  vc_lobbies: dict default {}
+  # 💡 生成中の一時VCチャンネルID→true
+  vc_temp_channels: dict default {}
+  vc_counter: number default 0
+  # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
+  staff_roles: dict default {} shared
+}
+
+# 💡 メンバーごとの保存領域。ブラックリストとポイント・成績は星燈と共有します
+# 💡 （shared）。起動時に全Botへ同じ共有storeを渡してください。付与クールダウンの
+# 💡 状態は影縫専用です
+store member {
+  blacklisted: boolean default false shared
+  blacklist_reason: string default "" shared
+  points: number default 0 shared
+  plays: number default 0 shared
+  wins: number default 0 shared
+  last_points_at: number default 0
+  daily_points: number default 0
+  daily_date: string default ""
+}
+
+# 💡 ゲーム履歴は共有履歴で星燈と共有します（limitは星燈とそろえます）。
+# 💡 /game-logs・/game-statsで星燈のゲーム履歴も見えます
+history shared game_logs {
+  limit 10000
+}
+
+# 💡 参加・退出メッセージのプレースホルダ置換
+fn render_template(template: string, mention: string, user_id: string, username: string, server: string) {
+  let text = replace(template, "\{user\}", mention)
+  text = replace(text, "\{user_id\}", user_id)
+  text = replace(text, "\{username\}", username)
+  text = replace(text, "\{server\}", server)
+  return text
+}
+
+# 💡 ログ種別から送信先チャンネルIDを引く（未設定は空文字列）
+fn log_channel_id(event: string) {
+  return dict_get(guild_store.log_channels, event, "")
+}
+
+# 💡 設定済みのログ送信先へ送る（未設定なら何もしない）
+fn send_log(event: string, text: string) {
+  send_log_to(log_channel_id(event), text)
+}
+
+# 💡 指定IDのチャンネルへ直接送る（VC・スレッドの優先解決用）
+fn send_log_to(target_id: string, text: string) {
+  if target_id != "" {
+    let target = find_channel(guild, target_id)
+    if target exists {
+      send target text
+    }
+  }
+}
+
+# 💡 対象IDが要るログ種別かどうか
+fn log_needs_target(event: string) {
+  return event == "voice_category" or event == "voice_category_join" or event == "voice_category_leave" or event == "voice_channel" or event == "thread_category"
+}
+
+# 💡 ログ送信先を設定する（対象IDが要る種別で未指定ならfalse）
+fn set_log(event: string, channel_id: string, target_id: string) {
+  if log_needs_target(event) and target_id == "" {
+    return false
+  }
+  let channels = guild_store.log_channels
+  channels[event] = channel_id
+  if log_needs_target(event) {
+    channels["{event}_target"] = target_id
+  }
+  guild_store.log_channels = channels
+  return true
+}
+
+# 💡 ログ送信先を解除する（対象IDが要る種別で対象が合わなければfalse）
+fn clear_log(event: string, target_id: string) {
+  if log_needs_target(event) {
+    if target_id == "" {
+      return false
+    }
+    if dict_get(guild_store.log_channels, "{event}_target", "") != target_id {
+      return false
+    }
+  }
+  let channels = guild_store.log_channels
+  dict_remove(channels, event)
+  dict_remove(channels, "{event}_target")
+  guild_store.log_channels = channels
+  return true
+}
+
+# 💡 VCログ送信先の優先解決（チャンネル別→カテゴリー別→全体）
+fn voice_log_target(kind: string, channel_id: string, category_id: string) {
+  if log_channel_id("voice_channel") != "" and dict_get(guild_store.log_channels, "voice_channel_target", "") == channel_id {
+    return log_channel_id("voice_channel")
+  }
+  if kind == "join" and log_channel_id("voice_category_join") != "" and dict_get(guild_store.log_channels, "voice_category_join_target", "") == category_id {
+    return log_channel_id("voice_category_join")
+  }
+  if kind == "leave" and log_channel_id("voice_category_leave") != "" and dict_get(guild_store.log_channels, "voice_category_leave_target", "") == category_id {
+    return log_channel_id("voice_category_leave")
+  }
+  if log_channel_id("voice_category") != "" and dict_get(guild_store.log_channels, "voice_category_target", "") == category_id {
+    return log_channel_id("voice_category")
+  }
+  if kind == "join" and log_channel_id("voice_join") != "" {
+    return log_channel_id("voice_join")
+  }
+  if kind == "leave" and log_channel_id("voice_leave") != "" {
+    return log_channel_id("voice_leave")
+  }
+  return log_channel_id("voice")
+}
+
+# 💡 スティッキーを再投稿し、sendの戻り値で新しいメッセージIDを保持します
+fn repost_sticky(target_channel: channel) {
+  bot_permission manage_messages, read_message_history
+  guild_only
+  let sticky = dict_get(guild_store.sticky_messages, target_channel.id, {})
+  let body = dict_get(sticky, "message", "")
+  if body == "" {
+    return
+  }
+  let old_id = dict_get(sticky, "message_id", "")
+  if old_id != "" {
+    let old = fetch_message(target_channel, old_id)
+    if old exists {
+      delete_message old
+    }
+  }
+  let sent = send target_channel body
+  let stickies = guild_store.sticky_messages
+  stickies[target_channel.id] = {message: body, message_id: sent.id}
+  guild_store.sticky_messages = stickies
+}
+
+# 📌 起動ログ
+on ready {
+  let allowed_count = count(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"))
+  log "影縫が起動しました（試作、環境変数の許可サーバー {allowed_count} 件）"
+}
+
+# 💡 許可判定: env overrideで上書きされた許可リストにあり、
+# 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
+fn guild_join_allowed() {
+  if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+    return false
+  }
+  return env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild.id
+}
+
+# 💡 許可外・ブラックリスト対象なら、理由を記録してBot自身が退出します
+# 💡 （guild_leave enabled の明示opt-inと leave_guild 明示文がそろった場合だけ）
+on guild_join {
+  if guild_join_allowed() {
+    log "{guild.name} は許可サーバーです"
+  } else {
+    log warn "{guild.name} は許可リストに無い、またはブラックリスト対象のため退出します"
+    leave_guild guild reason "許可サーバーではありません"
+  }
+}
+
+# 👤 メンバー参加：自動ロール・参加通知・参加ログ・招待経由ログ
+# 💡 ブラックリスト対象には自動ロールを付与せず、拒否ログを残します
+# 💡 invite_join()で招待一覧の差分から招待者を特定して記録します
+on member_join {
+  bot_permission manage_roles, manage_guild
+  let joined = invite_join()
+  if joined.known {
+    send_log("invite_join", "✉️ 招待経由の参加: {member.mention}（招待者: <@{joined.inviter_id}>、コード: {joined.code}）")
+  }
+  if member.bot {
+    if guild_store.autorole_bot_role_id != "" {
+      let bot_role = find_role(guild, guild_store.autorole_bot_role_id)
+      if bot_role exists {
+        add_role member bot_role
+      }
+    }
+  } else {
+    if member_store.blacklisted {
+      send_log("autorole_refused", "⛔ 自動ロール付与を拒否しました: {member.mention}（ブラックリスト対象）")
+    } else {
+      if guild_store.autorole_user_role_id != "" {
+        let user_role = find_role(guild, guild_store.autorole_user_role_id)
+        if user_role exists {
+          add_role member user_role
+        }
+      }
+    }
+    if guild_store.welcome_channel_id != "" and guild_store.welcome_message != "" {
+      let target = find_channel(guild, guild_store.welcome_channel_id)
+      if target exists {
+        send target render_template(guild_store.welcome_message, member.mention, member.id, member.name, guild.name)
+      }
+    }
+  }
+  send_log("member_join", "👋 メンバー参加: {member.mention}（{member.name}）")
+}
+
+# 👤 メンバー退出：退出通知・退出ログ・招待経由ログ
+# 💡 invite_leave()で参加時の招待者を引いて記録します
+on member_leave {
+  bot_permission manage_guild
+  let left = invite_leave()
+  if left.known {
+    send_log("invite_leave", "✉️ 招待経由の退出: {member.name}（招待者: <@{left.inviter_id}>、コード: {left.code}）")
+  }
+  if not member.bot {
+    if guild_store.goodbye_channel_id != "" and guild_store.goodbye_message != "" {
+      let target = find_channel(guild, guild_store.goodbye_channel_id)
+      if target exists {
+        send target render_template(guild_store.goodbye_message, member.mention, member.id, member.name, guild.name)
+      }
+    }
+  }
+  send_log("member_leave", "🚪 メンバー退出: {member.name}（{member.id}）")
+}
+
+# 📝 ロール変更ログ（前後のロール名一覧の差分で近似します）
+on member_update {
+  let before_roles = join(before.role_names, ", ")
+  let after_roles = join(after.role_names, ", ")
+  if before_roles != after_roles {
+    send_log("role_update", "🏷️ ロール変更: {member.mention}\n変更前: {before_roles}\n変更後: {after_roles}")
+  }
+}
+
+# 📨 投稿時のポイント付与とスティッキー再投稿
+# 💡 ポイントは共有storeへ入り、星燈の残高・ランキング・購入へそのまま反映されます
+# 💡 スティッキーはチャンネルごとに辞書で複数保持し、sendの戻り値で
+# 💡 保持した旧メッセージIDを消してから再投稿します
+on message {
+  bot_permission manage_messages, read_message_history
+  guild_only
+  if not message.author.bot {
+    let now_epoch = timestamp()
+    if today() != member_store.daily_date {
+      member_store.daily_date = today()
+      member_store.daily_points = 0
+    }
+    if now_epoch - member_store.last_points_at >= guild_store.game_cooldown_seconds {
+      if member_store.daily_points < guild_store.game_daily_limit {
+        member_store.points += guild_store.game_points_per_message
+        member_store.daily_points += guild_store.game_points_per_message
+        member_store.last_points_at = now_epoch
+      }
+    }
+  }
+  if dict_has(guild_store.sticky_messages, channel.id) and not message.author.bot {
+    repost_sticky(channel)
+  }
+}
+
+# 📝 メッセージ編集ログ
+on message_edit {
+  if before.content != after.content and not after.author.bot {
+    send_log("message_edit", "✏️ メッセージ編集: {after.author.mention}（{channel.mention}）\n変更前: {before.content}\n変更後: {after.content}")
+  }
+}
+
+# 📝 メッセージ削除ログ（固定メッセージが消えたら再投稿します）
+on message_delete {
+  bot_permission manage_messages, read_message_history
+  guild_only
+  send_log("message_delete", "🗑️ メッセージ削除: {message.author.name}（{channel.mention}）\n{message.content}")
+  let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
+  if dict_get(sticky, "message_id", "") == message.id {
+    repost_sticky(channel)
+  }
+}
+
+# 📝 メッセージ一括削除ログ
+on message_bulk_delete {
+  send_log("message_delete", "🗑️ メッセージ一括削除: {channel.mention} で {message_count} 件")
+}
+
+# 🎙️ VC入退室ログと一時VC自動作成
+# 💡 ロビーは辞書で複数保持し、ロビーごとに命名方式を持てます。
+# 💡 空になった一時VCは削除します。採番方式は基礎名＋漢数字です
+on voice_state {
+  bot_permission manage_channels, move_members
+  guild_only
+  if before.channel == none and after.channel exists {
+    send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "🎙️ VC入室: {member.mention} → {after.channel.name}")
+  }
+  if before.channel exists and after.channel == none {
+    send_log_to(voice_log_target("leave", before.channel.id, before.channel.category_id), "🎙️ VC退出: {member.mention} ← {before.channel.name}")
+  }
+  if before.channel exists and after.channel exists and before.channel.id != after.channel.id {
+    send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "🎙️ VC移動: {member.mention} {before.channel.name} → {after.channel.name}")
+  }
+  if after.channel exists and dict_has(guild_store.vc_lobbies, after.channel.id) and not member.bot {
+    let lobby = dict_get(guild_store.vc_lobbies, after.channel.id, {})
+    let temp_name = "{member.display_name}の部屋"
+    if dict_get(lobby, "mode", "username") == "numbered" {
+      guild_store.vc_counter += 1
+      let numerals = ["壱", "弐", "参", "肆", "伍", "陸", "漆", "捌", "玖", "拾"]
+      let base_name = dict_get(lobby, "base", "")
+      if base_name == "" {
+        base_name = "宴"
+      }
+      let index = guild_store.vc_counter - 1
+      if index < 10 {
+        temp_name = "{base_name}・{numerals[index]}"
+      } else {
+        temp_name = "{base_name}・{guild_store.vc_counter}"
+      }
+    }
+    let created = after.channel
+    let category_id = dict_get(lobby, "category_id", "")
+    if category_id != "" {
+      let category = find_channel(guild, category_id)
+      if category exists {
+        created = create_channel(temp_name, "voice", {category: category})
+      } else {
+        created = create_channel(temp_name, "voice")
+      }
+    } else {
+      created = create_channel(temp_name, "voice")
+    }
+    let temps = guild_store.vc_temp_channels
+    temps[created.id] = true
+    guild_store.vc_temp_channels = temps
+    move_member member created
+  }
+  if before.channel exists and dict_has(guild_store.vc_temp_channels, before.channel.id) {
+    if before.channel.member_count == 0 {
+      let temps = guild_store.vc_temp_channels
+      dict_remove(temps, before.channel.id)
+      guild_store.vc_temp_channels = temps
+      delete_channel before.channel reason "一時VCが空になったため"
+    }
+  }
+}
+
+# 🧵 スレッド作成ログ（カテゴリー別を全体より優先します）
+on thread_create {
+  if log_channel_id("thread_category") != "" and dict_get(guild_store.log_channels, "thread_category_target", "") == channel.category_id {
+    send_log_to(log_channel_id("thread_category"), "🧵 スレッド作成: {thread.name}（{channel.name}）")
+  } else {
+    send_log("thread", "🧵 スレッド作成: {thread.name}（{channel.name}）")
+  }
+}
+
+# ✉️ 招待リンク作成ログ
+on invite_create {
+  send_log("invite_create", "✉️ 招待リンク作成: {invite.code}（{channel.mention}）")
+}
+
+# ⚙️ 参加時メッセージ設定
+command_group welcome {
+  description "参加時メッセージを設定します"
+  permission manage_guild
+  contexts guild
+
+  command set {
+    description "参加時に送るメッセージを設定します"
+    option channel: channel {
+      description "送信先チャンネル"
+      required
+    }
+    option message: string {
+      description "本文（プレースホルダ使用可）"
+      required
+      max_length 1000
+    }
+    guild_store.welcome_channel_id = channel.id
+    guild_store.welcome_message = message
+    reply ephemeral "参加時メッセージを設定しました（送信先: {channel.mention}）"
+  }
+
+  command disable {
+    description "参加時メッセージを無効化します"
+    guild_store.welcome_channel_id = ""
+    guild_store.welcome_message = ""
+    reply ephemeral "参加時メッセージを無効化しました"
+  }
+}
+
+# ⚙️ 退出時メッセージ設定
+command_group goodbye {
+  description "退出時メッセージを設定します"
+  permission manage_guild
+  contexts guild
+
+  command set {
+    description "退出時に送るメッセージを設定します"
+    option channel: channel {
+      description "送信先チャンネル"
+      required
+    }
+    option message: string {
+      description "本文（プレースホルダ使用可）"
+      required
+      max_length 1000
+    }
+    guild_store.goodbye_channel_id = channel.id
+    guild_store.goodbye_message = message
+    reply ephemeral "退出時メッセージを設定しました（送信先: {channel.mention}）"
+  }
+
+  command disable {
+    description "退出時メッセージを無効化します"
+    guild_store.goodbye_channel_id = ""
+    guild_store.goodbye_message = ""
+    reply ephemeral "退出時メッセージを無効化しました"
+  }
+}
+
+# ⚙️ 自動ロール設定
+command_group autorole {
+  description "参加時に自動で付与するロールを設定します"
+  permission manage_guild
+  contexts guild
+
+  command set {
+    description "自動付与するロールを設定します"
+    option user_role: role {
+      description "Botではないメンバーに付与するロール"
+    }
+    option bot_role: role {
+      description "Botに付与するロール"
+    }
+    if user_role == none and bot_role == none {
+      reply ephemeral "ユーザー用とBot用のどちらか、または両方を指定してください"
+      stop
+    }
+    if user_role exists {
+      guild_store.autorole_user_role_id = user_role.id
+    }
+    if bot_role exists {
+      guild_store.autorole_bot_role_id = bot_role.id
+    }
+    reply ephemeral "自動ロールを設定しました"
+  }
+
+  command disable {
+    description "自動ロールの付与を無効化します"
+    option target: string {
+      description "無効化する対象（省略した場合はすべて）"
+      default "all"
+      choices {
+        choice "すべて" "all"
+        choice "ユーザー用のみ" "user"
+        choice "Bot用のみ" "bot"
+      }
+    }
+    if target == "all" or target == "user" {
+      guild_store.autorole_user_role_id = ""
+    }
+    if target == "all" or target == "bot" {
+      guild_store.autorole_bot_role_id = ""
+    }
+    reply ephemeral "自動ロールを無効化しました（対象: {target}）"
+  }
+
+  command show {
+    description "現在の自動ロール設定を表示します"
+    let user_text = "未設定"
+    let bot_text = "未設定"
+    if guild_store.autorole_user_role_id != "" {
+      user_text = guild_store.autorole_user_role_id
+    }
+    if guild_store.autorole_bot_role_id != "" {
+      bot_text = guild_store.autorole_bot_role_id
+    }
+    reply ephemeral "自動ロール設定\nユーザー用: {user_text}\nBot用: {bot_text}"
+  }
+}
+
+# ⛔ ブラックリスト管理（共有store経由で自動ロール除外に加え、星燈のロールパネル・購入も拒否します）
+command_group blacklist {
+  description "自動ロールを付与しないメンバーを管理します"
+  permission manage_guild
+  contexts guild
+
+  command add {
+    description "メンバーをブラックリストに追加します"
+    option user: member {
+      description "対象メンバー"
+      required
+    }
+    option reason: string {
+      description "追加する理由"
+      default ""
+      max_length 500
+    }
+    let target = member_store_for(user)
+    target.blacklisted = true
+    target.blacklist_reason = reason
+    reply ephemeral "{user.mention} をブラックリストに追加しました（自動ロール付与を拒否し、星燈のロールパネル・購入も拒否します）"
+  }
+
+  command remove {
+    description "メンバーをブラックリストから削除します"
+    option user: member {
+      description "対象メンバー"
+      required
+    }
+    let target = member_store_for(user)
+    target.blacklisted = false
+    target.blacklist_reason = ""
+    reply ephemeral "{user.mention} をブラックリストから削除しました"
+  }
+}
+
+# ⚙️ イベントログ送信先設定（18種）
+command_group logs {
+  description "イベントログの送信先を設定します"
+  permission manage_guild
+  contexts guild
+
+  command set {
+    description "ログの送信先を設定します"
+    option event: string {
+      description "ログの種別"
+      required
+      choices {
+        choice "メッセージ編集" "message_edit"
+        choice "メッセージ削除" "message_delete"
+        choice "メンバー参加" "member_join"
+        choice "メンバー退出" "member_leave"
+        choice "ロール変更" "role_update"
+        choice "自動ロール付与の拒否" "autorole_refused"
+        choice "VCログ（共通）" "voice"
+        choice "VCログ（全体・入室のみ）" "voice_join"
+        choice "VCログ（全体・退出のみ）" "voice_leave"
+        choice "VCカテゴリー別" "voice_category"
+        choice "VCカテゴリー別（入室）" "voice_category_join"
+        choice "VCカテゴリー別（退出）" "voice_category_leave"
+        choice "VCチャンネル別" "voice_channel"
+        choice "スレッド作成（全体）" "thread"
+        choice "スレッド作成（カテゴリー別）" "thread_category"
+        choice "招待経由の参加" "invite_join"
+        choice "招待経由の退出" "invite_leave"
+        choice "招待リンク作成" "invite_create"
+      }
+    }
+    option channel: channel {
+      description "ログを送るチャンネル"
+      required
+    }
+    option target_id: string {
+      description "対象のカテゴリーIDまたはチャンネルID（VC・スレッドの種別で指定）"
+      default ""
+    }
+    if set_log(event, channel.id, target_id) {
+      reply ephemeral "ログ送信先を設定しました（種別: {event}、送信先: {channel.mention}）"
+    } else {
+      reply ephemeral "この種別では対象のカテゴリーIDまたはチャンネルID（target_id）が必要です"
+    }
+  }
+
+  command disable {
+    description "ログの送信先設定を解除します"
+    option event: string {
+      description "ログの種別"
+      required
+      choices {
+        choice "メッセージ編集" "message_edit"
+        choice "メッセージ削除" "message_delete"
+        choice "メンバー参加" "member_join"
+        choice "メンバー退出" "member_leave"
+        choice "ロール変更" "role_update"
+        choice "自動ロール付与の拒否" "autorole_refused"
+        choice "VCログ（共通）" "voice"
+        choice "VCログ（全体・入室のみ）" "voice_join"
+        choice "VCログ（全体・退出のみ）" "voice_leave"
+        choice "VCカテゴリー別" "voice_category"
+        choice "VCカテゴリー別（入室）" "voice_category_join"
+        choice "VCカテゴリー別（退出）" "voice_category_leave"
+        choice "VCチャンネル別" "voice_channel"
+        choice "スレッド作成（全体）" "thread"
+        choice "スレッド作成（カテゴリー別）" "thread_category"
+        choice "招待経由の参加" "invite_join"
+        choice "招待経由の退出" "invite_leave"
+        choice "招待リンク作成" "invite_create"
+      }
+    }
+    option target_id: string {
+      description "対象のカテゴリーIDまたはチャンネルID（VC・スレッドの種別で指定）"
+      default ""
+    }
+    if clear_log(event, target_id) {
+      reply ephemeral "ログ送信先を解除しました（種別: {event}）"
+    } else {
+      reply ephemeral "この種別では対象のカテゴリーIDまたはチャンネルID（target_id）が必要です"
+    }
+  }
+}
+
+# 📌 固定メッセージ設定（チャンネルごとに辞書で複数保持します）
+command_group sticky {
+  description "チャンネルの下部に固定メッセージを表示します"
+  permission manage_guild
+  contexts guild
+
+  command set {
+    description "固定メッセージを設定します"
+    bot_permission manage_messages, read_message_history
+    option channel: channel {
+      description "対象チャンネル"
+      required
+    }
+    option message: string {
+      description "固定する本文"
+      required
+      max_length 2000
+    }
+    let stickies = guild_store.sticky_messages
+    stickies[channel.id] = {message: message, message_id: ""}
+    guild_store.sticky_messages = stickies
+    repost_sticky(channel)
+    reply ephemeral "固定メッセージを設定しました（対象: {channel.mention}）"
+  }
+
+  command remove {
+    description "固定メッセージを解除します"
+    bot_permission manage_messages, read_message_history
+    option channel: channel {
+      description "対象チャンネル"
+      required
+    }
+    if dict_has(guild_store.sticky_messages, channel.id) {
+      let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
+      let old_id = dict_get(sticky, "message_id", "")
+      if old_id != "" {
+        let old = fetch_message(channel, old_id)
+        if old exists {
+          delete_message old
+        }
+      }
+      let stickies = guild_store.sticky_messages
+      dict_remove(stickies, channel.id)
+      guild_store.sticky_messages = stickies
+      reply ephemeral "固定メッセージを解除しました（対象: {channel.mention}）"
+    } else {
+      reply ephemeral "そのチャンネルには固定メッセージが設定されていません"
+    }
+  }
+}
+
+# ⚙️ ゲームルール設定（指定された項目だけ更新します）
+command game-config {
+  description "ポイントの獲得と抽選のルールを設定します"
+  permission manage_guild
+  guild_only
+  option points_per_message: number {
+    description "メッセージ1回で獲得するポイント（pt）"
+    min 1
+    max 1000
+  }
+  option cooldown_seconds: number {
+    description "ポイント獲得のクールダウン（秒）"
+    min 0
+    max 86400
+  }
+  option daily_limit: number {
+    description "1日に獲得できるポイントの上限（pt）"
+    min 1
+    max 100000
+  }
+  option lottery_cost: number {
+    description "抽選に必要なポイント（pt）"
+    min 1
+    max 100000
+  }
+  option lottery_prize: number {
+    description "当選時に追加で獲得するポイント（pt）"
+    min 0
+    max 1000000
+  }
+  option lottery_chance: number {
+    description "当選確率（%）"
+    min 0
+    max 100
+  }
+  if points_per_message exists {
+    guild_store.game_points_per_message = points_per_message
+  }
+  if cooldown_seconds exists {
+    guild_store.game_cooldown_seconds = cooldown_seconds
+  }
+  if daily_limit exists {
+    guild_store.game_daily_limit = daily_limit
+  }
+  if lottery_cost exists {
+    guild_store.game_lottery_cost = lottery_cost
+  }
+  if lottery_prize exists {
+    guild_store.game_lottery_prize = lottery_prize
+  }
+  if lottery_chance exists {
+    guild_store.game_lottery_chance = lottery_chance
+  }
+  reply ephemeral "ゲーム設定を保存しました。メッセージ1回: {guild_store.game_points_per_message}pt / クールダウン: {guild_store.game_cooldown_seconds}秒 / 1日の上限: {guild_store.game_daily_limit}pt / 抽選: {guild_store.game_lottery_cost}pt（当選確率: {guild_store.game_lottery_chance}%、当選時の追加報酬: {guild_store.game_lottery_prize}pt）。"
+}
+
+# 🎙️ 一時VC自動生成設定（ロビーは辞書で複数保持します）
+command_group vc-auto {
+  description "ロビーへの参加で専用VCを作成する機能を設定します"
+  permission manage_guild
+  contexts guild
+
+  command set {
+    description "ロビーVCと一時VCの生成先カテゴリーを登録します"
+    option lobby: voice_channel {
+      description "ロビーにするボイスチャンネル"
+      required
+    }
+    option category: channel {
+      description "一時VCを作成するカテゴリー（省略時はロビーの親カテゴリー）"
+    }
+    option mode: string {
+      description "一時VCの命名方式（省略時はユーザー名方式）"
+      default "username"
+      choices {
+        choice "ユーザー名方式（従来）" "username"
+        choice "採番方式（〇〇の宴・壱…）" "numbered"
+      }
+    }
+    option base: string {
+      description "採番方式で使うベース名"
+      default ""
+    }
+    let category_id = lobby.category_id
+    if category exists {
+      category_id = category.id
+    }
+    let lobbies = guild_store.vc_lobbies
+    lobbies[lobby.id] = {category_id: category_id, mode: mode, base: base}
+    guild_store.vc_lobbies = lobbies
+    reply ephemeral "ロビー {lobby.mention} を登録しました。ロビーに参加すると専用ボイスチャンネルを作成し、誰もいなくなると削除します。"
+  }
+
+  command remove {
+    description "ロビーVCの登録を解除します"
+    option lobby: voice_channel {
+      description "登録を解除するロビーVC"
+      required
+    }
+    if dict_has(guild_store.vc_lobbies, lobby.id) {
+      let lobbies = guild_store.vc_lobbies
+      dict_remove(lobbies, lobby.id)
+      guild_store.vc_lobbies = lobbies
+      reply ephemeral "ロビー {lobby.mention} の登録を解除しました"
+    } else {
+      reply ephemeral "そのロビーVCは登録されていません"
+    }
+  }
+
+  command list {
+    description "登録済みのロビーVCと生成中の一時VCを表示します"
+    if count(guild_store.vc_lobbies) == 0 {
+      reply ephemeral "登録済みのロビーVCはありません"
+    } else {
+      let lines = []
+      for lobby_id, lobby in guild_store.vc_lobbies {
+        append(lines, "ロビー {lobby_id}（方式: {dict_get(lobby, \"mode\", \"username\")}）")
+      }
+      reply ephemeral "登録済みロビーVC（{count(guild_store.vc_lobbies)}件）\n{join(lines, \"\\n\")}\n生成中の一時VC: {count(guild_store.vc_temp_channels)}件"
+    }
+  }
+}
+
+# 🎮 ゲームポイント変更（共有storeのため星燈の残高へそのまま反映されます）
+command game-points {
+  description "メンバーのゲームポイントを変更します"
+  permission manage_guild
+  guild_only
+  option user: member {
+    description "対象メンバー"
+    required
+  }
+  option amount: number {
+    description "変更するポイント（pt、マイナスも指定できます）"
+    required
+    min -1000000
+    max 1000000
+  }
+  option reason: string {
+    description "変更する理由"
+    required
+    max_length 200
+  }
+  let target = member_store_for(user)
+  target.points += amount
+  append_record("game_logs", user, {game: "system", delta: amount, reason: reason})
+  reply ephemeral "{user.mention} のゲームポイントを {amount}pt 変更しました（合計 {target.points}pt、理由: {reason}）"
+}
+
+# 🎮 ゲーム履歴（共有履歴のため星燈のゲーム履歴も含みます）
+command game-logs {
+  description "ゲームポイントの変更履歴を確認します"
+  permission manage_guild
+  guild_only
+  option user: member {
+    description "調査対象のメンバー（省略時は全員）"
+  }
+  option game: string {
+    description "絞り込むゲーム（省略時はすべて）"
+    choices {
+      choice "🎲 サイコロ" "dice"
+      choice "🪙 コイントス" "coin"
+      choice "✊ じゃんけん" "rps"
+      choice "🎯 HIGH & LOW" "highlow"
+      choice "🎰 スロット" "slots"
+      choice "🃏 ブラックジャック" "blackjack"
+      choice "🎯 ルーレット" "roulette"
+      choice "❓ クイズ" "quiz"
+      choice "🔢 数字当て" "numberguess"
+      choice "⚙️ システム" "system"
+    }
+  }
+  let game_filter = ""
+  if game exists {
+    game_filter = game
+  }
+  let lines = []
+  if user exists {
+    for entry in recent_records("game_logs", 20, user) {
+      if game_filter == "" or entry.game == game_filter {
+        append(lines, "{entry.game}: {entry.delta}pt（{dict_get(entry, \"reason\", \"\")}）")
+      }
+    }
+  } else {
+    for entry in recent_records("game_logs", 20) {
+      if game_filter == "" or entry.game == game_filter {
+        append(lines, "{entry.game}: {entry.delta}pt（{dict_get(entry, \"reason\", \"\")}）")
+      }
+    }
+  }
+  if count(lines) == 0 {
+    reply ephemeral "ゲーム履歴はありません（星燈と共有する履歴です）"
+  } else {
+    reply ephemeral "ゲーム履歴（直近{count(lines)}件）\n{join(lines, \"\\n\")}"
+  }
+}
+
+# 🎮 ミニゲーム統計（ポイントは共有store、履歴は星燈と共有）
+command game-stats {
+  description "ミニゲームの統計を表示します"
+  permission manage_guild
+  guild_only
+  let lines = []
+  for row in top_members("points", 10) {
+    append(lines, "{row.rank}位 {row.name}: {row.value}pt")
+  }
+  let total_records = count_records("game_logs")
+  if count(lines) == 0 {
+    reply ephemeral "ゲーム統計: 履歴 {total_records} 件。まだポイント保有者がいません"
+  } else {
+    reply ephemeral "ゲーム統計: 履歴 {total_records} 件\n{join(lines, \"\\n\")}"
+  }
+}

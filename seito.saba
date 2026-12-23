@@ -1,0 +1,2100 @@
+# 📌 星燈（general）SabaLang版試作（v0.20.0追随）
+# 💡 nightcalm 5体のうち星燈19コマンドを近似実装した試作です
+# 💡 本番nightcalm・実Discord・トークン・実ギルドIDには一切触れません。秘密情報は書きません
+# 💡 第15〜20段階へ追随済み: bot_permission、env許可リスト＋owner_env＋
+# 💡 bot_owner_only、共有store、allow_local経由の/ai、guild_leaveで許可外
+# 💡 サーバーから実際に退出、許可・ブラックリストはenv override、ゲーム履歴は
+# 💡 共有履歴、商品・所持品・チケット・パネル・募集はstore辞書型＋セッション
+# 💡 状態で複数保持、招待追跡の実績集計、ブラックジャックの手札表示まで
+# 💡 既知の近似: 永続ボタンのラベルは固定のため、ロール表示名は本文の対応表で
+# 💡 示します。既存DB移行は対象外です（import-storeの手順はREADME参照）
+bot "星燈" {
+  intents guilds, guild_members, guild_messages, guild_invites
+  presence online watching "星燈"
+  # 💡 Botオーナーは環境変数で指定します（未設定の間は/ownerを誰も実行できません）
+  owner_env "NIGHTCALM_OWNER_IDS"
+  # 💡 許可外サーバーからBot自身が退出する明示opt-inです
+  guild_leave enabled
+  # 💡 非秘密の設定だけを許可リストで読みます。シークレットはbearer_env経由で渡し、
+  # 💡 ここへは書きません。サイトAPIのホストはhttp allowと合わせて実ホストへ差し替えます
+  env {
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_AI_MODEL"
+    override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
+  }
+  http {
+    # 💡 サイトAPI（プレースホルダ。実ホストへ差し替えてください）
+    allow "site.example.com"
+    # 💡 /aiの同一マシンllama（ポートはプレースホルダ。実ポートへ差し替えてください）
+    allow_local "127.0.0.1:8080"
+    timeout 30
+    max_bytes 262144
+  }
+}
+
+# 📌 保存領域
+# 💡 メンバーごと: ポイント・ゲーム成績・おみくじ・所持品・招待・ゲーム途中状態
+# 💡 points/plays/winsとブラックリストは影縫と共有します（shared）。起動時に全Botへ
+# 💡 同じ共有store（--shared-store か SABA_SHARED_STORE_PATH）を渡してください
+# 💡 所持品は辞書型（商品ID→true）、ブラックジャックの手札はセッション状態です
+store member {
+  points: number default 0 shared
+  plays: number default 0 shared
+  wins: number default 0 shared
+  blacklisted: boolean default false shared
+  blacklist_reason: string default "" shared
+  omikuji_date: string default ""
+  omikuji_result: string default ""
+  owned_items: dict default {}
+  invite_code: string default ""
+  invite_channel_id: string default ""
+  invite_uses: number default 0
+  quiz_answer: number default -1
+  guess_target: number default 0
+  guess_left: number default 0
+  hl_current: number default 0
+}
+
+# 💡 サーバーごと: ショップ・役職登録・受付設定・ロールパネル・募集・チケット一覧
+# 💡 商品・チケット・パネル・募集は辞書型で複数保持し、パネル・募集は
+# 💡 セッション状態にも同じ内容を持ちます（再起動時は辞書から復元します）。
+# 💡 運営役職は共有storeで影縫・言ノ葉・紡言の判定にも効きます
+store guild {
+  shop_items: dict default {}
+  staff_roles: dict default {} shared
+  ticket_category: string default ""
+  ticket_staff_role: string default ""
+  ticket_record_channel: string default ""
+  ticket_channels: dict default {}
+  tsuki_category: string default ""
+  tsuki_staff_role: string default ""
+  role_panels: dict default {}
+  recruits: dict default {}
+  site_contact_cursor: number default -1
+}
+
+# 💡 Bot全体: heartbeatの記録だけです。許可・ブラックリストはenv overrideで
+# 💡 共有store側に上書きが入り、5体すべてへ効きます
+store global {
+  heartbeat_count: number default 0
+  heartbeat_failures: number default 0
+}
+
+# 💡 履歴: ゲーム結果は共有履歴で影縫の/game-logs・/game-statsからも見えます
+# 💡 （limitは影縫とそろえます）。参加記録は招待者つきで星燈側に残します
+history shared game_logs {
+  limit 10000
+}
+
+history invite_joins {
+  limit 10000
+}
+
+on ready {
+  let allowed_count = count(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"))
+  log "星燈（SabaLang試作）が起動しました（環境変数の許可サーバー {allowed_count} 件）"
+}
+
+# 💡 許可判定: env overrideで上書きされた許可リストにあり、
+# 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
+fn guild_join_allowed() {
+  if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+    return false
+  }
+  return env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild.id
+}
+
+# 💡 許可外・ブラックリスト対象なら、理由を記録してBot自身が退出します
+# 💡 （guild_leave enabled の明示opt-inと leave_guild 明示文がそろった場合だけ）
+on guild_join {
+  if guild_join_allowed() {
+    log "{guild.name} は許可サーバーです"
+  } else {
+    log warn "{guild.name} は許可リストに無い、またはブラックリスト対象のため退出します"
+    leave_guild guild reason "許可サーバーではありません"
+  }
+}
+
+# 📌 共通関数
+# 💡 区切り文字入りの保存形式を壊さないよう、入力中の区切りを置換します
+fn sanitize(text: string) {
+  let cleaned = replace(text, "|", "／")
+  cleaned = replace(cleaned, ",", "、")
+  cleaned = replace(cleaned, "\n", " ")
+  return trim(cleaned)
+}
+
+# 💡 リストに値が含まれるか（in演算子が無いため関数で書きます）
+fn list_contains(values: list, target: string) {
+  for value in values {
+    if value == target {
+      return true
+    }
+  }
+  return false
+}
+
+# 💡 登録済み運営役職ロール名の一覧（未登録分は除きます）
+# 💡 登録は共有storeのstaff_roles（役職名→ロールID）で、影縫・言ノ葉・
+# 💡 紡言の運営判定にも同じ登録が効きます
+fn staff_role_names() {
+  let names = []
+  for role_id in values(guild_store.staff_roles) {
+    if role_id != "" {
+      let role = find_role(guild, role_id)
+      if role exists {
+        append(names, role.name)
+      }
+    }
+  }
+  return names
+}
+
+# 💡 日常対応（夜衛以上相当）: サーバー管理権限か、登録済み運営役職のいずれか
+fn is_staff() {
+  if has_permission(author, "manage_guild") {
+    return true
+  }
+  let names = staff_role_names()
+  if count(names) == 0 {
+    return false
+  }
+  return has_any_role(author, names)
+}
+
+# 💡 設定変更（近侍・月主相当）: サーバー管理権限か、近侍・月主ロール
+fn is_admin_staff() {
+  if has_permission(author, "manage_guild") {
+    return true
+  }
+  let names = []
+  for key in ["tsukishu", "kinji"] {
+    let role_id = dict_get(guild_store.staff_roles, key, "")
+    if role_id != "" {
+      let role = find_role(guild, role_id)
+      if role exists {
+        append(names, role.name)
+      }
+    }
+  }
+  if count(names) == 0 {
+    return false
+  }
+  return has_any_role(author, names)
+}
+
+# 💡 ゲーム結果をポイント・成績・履歴へ反映し、現在の残高を返します
+fn award_points(game: string, delta: number, won: boolean) {
+  member_store.points += delta
+  if member_store.points < 0 {
+    member_store.points = 0
+  }
+  member_store.plays += 1
+  if won {
+    member_store.wins += 1
+  }
+  append_record("game_logs", member, {game: game, delta: delta, reason: ""})
+  return member_store.points
+}
+
+# 💡 ショップ商品を商品IDで探します。無ければ空のレコードを返します
+fn find_shop_item(item_id: string) {
+  let item = dict_get(guild_store.shop_items, item_id, {})
+  if count(item) == 0 {
+    return {item_id: "", name: "", price: 0, role_id: ""}
+  }
+  return {item_id: item_id, name: dict_get(item, "name", ""), price: dict_get(item, "price", 0), role_id: dict_get(item, "role_id", "")}
+}
+
+# 💡 ロールパネルの状態をセッションと辞書の両方へ保持します（複数パネル対応）
+fn save_panel(message_id: string, state: dict) {
+  session_set("role_panel:" + message_id, state, {ttl_seconds: 2592000})
+  let panels = guild_store.role_panels
+  panels[message_id] = state
+  guild_store.role_panels = panels
+}
+
+# 💡 ロールパネルの状態を引きます。セッションに無ければ辞書から復元します。
+# 💡 メッセージIDで引けず保持が1件だけの場合は、その1件を使います
+fn load_panel(message_id: string) {
+  if session_exists("role_panel:" + message_id) {
+    return session_get("role_panel:" + message_id, {})
+  }
+  let state = dict_get(guild_store.role_panels, message_id, {})
+  if count(state) == 0 and count(guild_store.role_panels) == 1 {
+    for panel_id, panel_state in guild_store.role_panels {
+      state = panel_state
+    }
+  }
+  if count(state) > 0 {
+    session_set("role_panel:" + message_id, state, {ttl_seconds: 2592000})
+  }
+  return state
+}
+
+# 💡 募集の状態をセッションと辞書の両方へ保持します（複数募集対応）
+fn save_recruit(message_id: string, state: dict) {
+  session_set("recruit:" + message_id, state, {ttl_seconds: 604800})
+  let recruits = guild_store.recruits
+  recruits[message_id] = state
+  guild_store.recruits = recruits
+}
+
+# 💡 募集の状態を引きます。セッションに無ければ辞書から復元します。
+# 💡 メッセージIDで引けず保持が1件だけの場合は、その1件を使います。
+# 💡 保存先IDはstateの_message_idに入れて返します
+fn load_recruit(message_id: string) {
+  if session_exists("recruit:" + message_id) {
+    let state = session_get("recruit:" + message_id, {})
+    dict_set(state, "_message_id", message_id)
+    return state
+  }
+  let state = dict_get(guild_store.recruits, message_id, {})
+  let found_id = message_id
+  if count(state) == 0 and count(guild_store.recruits) == 1 {
+    for recruit_id, recruit_state in guild_store.recruits {
+      state = recruit_state
+      found_id = recruit_id
+    }
+  }
+  if count(state) > 0 {
+    session_set("recruit:" + found_id, state, {ttl_seconds: 604800})
+    dict_set(state, "_message_id", found_id)
+  }
+  return state
+}
+
+# 💡 募集パネルの本文を募集の状態から組み立てます
+fn recruit_text(state: dict) {
+  let participants = dict_get(state, "participants", [])
+  let names = dict_get(state, "participant_names", [])
+  let status = "募集中"
+  if dict_get(state, "closed", false) {
+    status = "締切"
+  } else { if count(participants) >= dict_get(state, "capacity", 0) {
+    status = "満員"
+  } }
+  let names_text = "まだいません。参加ボタンからどうぞ。"
+  if count(names) > 0 {
+    names_text = join(names, "、")
+  }
+  let text = "📣 **募集: {dict_get(state, \"title\", \"\")}**（{status}）\n募集者: {dict_get(state, \"creator_name\", \"\")}\n参加枠: {count(participants)} / {dict_get(state, \"capacity\", 0)}人\n参加者: {names_text}"
+  if dict_get(state, "schedule", "") != "" {
+    text += "\n日時: {dict_get(state, \"schedule\", \"\")}"
+  }
+  text += "\n内容:\n{dict_get(state, \"body\", \"\")}"
+  if dict_get(state, "note", "") != "" {
+    text += "\n備考: {dict_get(state, \"note\", \"\")}"
+  }
+  text += "\n参加・辞退は下のボタンから。締切と再開は募集者本人（または運営）だけができます。"
+  return text
+}
+
+# 💡 カテゴリー指定でチャンネルを作ります。保存済みカテゴリーが見つからない・
+# 💡 カテゴリーでない場合は、カテゴリー無しで作って失敗を避けます
+fn make_channel(name: string, kind: string, category_id: string, topic: string) {
+  bot_permission manage_channels
+  guild_only
+  let category = find_channel(guild, category_id)
+  if category exists and category.type == "category" {
+    return create_channel(name, kind, {category: category, topic: topic})
+  }
+  return create_channel(name, kind, {topic: topic})
+}
+
+# 💡 メッセージ報酬は現行どおり影縫が付与し、共有storeのpoints経由で星燈の残高・
+# 💡 ランキング・購入へそのまま反映されます（星燈側では二重付与しません）
+
+# 💡 参加記録はinvite_join()で招待者を特定して残します（実績集計の元です）
+on member_join {
+  bot_permission manage_guild
+  let joined = invite_join()
+  append_record("invite_joins", member, {name: member.display_name, inviter_id: joined.inviter_id, code: joined.code, known: joined.known})
+  if joined.known {
+    log "{member.name} は {joined.inviter_id} の招待（{joined.code}）で参加しました"
+  }
+}
+
+# 💡 退出もinvite_leave()で参加時の招待者を引いて記録します
+on member_leave {
+  bot_permission manage_guild
+  let left = invite_leave()
+  if left.known {
+    log "{member.name} が退出しました（招待者: {left.inviter_id}、コード: {left.code}）"
+  }
+}
+
+# 📌 /ping 応答状態
+command ping {
+  description "星燈の応答状態を確認します"
+  guild_only
+  reply ephemeral "Pong! 星燈は正常に稼働しています。（応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)} / サーバー: {guild.name} / メンバー: {guild.member_count}人）"
+}
+
+# 📌 /role-panel ロール付与パネル
+# 💡 パネルごとにsendの戻り値（メッセージID）でセッション状態を持ち、
+# 💡 複数パネルを同時に保持できます（辞書にも残して再起動後に復元します）
+command_group role-panel {
+  description "ロール付与パネルを投稿します"
+  guild_only
+
+  command create {
+    description "最大5個のロールボタンのパネルを作成します"
+    bot_permission manage_roles
+    guild_only
+
+    option channel: channel {
+      description "パネルの投稿先チャンネル"
+      required
+    }
+
+    option title: string {
+      description "パネルに表示する説明文"
+      required
+      max_length 500
+    }
+
+    option role1: role {
+      description "ロール1"
+      required
+    }
+
+    option label1: string {
+      description "ボタン1の表示名"
+      max_length 80
+      default ""
+    }
+
+    option role2: role {
+      description "ロール2"
+    }
+
+    option label2: string {
+      description "ボタン2の表示名"
+      max_length 80
+      default ""
+    }
+
+    option role3: role {
+      description "ロール3"
+    }
+
+    option label3: string {
+      description "ボタン3の表示名"
+      max_length 80
+      default ""
+    }
+
+    option role4: role {
+      description "ロール4"
+    }
+
+    option label4: string {
+      description "ボタン4の表示名"
+      max_length 80
+      default ""
+    }
+
+    option role5: role {
+      description "ロール5"
+    }
+
+    option label5: string {
+      description "ボタン5の表示名"
+      max_length 80
+      default ""
+    }
+
+    if not is_admin_staff() {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    # 💡 永続ボタンはラベル固定のため、表示名は本文の対応表で示します
+    let roles = [role1]
+    let labels = [label1]
+    if role2 exists {
+      append(roles, role2)
+      append(labels, label2)
+    }
+    if role3 exists {
+      append(roles, role3)
+      append(labels, label3)
+    }
+    if role4 exists {
+      append(roles, role4)
+      append(labels, label4)
+    }
+    if role5 exists {
+      append(roles, role5)
+      append(labels, label5)
+    }
+    let role_ids = []
+    let label_lines = []
+    let index = 0
+    for role in roles {
+      index += 1
+      append(role_ids, role.id)
+      let label_text = labels[index - 1]
+      if label_text == "" {
+        label_text = role.name
+      }
+      append(label_lines, "{index}: {label_text}（{role.name}）")
+    }
+    let sent = send channel {
+      content "{title}\n{join(label_lines, \"\\n\")}\nボタンを押すとロールの付け外しができます。"
+      buttons {
+        button role_panel_1 "ロール1" style primary persistent
+        button role_panel_2 "ロール2" style primary persistent
+        button role_panel_3 "ロール3" style primary persistent
+        button role_panel_4 "ロール4" style primary persistent
+        button role_panel_5 "ロール5" style primary persistent
+      }
+    }
+    save_panel(sent.id, {title: title, role_ids: role_ids, labels: label_lines, channel_id: channel.id})
+    reply ephemeral "ロールパネルを {channel.mention} に投稿しました。"
+  }
+
+  command remove {
+    description "投稿済みのロールパネルを削除します"
+    bot_permission manage_messages, read_message_history
+    guild_only
+
+    option message_id: string {
+      description "削除するパネルメッセージのID"
+      required
+      max_length 32
+    }
+
+    option channel: channel {
+      description "パネルが投稿されているチャンネル"
+      required
+    }
+
+    if not is_admin_staff() {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    let target = fetch_message(channel, message_id)
+    if target exists {
+      delete_message target
+      session_delete("role_panel:" + message_id)
+      let panels = guild_store.role_panels
+      dict_remove(panels, message_id)
+      guild_store.role_panels = panels
+      reply ephemeral "ロールパネルを削除しました。"
+    } else {
+      reply ephemeral "削除できませんでした。指定のメッセージが見つかりません。チャンネルとメッセージIDを確認してください。"
+    }
+  }
+}
+
+# 💡 ロールパネルのボタン共通処理（押されたメッセージIDで状態を引きます）
+fn toggle_panel_role(slot: number) {
+  bot_permission manage_roles
+  guild_only
+  if member_store.blacklisted {
+    reply ephemeral "ブラックリスト対象のため、ロールパネルは利用できません。運営に確認してください。"
+    return
+  }
+  let state = load_panel(message.id)
+  let role_ids = dict_get(state, "role_ids", [])
+  if count(role_ids) == 0 {
+    reply ephemeral "このパネルは古いため使えません。運営に作り直しを依頼してください。"
+    return
+  }
+  if slot > count(role_ids) {
+    reply ephemeral "このボタンに対応するロールは設定されていません。"
+    return
+  }
+  let role = find_role(guild, role_ids[slot - 1])
+  if role exists {
+    if member.has_role(role) {
+      remove_role member role
+      reply ephemeral "ロール「{role.name}」を外しました。"
+    } else {
+      add_role member role
+      reply ephemeral "ロール「{role.name}」を付けました。"
+    }
+  } else {
+    reply ephemeral "対応するロールが見つかりません。運営に確認してください。"
+  }
+}
+
+on button role_panel_1 {
+  bot_permission manage_roles
+  guild_only
+  toggle_panel_role(1)
+}
+
+on button role_panel_2 {
+  bot_permission manage_roles
+  guild_only
+  toggle_panel_role(2)
+}
+
+on button role_panel_3 {
+  bot_permission manage_roles
+  guild_only
+  toggle_panel_role(3)
+}
+
+on button role_panel_4 {
+  bot_permission manage_roles
+  guild_only
+  toggle_panel_role(4)
+}
+
+on button role_panel_5 {
+  bot_permission manage_roles
+  guild_only
+  toggle_panel_role(5)
+}
+
+# 📌 /omikuji 1日1回おみくじ
+command omikuji {
+  description "1日1回おみくじを引きます"
+  guild_only
+  if member_store.omikuji_date == today() {
+    reply ephemeral "今日のおみくじは **{member_store.omikuji_result}** です。（本日分は引き済みです）"
+    stop
+  }
+  let fortune = choice(["大吉", "中吉", "小吉", "吉", "末吉", "凶"])
+  member_store.omikuji_date = today()
+  member_store.omikuji_result = fortune
+  reply ephemeral "今日のおみくじは **{fortune}** です。"
+}
+
+# 📌 /points ポイント残高
+command points {
+  description "ポイント残高を確認します"
+  guild_only
+  reply ephemeral "所持ポイントは **{member_store.points}pt** です。"
+}
+
+# 📌 /lottery ポイント抽選（費用10pt・当選時+50pt・確率20%の現行既定値）
+command lottery {
+  description "ポイントを使って抽選します"
+  guild_only
+  if member_store.points < 10 {
+    reply ephemeral "抽選できませんでした。10pt必要ですが、残高は **{member_store.points}pt** です。"
+    stop
+  }
+  member_store.points -= 10
+  if chance(0.2) {
+    member_store.points += 50
+    append_record("game_logs", member, {game: "lottery", delta: 40})
+    reply ephemeral "当選しました。追加で 50ptを獲得しました。残高は **{member_store.points}pt** です。"
+  } else {
+    append_record("game_logs", member, {game: "lottery", delta: -10})
+    reply ephemeral "今回は外れでした。残高は **{member_store.points}pt** です。"
+  }
+}
+
+# 📌 /shop ポイントショップ
+command_group shop {
+  description "ポイントショップを表示・管理します"
+  guild_only
+
+  command list {
+    description "販売中の商品を表示します"
+    if count(guild_store.shop_items) == 0 {
+      reply ephemeral "販売中の商品はありません。"
+      stop
+    }
+    let lines = []
+    for item_id, item in guild_store.shop_items {
+      if count(lines) < 10 {
+        append(lines, "`{item_id}` — {dict_get(item, \"name\", \"\")}: {dict_get(item, \"price\", 0)}pt")
+      }
+    }
+    reply ephemeral "{join(lines, \"\\n\")}"
+  }
+
+  command add {
+    description "ロール商品を登録します"
+
+    option item_id: string {
+      description "商品ID（英数字とハイフン）"
+      required
+      max_length 50
+    }
+
+    option name: string {
+      description "商品名"
+      required
+      max_length 100
+    }
+
+    option price: number {
+      description "価格（pt）"
+      required
+      min 1
+      max 1000000
+    }
+
+    option role: role {
+      description "購入時に付与するロール"
+      required
+    }
+
+    if not is_admin_staff() {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    if not matches(item_id, "[A-Za-z0-9-]*") or trim(name) == "" {
+      reply ephemeral "商品を登録できませんでした。入力内容に不備があります。商品IDは英数字とハイフンで50文字以内、商品名は空欄不可、価格は1pt以上で入力してください。"
+      stop
+    }
+    let items = guild_store.shop_items
+    items[item_id] = {name: name, price: price, role_id: role.id}
+    guild_store.shop_items = items
+    reply ephemeral "商品「{name}」を登録しました。"
+  }
+}
+
+# 📌 /buy 商品購入（全員に見えて押せ、ロール付与はBot権限で判定します）
+command buy {
+  description "ポイントショップの商品を購入します"
+  bot_permission manage_roles
+  guild_only
+
+  option item_id: string {
+    description "商品ID"
+    required
+    max_length 50
+  }
+
+  if member_store.blacklisted {
+    reply ephemeral "購入できませんでした。ブラックリスト対象のため、ショップは利用できません。運営に確認してください。"
+    stop
+  }
+  let item = find_shop_item(item_id)
+  if item.item_id == "" {
+    reply ephemeral "購入できませんでした。商品「{item_id}」は販売されていません。/shop list で確認してください。"
+    stop
+  }
+  let role = find_role(guild, item.role_id)
+  if dict_has(member_store.owned_items, item_id) {
+    if role exists and not member.has_role(role) {
+      add_role member role
+    }
+    reply ephemeral "「{item.name}」は購入済みで、ロールも付与済みです。残高は **{member_store.points}pt** です。"
+    stop
+  }
+  if member_store.points < item.price {
+    reply ephemeral "購入できませんでした。「{item.name}」は{item.price}pt必要ですが、残高は **{member_store.points}pt** です。"
+    stop
+  }
+  member_store.points -= item.price
+  let owned = member_store.owned_items
+  owned[item_id] = true
+  member_store.owned_items = owned
+  if role exists {
+    add_role member role
+    reply ephemeral "「{item.name}」のロールを付与しました。残高は **{member_store.points}pt** です。"
+  } else {
+    reply ephemeral "購入は記録しましたが、付与するロールが見つかりませんでした。運営に連絡してください。残高は **{member_store.points}pt** です。"
+  }
+}
+
+# 📌 /ticket チケット（個別相談）受付
+command_group ticket {
+  description "チケット（個別相談）受付を設定します"
+  guild_only
+
+  command panel {
+    description "チケット受付パネルを投稿します"
+
+    option channel: channel {
+      description "パネルの投稿先チャンネル"
+      required
+    }
+
+    option category: channel {
+      description "チケットチャンネルの作成先カテゴリー"
+      required
+    }
+
+    option staff_role: role {
+      description "チケットに対応する運営ロール"
+      required
+    }
+
+    option record_channel: channel {
+      description "チケットを閉じたときの記録先フォーラム（任意）"
+    }
+
+    if not is_admin_staff() {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    guild_store.ticket_category = category.id
+    guild_store.ticket_staff_role = staff_role.id
+    if record_channel exists {
+      guild_store.ticket_record_channel = record_channel.id
+    } else {
+      guild_store.ticket_record_channel = ""
+    }
+    send channel {
+      content "🎫 **チケット受付**\n運営への個別相談は、下のボタンからチケットを開いてください。チケット内はあなたと運営だけが見られます。"
+      buttons {
+        button ticket_open "チケットを開く" style primary persistent
+      }
+    }
+    reply ephemeral "チケット受付パネルを設置しました。"
+  }
+
+  command close {
+    description "このチケットを記録して閉じます"
+    bot_permission manage_channels, read_message_history, create_public_threads
+    guild_only
+
+    let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
+    let owner_id = dict_get(ticket, "owner_id", "")
+    if owner_id == "" {
+      reply ephemeral "チケットを閉じられませんでした。このチャンネルはチケットではありません。チケットのチャンネルで実行してください。"
+      stop
+    }
+    if author.id != owner_id and not is_staff() {
+      reply ephemeral "チケットを閉じられませんでした。閉じられるのは、開いた本人と運営だけです。本人または運営に依頼してください。"
+      stop
+    }
+    # 💡 記録は開いた人・開いた時刻と、直近の会話要約（最大20件）です。
+    # 💡 記録先がフォーラムならフォーラム投稿、それ以外は通常送信です
+    if guild_store.ticket_record_channel != "" {
+      let record = find_channel(guild, guild_store.ticket_record_channel)
+      if record exists {
+        let lines = []
+        for entry in fetch_messages(channel, 50) {
+          if count(lines) < 20 and not entry.author.bot {
+            append(lines, "{entry.author.name}: {truncate_text(entry.content, 100)}")
+          }
+        }
+        let body = "🎫 チケット記録: {channel.name}\n開いた人: <@{owner_id}>（{dict_get(ticket, \"owner_name\", \"\")}）\n開いた時刻: {dict_get(ticket, \"opened_at\", \"\")}\n閉じた人: {author.mention}\n会話要約（新しい順、最大20件）:\n{join(lines, \"\\n\")}"
+        if record.type == "forum" {
+          create_forum_post(record, "チケット記録 {channel.name}", truncate_text(body, 2000))
+        } else {
+          send record truncate_text(body, 2000)
+        }
+      }
+    }
+    let tickets = guild_store.ticket_channels
+    dict_remove(tickets, channel.id)
+    guild_store.ticket_channels = tickets
+    reply ephemeral "チケットを閉じました。"
+    delete_channel channel reason "チケットを閉じました"
+  }
+}
+
+# 💡 チケットを開くボタン（本人と運営ロールだけが見えるチャンネルを作ります）
+# 💡 開いているチケットは辞書（チャンネルID→開いた人・時刻）で保持します
+on button ticket_open {
+  bot_permission manage_channels, manage_roles
+  guild_only
+  if guild_store.ticket_category == "" or guild_store.ticket_staff_role == "" {
+    reply ephemeral "チケットを開けませんでした。受付の設定がまだ完了していません。運営に連絡してください。"
+    stop
+  }
+  for channel_id, ticket in guild_store.ticket_channels {
+    if dict_get(ticket, "owner_id", "") == author.id {
+      reply ephemeral "すでに開いているチケットがあります。そちらで相談を続けてください。"
+      stop
+    }
+  }
+  let staff_role = find_role(guild, guild_store.ticket_staff_role)
+  let created = make_channel("ticket-{lower(author.name)}", "text", guild_store.ticket_category, "チケット（{author.display_name}）")
+  let everyone = find_role(guild, guild.id)
+  if everyone exists {
+    set_channel_overwrite created everyone deny view_channel reason "チケットの非公開化"
+  }
+  set_channel_overwrite created member allow view_channel, send_messages reason "チケット本人の閲覧許可"
+  if staff_role exists {
+    set_channel_overwrite created staff_role allow view_channel, send_messages reason "チケット運営の閲覧許可"
+  }
+  let tickets = guild_store.ticket_channels
+  tickets[created.id] = {owner_id: author.id, owner_name: author.display_name, opened_at: now_text()}
+  guild_store.ticket_channels = tickets
+  send created "🎫 {author.mention} さん、チケットを開きました。相談内容を書いてください。閉じるときは /ticket close を実行してください。"
+  reply ephemeral "チケット {created.mention} を開きました。"
+}
+
+# 📌 /tsukigakure 月隠れ制度（担当のみが扱う非公開相談）
+command_group tsukigakure {
+  description "月隠れ制度（担当のみが扱う非公開相談）を設定・支援します"
+  guild_only
+
+  command panel {
+    description "月隠れ相談の受付パネルを投稿します"
+
+    option channel: channel {
+      description "パネルの投稿先チャンネル"
+      required
+    }
+
+    option category: channel {
+      description "相談チャンネルの作成先カテゴリー"
+      required
+    }
+
+    option staff_role: role {
+      description "月隠れ担当ロール（このロールだけが相談を閲覧できます）"
+      required
+    }
+
+    if not is_admin_staff() {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    guild_store.tsuki_category = category.id
+    guild_store.tsuki_staff_role = staff_role.id
+    send channel {
+      content "🌙 **月隠れ相談受付**\n特定のメンバーとの相性や人間関係で浮上しづらい方は、下のボタンから非公開で相談できます。相談内容は月隠れ担当だけが閲覧し、通常の対応記録には残しません。苦手という理由だけで相手が処罰されることはありません。"
+      buttons {
+        button tsuki_open "月隠れ相談を開く" style primary persistent
+      }
+    }
+    reply ephemeral "月隠れ相談の受付パネルを設置しました。"
+  }
+
+  command room {
+    description "相談者と担当だけが見える限定チャンネルを作成します"
+    permission manage_channels, manage_roles
+    guild_only
+
+    option member: member {
+      description "相談者"
+      required
+    }
+
+    if not is_staff() {
+      reply ephemeral "実行できませんでした。この操作は運営（夜衛以上またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    if guild_store.tsuki_category == "" or guild_store.tsuki_staff_role == "" {
+      reply ephemeral "実行できませんでした。月隠れ相談の設定がまだ完了していません。先に /tsukigakure panel で担当ロールとカテゴリーを設定してください。"
+      stop
+    }
+    let staff_role = find_role(guild, guild_store.tsuki_staff_role)
+    let created = make_channel("tsukigakure-{lower(member.name)}", "text", guild_store.tsuki_category, "月隠れ相談（{member.display_name}）")
+    let everyone = find_role(guild, guild.id)
+    if everyone exists {
+      set_channel_overwrite created everyone deny view_channel reason "月隠れ相談の非公開化"
+    }
+    set_channel_overwrite created member allow view_channel, send_messages reason "相談者の閲覧許可"
+    if staff_role exists {
+      set_channel_overwrite created staff_role allow view_channel, send_messages reason "月隠れ担当の閲覧許可"
+    }
+    send created "🌙 月隠れ相談の部屋です。ここは相談者と月隠れ担当だけが見られます。"
+    reply ephemeral "限定チャンネル {created.mention} を作成しました。"
+  }
+
+  command vc {
+    description "特定の相手が接続できない専用VCを作成します"
+    permission manage_channels, manage_roles
+    guild_only
+
+    option member: member {
+      description "相談者"
+      required
+    }
+
+    option block: member {
+      description "接続を拒否する相手"
+      required
+    }
+
+    if not is_staff() {
+      reply ephemeral "実行できませんでした。この操作は運営（夜衛以上またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    if member.id == block.id {
+      reply ephemeral "専用VCを作成できませんでした。相談者と接続を拒否する相手に、同じメンバーは指定できません。別のメンバーを指定してください。"
+      stop
+    }
+    if guild_store.tsuki_category == "" {
+      reply ephemeral "実行できませんでした。月隠れ相談の設定がまだ完了していません。先に /tsukigakure panel で担当ロールとカテゴリーを設定してください。"
+      stop
+    }
+    let created = make_channel("月隠れVC-{member.display_name}", "voice", guild_store.tsuki_category, "")
+    set_channel_overwrite created member allow connect, speak reason "相談者の接続許可"
+    set_channel_overwrite created block deny connect reason "指定相手の接続拒否"
+    reply ephemeral "専用VC「{created.name}」を作成しました。（{block.display_name} さんは接続できません）"
+  }
+}
+
+# 💡 月隠れ相談を開くボタン（担当ロールだけが見える部屋を作ります）
+on button tsuki_open {
+  bot_permission manage_channels, manage_roles
+  guild_only
+  if guild_store.tsuki_category == "" or guild_store.tsuki_staff_role == "" {
+    reply ephemeral "月隠れ相談を開けませんでした。受付の設定がまだ完了していません。運営に連絡してください。"
+    stop
+  }
+  let staff_role = find_role(guild, guild_store.tsuki_staff_role)
+  let created = make_channel("tsukigakure-{lower(author.name)}", "text", guild_store.tsuki_category, "月隠れ相談")
+  let everyone = find_role(guild, guild.id)
+  if everyone exists {
+    set_channel_overwrite created everyone deny view_channel reason "月隠れ相談の非公開化"
+  }
+  set_channel_overwrite created member allow view_channel, send_messages reason "相談者の閲覧許可"
+  if staff_role exists {
+    set_channel_overwrite created staff_role allow view_channel, send_messages reason "月隠れ担当の閲覧許可"
+  }
+  send created "🌙 {author.mention} さん、月隠れ相談の部屋を開きました。ここはあなたと月隠れ担当だけが見られます。記録は残しません。"
+  reply ephemeral "月隠れ相談の部屋 {created.mention} を開きました。"
+}
+
+# 📌 /game ミニゲーム（ボタンで遊ぶ近似実装）
+# 💡 途中状態はメンバーstoreに置くため、同時進行は1人1ゲームずつです
+command game {
+  description "ミニゲーム（サイコロ・じゃんけん・スロット・ブラックジャック等）を開きます"
+  guild_only
+  reply {
+    content "🎮 **ミニゲーム**\n遊びたいゲームのボタンを押してください。勝つとポイントが入ります。（残高: {member_store.points}pt）"
+    owner_only
+    timeout 300
+    buttons {
+      button game_dice "🎲 サイコロ" style primary persistent
+      button game_coin "🪙 コイントス" style primary persistent
+      button game_slots "🎰 スロット" style primary persistent
+      button game_rps_rock "✊ グー" style secondary persistent
+      button game_rps_paper "✋ パー" style secondary persistent
+      button game_rps_scissors "✌️ チョキ" style secondary persistent
+      button game_roulette_red "🎯 ルーレット赤" style danger persistent
+      button game_roulette_black "🎯 ルーレット黒" style secondary persistent
+      button game_roulette_green "🎯 ルーレット緑" style success persistent
+      button game_quiz "❓ クイズ" style primary persistent
+      button game_guess "🔢 数字当て" style primary persistent
+      button game_blackjack "🃏 ブラックジャック" style primary persistent
+      button game_highlow "🎯 HIGH & LOW" style primary persistent
+    }
+  }
+}
+
+on button game_dice {
+  let mine = random_int(1, 6)
+  let bot_roll = random_int(1, 6)
+  if mine > bot_roll {
+    let total = award_points("dice", 10, true)
+    reply ephemeral "🎲 サイコロ: あなた {mine} / 星燈 {bot_roll}。勝ちました！ +10pt（残高 {total}pt）"
+  } else { if mine == bot_roll {
+    total = award_points("dice", 2, false)
+    reply ephemeral "🎲 サイコロ: あなた {mine} / 星燈 {bot_roll}。引き分けです。 +2pt（残高 {total}pt）"
+  } else {
+    total = award_points("dice", 0, false)
+    reply ephemeral "🎲 サイコロ: あなた {mine} / 星燈 {bot_roll}。負けました。（残高 {total}pt）"
+  } }
+}
+
+on button game_coin {
+  let result = choice(["表", "裏"])
+  if result == "表" {
+    let total = award_points("coin", 5, true)
+    reply ephemeral "🪙 コイントス: 表が出ました！ +5pt（残高 {total}pt）"
+  } else {
+    total = award_points("coin", 0, false)
+    reply ephemeral "🪙 コイントス: 裏が出ました。（残高 {total}pt）"
+  }
+}
+
+on button game_slots {
+  let symbols = ["🍒", "🍋", "🍊", "🍇", "🔔", "⭐", "7️⃣"]
+  let a = choice(symbols)
+  let b = choice(symbols)
+  let c = choice(symbols)
+  if a == b and b == c {
+    let total = award_points("slots", 50, true)
+    reply ephemeral "🎰 スロット: {a} {b} {c}。3つ揃いました！ +50pt（残高 {total}pt）"
+  } else { if a == b or b == c or a == c {
+    total = award_points("slots", 10, true)
+    reply ephemeral "🎰 スロット: {a} {b} {c}。2つ揃いました。 +10pt（残高 {total}pt）"
+  } else {
+    total = award_points("slots", 0, false)
+    reply ephemeral "🎰 スロット: {a} {b} {c}。揃いませんでした。（残高 {total}pt）"
+  } }
+}
+
+# 💡 じゃんけん共通処理（0=グー、1=チョキ、2=パー）
+fn play_rps(mine: number) {
+  let bot_hand = random_int(0, 2)
+  let names = ["✊ グー", "✌️ チョキ", "✋ パー"]
+  if mine == bot_hand {
+    let total = award_points("rps", 2, false)
+    reply ephemeral "✊ じゃんけん: あなた {names[mine]} / 星燈 {names[bot_hand]}。あいこです。 +2pt（残高 {total}pt）"
+  } else { if (mine == 0 and bot_hand == 1) or (mine == 1 and bot_hand == 2) or (mine == 2 and bot_hand == 0) {
+    total = award_points("rps", 10, true)
+    reply ephemeral "✊ じゃんけん: あなた {names[mine]} / 星燈 {names[bot_hand]}。勝ちました！ +10pt（残高 {total}pt）"
+  } else {
+    total = award_points("rps", 0, false)
+    reply ephemeral "✊ じゃんけん: あなた {names[mine]} / 星燈 {names[bot_hand]}。負けました。（残高 {total}pt）"
+  } }
+}
+
+on button game_rps_rock {
+  play_rps(0)
+}
+
+on button game_rps_scissors {
+  play_rps(1)
+}
+
+on button game_rps_paper {
+  play_rps(2)
+}
+
+# 💡 ルーレット共通処理（0=緑、奇数=赤、偶数=黒の近似です）
+fn play_roulette(pick: string) {
+  let number = random_int(0, 36)
+  let color_name = "黒"
+  if number == 0 {
+    color_name = "緑"
+  } else { if number % 2 == 1 {
+    color_name = "赤"
+  } }
+  if color_name == pick and pick == "緑" {
+    let total = award_points("roulette", 50, true)
+    reply ephemeral "🎯 ルーレット: {number}（{color_name}）。緑が当たりました！ +50pt（残高 {total}pt）"
+  } else { if color_name == pick {
+    total = award_points("roulette", 10, true)
+    reply ephemeral "🎯 ルーレット: {number}（{color_name}）。当たりました！ +10pt（残高 {total}pt）"
+  } else {
+    total = award_points("roulette", 0, false)
+    reply ephemeral "🎯 ルーレット: {number}（{color_name}）。外れました。（残高 {total}pt）"
+  } }
+}
+
+on button game_roulette_red {
+  play_roulette("赤")
+}
+
+on button game_roulette_black {
+  play_roulette("黒")
+}
+
+on button game_roulette_green {
+  play_roulette("緑")
+}
+
+# 💡 クイズは選択肢ラベルが問題ごとに変わるため一時ボタンで出します
+on button game_quiz {
+  let questions = [
+    {q: "JavaScriptで配列の要素数を取得するプロパティは何ですか？", a: ["length", "size", "count", "total"], answer: 0},
+    {q: "Discord Botの開発で、Node.jsでよく使われるライブラリは何ですか？", a: ["discord.js", "express", "react", "lodash"], answer: 0},
+    {q: "HTTPのステータスコード404の意味は何ですか？", a: ["成功", "権限がありません", "見つかりません", "サーバーエラー"], answer: 2},
+    {q: "2進数の「1010」を10進数にすると何ですか？", a: ["8", "10", "12", "20"], answer: 1},
+    {q: "SQLiteのデータベースファイルの拡張子として一般的なものは何ですか？", a: [".db", ".sql", ".txt", ".json"], answer: 0}
+  ]
+  let picked = choice(questions)
+  member_store.quiz_answer = picked.answer
+  reply ephemeral {
+    content "❓ **クイズ**\n{picked.q}"
+    owner_only
+    timeout 120
+    buttons {
+      button quiz_0 picked.a[0] style secondary
+      button quiz_1 picked.a[1] style secondary
+      button quiz_2 picked.a[2] style secondary
+      button quiz_3 picked.a[3] style secondary
+    }
+  }
+}
+
+# 💡 クイズ回答共通処理
+fn answer_quiz(pick: number) {
+  if member_store.quiz_answer < 0 {
+    reply ephemeral "出題中のクイズがありません。/game からクイズを始めてください。"
+    return
+  }
+  let answer = member_store.quiz_answer
+  member_store.quiz_answer = -1
+  if pick == answer {
+    let total = award_points("quiz", 15, true)
+    reply ephemeral "❓ クイズ: 正解です！ +15pt（残高 {total}pt）"
+  } else {
+    total = award_points("quiz", 0, false)
+    reply ephemeral "❓ クイズ: 不正解でした。（残高 {total}pt）"
+  }
+}
+
+on button quiz_0 {
+  answer_quiz(0)
+}
+
+on button quiz_1 {
+  answer_quiz(1)
+}
+
+on button quiz_2 {
+  answer_quiz(2)
+}
+
+on button quiz_3 {
+  answer_quiz(3)
+}
+
+# 💡 数字当ては1〜9から3回まで選べます
+on button game_guess {
+  member_store.guess_target = random_int(1, 9)
+  member_store.guess_left = 3
+  reply ephemeral {
+    content "🔢 **数字当て**\n1〜9の数字を当ててください。あと3回選べます。"
+    owner_only
+    timeout 180
+    buttons {
+      button guess_1 "1" style secondary persistent
+      button guess_2 "2" style secondary persistent
+      button guess_3 "3" style secondary persistent
+      button guess_4 "4" style secondary persistent
+      button guess_5 "5" style secondary persistent
+      button guess_6 "6" style secondary persistent
+      button guess_7 "7" style secondary persistent
+      button guess_8 "8" style secondary persistent
+      button guess_9 "9" style secondary persistent
+    }
+  }
+}
+
+# 💡 数字当て共通処理
+fn play_guess(pick: number) {
+  if member_store.guess_left <= 0 {
+    reply ephemeral "数字当ては始まっていません。/game から始めてください。"
+    return
+  }
+  if pick == member_store.guess_target {
+    member_store.guess_left = 0
+    let total = award_points("numberguess", 20, true)
+    reply ephemeral "🔢 数字当て: {pick}、正解です！ +20pt（残高 {total}pt）"
+    return
+  }
+  member_store.guess_left -= 1
+  let hint = "もっと大きい数字です"
+  if pick > member_store.guess_target {
+    hint = "もっと小さい数字です"
+  }
+  if member_store.guess_left <= 0 {
+    let target = member_store.guess_target
+    total = award_points("numberguess", 0, false)
+    reply ephemeral "🔢 数字当て: 外れました。正解は {target} でした。（残高 {total}pt）"
+  } else {
+    reply ephemeral "🔢 数字当て: {pick} は外れです。{hint}。あと{member_store.guess_left}回選べます。"
+  }
+}
+
+on button guess_1 {
+  play_guess(1)
+}
+
+on button guess_2 {
+  play_guess(2)
+}
+
+on button guess_3 {
+  play_guess(3)
+}
+
+on button guess_4 {
+  play_guess(4)
+}
+
+on button guess_5 {
+  play_guess(5)
+}
+
+on button guess_6 {
+  play_guess(6)
+}
+
+on button guess_7 {
+  play_guess(7)
+}
+
+on button guess_8 {
+  play_guess(8)
+}
+
+on button guess_9 {
+  play_guess(9)
+}
+
+# 💡 ブラックジャックは手札をセッション状態で保持し、手札と合計を表示します。
+# 💡 絵札は10、Aは11として数え、21を超えたら1へ倒します
+fn draw_card() {
+  let rank = random_int(1, 13)
+  let labels = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"]
+  let value = rank
+  if value > 10 {
+    value = 10
+  }
+  if rank == 1 {
+    value = 11
+  }
+  return {label: labels[rank - 1], value: value, ace: rank == 1}
+}
+
+fn hand_total(hand: list) {
+  let total = 0
+  let aces = 0
+  for card in hand {
+    total += dict_get(card, "value", 0)
+    if dict_get(card, "ace", false) {
+      aces += 1
+    }
+  }
+  while total > 21 and aces > 0 {
+    total -= 10
+    aces -= 1
+  }
+  return total
+}
+
+fn hand_text(hand: list) {
+  let labels = []
+  for card in hand {
+    append(labels, dict_get(card, "label", "?"))
+  }
+  return join(labels, " ")
+}
+
+fn blackjack_key() {
+  return "blackjack:{guild.id}:{author.id}"
+}
+
+on button game_blackjack {
+  let player_hand = [draw_card(), draw_card()]
+  let dealer_hand = [draw_card(), draw_card()]
+  session_set(blackjack_key(), {player: player_hand, dealer: dealer_hand}, {ttl_seconds: 1800})
+  reply ephemeral {
+    content "🃏 **ブラックジャック**\nあなたの手札: {hand_text(player_hand)}（合計 {hand_total(player_hand)}）\n星燈の手札: {hand_text([dealer_hand[0]])} ？\nヒット（もう1枚）かスタンド（勝負）を選んでください。"
+    owner_only
+    timeout 180
+    buttons {
+      button bj_hit "ヒット" style primary persistent
+      button bj_stand "スタンド" style secondary persistent
+    }
+  }
+}
+
+on button bj_hit {
+  if not session_exists(blackjack_key()) {
+    reply ephemeral "ブラックジャックは始まっていません。/game から始めてください。"
+    stop
+  }
+  let state = session_get(blackjack_key(), {})
+  let player_hand = dict_get(state, "player", [])
+  let dealer_hand = dict_get(state, "dealer", [])
+  append(player_hand, draw_card())
+  let player_total = hand_total(player_hand)
+  if player_total > 21 {
+    session_delete(blackjack_key())
+    let total = award_points("blackjack", 0, false)
+    reply ephemeral "🃏 ブラックジャック: 手札 {hand_text(player_hand)}（合計 {player_total}）でバーストしました。星燈の手札: {hand_text(dealer_hand)}（合計 {hand_total(dealer_hand)}）。（残高 {total}pt）"
+  } else {
+    session_set(blackjack_key(), {player: player_hand, dealer: dealer_hand}, {ttl_seconds: 1800})
+    reply ephemeral "🃏 ブラックジャック: あなたの手札は {hand_text(player_hand)}（合計 {player_total}）です。ヒットかスタンドを選んでください。"
+  }
+}
+
+on button bj_stand {
+  if not session_exists(blackjack_key()) {
+    reply ephemeral "ブラックジャックは始まっていません。/game から始めてください。"
+    stop
+  }
+  let state = session_get(blackjack_key(), {})
+  let player_hand = dict_get(state, "player", [])
+  let dealer_hand = dict_get(state, "dealer", [])
+  session_delete(blackjack_key())
+  while hand_total(dealer_hand) < 17 {
+    append(dealer_hand, draw_card())
+  }
+  let player_total = hand_total(player_hand)
+  let dealer_total = hand_total(dealer_hand)
+  if dealer_total > 21 or player_total > dealer_total {
+    let total = award_points("blackjack", 20, true)
+    reply ephemeral "🃏 ブラックジャック: あなた {hand_text(player_hand)}（合計 {player_total}） / 星燈 {hand_text(dealer_hand)}（合計 {dealer_total}）。勝ちました！ +20pt（残高 {total}pt）"
+  } else { if player_total == dealer_total {
+    total = award_points("blackjack", 2, false)
+    reply ephemeral "🃏 ブラックジャック: あなた {hand_text(player_hand)}（合計 {player_total}） / 星燈 {hand_text(dealer_hand)}（合計 {dealer_total}）。引き分けです。 +2pt（残高 {total}pt）"
+  } else {
+    total = award_points("blackjack", 0, false)
+    reply ephemeral "🃏 ブラックジャック: あなた {hand_text(player_hand)}（合計 {player_total}） / 星燈 {hand_text(dealer_hand)}（合計 {dealer_total}）。負けました。（残高 {total}pt）"
+  } }
+}
+
+# 💡 HIGH & LOW は現在の数字より次が大きいか小さいかを当てます
+on button game_highlow {
+  member_store.hl_current = random_int(1, 13)
+  reply ephemeral {
+    content "🎯 **HIGH & LOW**\n現在の数字: {member_store.hl_current}\n次の数字は大きい（HIGH）か小さい（LOW）か選んでください。"
+    owner_only
+    timeout 180
+    buttons {
+      button hl_high "HIGH" style primary persistent
+      button hl_low "LOW" style secondary persistent
+    }
+  }
+}
+
+# 💡 HIGH & LOW共通処理
+fn play_highlow(high: boolean) {
+  if member_store.hl_current == 0 {
+    reply ephemeral "HIGH & LOWは始まっていません。/game から始めてください。"
+    return
+  }
+  let current = member_store.hl_current
+  let next = random_int(1, 13)
+  member_store.hl_current = 0
+  if next == current {
+    let total = award_points("highlow", 2, false)
+    reply ephemeral "🎯 HIGH & LOW: {current} → {next}。同じ数字で引き分けです。 +2pt（残高 {total}pt）"
+  } else { if (high and next > current) or (not high and next < current) {
+    total = award_points("highlow", 10, true)
+    reply ephemeral "🎯 HIGH & LOW: {current} → {next}。当たりました！ +10pt（残高 {total}pt）"
+  } else {
+    total = award_points("highlow", 0, false)
+    reply ephemeral "🎯 HIGH & LOW: {current} → {next}。外れました。（残高 {total}pt）"
+  } }
+}
+
+on button hl_high {
+  play_highlow(true)
+}
+
+on button hl_low {
+  play_highlow(false)
+}
+
+# 📌 /today 今日の○○占い
+command today {
+  description "今日の○○を占います"
+  guild_only
+  let items = [
+    "🎯 今日の目標: 後回しにしていたことを1つ片付けてみましょう。",
+    "💡 今日のチャレンジ: 普段はしないことを1つ試してみましょう。",
+    "🍜 今日のおすすめ: 今日は好きなものを食べて、ゆっくり休みましょう。",
+    "🎵 今日の気分: お気に入りの曲を聴いて、気分を整えましょう。",
+    "🐱 今日のひとこと: 焦らなくて大丈夫です。自分のペースで進みましょう。",
+    "🌱 今日のテーマ: 昨日の自分より、ほんの少しだけ前へ進みましょう。",
+    "🍀 今日のラッキー行動: いつもより少し早く行動してみましょう。",
+    "☕ 今日の休憩: 頑張りすぎる前に、しっかり休みましょう。",
+    "🤝 今日のミッション: 誰かに「ありがとう」と伝えてみましょう。",
+    "🎮 今日の遊び: 今日は好きなことを楽しむ時間を作りましょう。"
+  ]
+  reply ephemeral "今日のひとこと: {choice(items)}"
+}
+
+# 📌 /random 今日のひとことガチャ
+command random {
+  description "今日のひとことガチャを引きます"
+  guild_only
+  let items = [
+    "🍀 ラッキー: 今日は小さな挑戦が良い結果につながるかもしれません。",
+    "😂 ネタ: 今日は何をしても、だいたい大丈夫です。",
+    "💪 励まし: 無理をしなくて大丈夫です。少しずつ進みましょう。",
+    "🤔 謎の一言: 冷蔵庫を開けると、何かが起こるかもしれません。",
+    "😴 ひとやすみ: 今日は少し休むことも大切です。",
+    "✨ 名言っぽい: 迷ったら、まずやってみましょう。",
+    "🐱 にゃんこ: にゃーん。今日はそれで大丈夫です。",
+    "🎮 ゲーム: 今日はセーブを忘れないようにしましょう。",
+    "🍜 食欲: おいしいものを食べると、幸せな気分になれるかもしれません。",
+    "🌱 成長: 昨日の自分より1ミリだけ前へ進みましょう。"
+  ]
+  if chance(0.03) {
+    reply ephemeral "今日のひとこと: 👑 激レア: このメッセージを見たあなたは、とても運が良い日です。"
+  } else {
+    reply ephemeral "今日のひとこと: {choice(items)}"
+  }
+}
+
+# 📌 /profile ゲームプロフィール
+command profile {
+  description "ゲームプロフィールを表示します"
+  guild_only
+
+  option user: member {
+    description "表示するメンバー（省略時は自分）"
+  }
+
+  let target = member
+  if user exists {
+    target = user
+  }
+  let data = member_store_for(target)
+  let owned_count = count(data.owned_items)
+  reply ephemeral "👤 **{target.display_name} のゲームプロフィール**\nポイント: {data.points}pt\nプレイ回数: {data.plays}回（勝利 {data.wins}回）\n所持アイテム: {owned_count}件\n招待実績: {data.invite_uses}人"
+}
+
+# 📌 /ranking ゲームポイントランキング
+command ranking {
+  description "ゲームポイントランキングを表示します"
+  guild_only
+  let lines = []
+  for row in top_members("points", 10) {
+    append(lines, "{row.rank}位 {row.name}: {row.value}pt")
+  }
+  if count(lines) == 0 {
+    reply ephemeral "🏆 ゲームランキングはまだありません。"
+    stop
+  }
+  reply ephemeral "🏆 **ゲームランキング**\n{join(lines, \"\\n\")}"
+}
+
+# 📌 /ai ローカルAI（同一マシンのllamaへallow_localで接続）
+# 💡 接続先はbot宣言のallow_local "127.0.0.1:8080"（プレースホルダのポート）。
+# 💡 実ポートへ差し替え、モデル名は環境変数NIGHTCALM_AI_MODELで渡します。
+# 💡 dry-run / saba testでは実通信せず、スタブ応答なしとして案内まで通ります
+command ai {
+  description "ローカルAIに質問します"
+  guild_only
+  cooldown 10 seconds per user
+
+  option prompt: string {
+    description "AIへの質問・お題"
+    required
+    max_length 500
+  }
+
+  defer ephemeral
+  try {
+    let model = env("NIGHTCALM_AI_MODEL", "local-model")
+    let response = http_post("http://127.0.0.1:8080/v1/chat/completions", {json: {model: model, stream: false, messages: [{role: "user", content: prompt}]}})
+    if response.ok {
+      let answer = response.json.choices[0].message.content
+      followup ephemeral "🤖 {answer}"
+    } else {
+      followup ephemeral "🤖 ローカルAIから応答がありませんでした（status {response.status}）。llamaが起動しているか、allow_localのポートが合っているか確認してください。"
+    }
+  } catch error {
+    log error "ローカルAIへの接続に失敗しました: {error.message}"
+    followup ephemeral "🤖 ローカルAIへ接続できませんでした。llamaが起動しているか確認してください。"
+  }
+}
+
+# 📌 /invite 招待リンクと実績
+# 💡 参加・退出はinvite_join() / invite_leave()で記録し、実績は
+# 💡 invite_stats() / invite_stats_for()で集計します（参加・退出・現在数）
+command_group invite {
+  description "招待リンクを作成し、招待の記録と実績を確認します"
+  guild_only
+
+  command create {
+    description "自分の招待リンクパネルを開きます（作成・作り直しはボタンで行います）"
+
+    option channel: channel {
+      description "招待先チャンネル（省略時はこのチャンネル）"
+    }
+
+    if channel exists {
+      member_store.invite_channel_id = channel.id
+    } else {
+      member_store.invite_channel_id = ""
+    }
+    reply ephemeral {
+      content "🔗 **招待リンク**\n下のボタンで、あなた専用の招待リンクを作成・作り直しできます。"
+      buttons {
+        button invite_issue "招待リンクを作成" style primary persistent
+      }
+    }
+  }
+
+  command stats {
+    description "招待の実績を表示します"
+    bot_permission manage_guild
+    guild_only
+
+    option user: member {
+      description "対象メンバー（省略時は自分）"
+    }
+
+    let target = member
+    if user exists {
+      target = user
+    }
+    let data = member_store_for(target)
+    let stats = invite_stats_for(target)
+    data.invite_uses = stats.current
+    let link_text = "未作成（/invite create から作成できます）"
+    if data.invite_code != "" {
+      link_text = data.invite_code
+      for invite in list_invites(guild) {
+        if invite.code == data.invite_code {
+          link_text = "{invite.code}（使用 {invite.uses}回）"
+        }
+      }
+    }
+    reply ephemeral "🔗 **{target.display_name} さんの招待実績**\n招待で参加: {stats.joins}人 / 退出: {stats.leaves}人 / 現在: {stats.current}人\n招待リンク: {link_text}"
+  }
+
+  command ranking {
+    description "招待ランキング（上位10人）を表示します"
+    bot_permission manage_guild
+    guild_only
+    let lines = []
+    for row in invite_stats() {
+      if row.inviter_id != "" and count(lines) < 10 {
+        let inviter = find_member(guild, row.inviter_id)
+        let inviter_name = row.inviter_id
+        if inviter exists {
+          inviter_name = inviter.display_name
+        }
+        append(lines, "{count(lines) + 1}位 {inviter_name}: 現在 {row.current}人（参加 {row.joins}人 / 退出 {row.leaves}人）")
+      }
+    }
+    if count(lines) == 0 {
+      reply ephemeral "🔗 招待ランキングはまだありません。（招待経由の参加が記録されると載ります）"
+      stop
+    }
+    reply ephemeral "🔗 **招待ランキング**\n{join(lines, \"\\n\")}"
+  }
+
+  command recent {
+    description "最近の参加記録を表示します（運営役職が必要です）"
+    if not is_staff() {
+      reply ephemeral "実行できませんでした。この操作は運営（夜衛以上またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    let lines = []
+    for entry in recent_records("invite_joins", 10) {
+      if dict_get(entry, "known", false) {
+        append(lines, "{entry.name}（招待者: <@{dict_get(entry, \"inviter_id\", \"\")}>、{entry.created_at}）")
+      } else {
+        append(lines, "{entry.name}（招待者不明、{entry.created_at}）")
+      }
+    }
+    if count(lines) == 0 {
+      reply ephemeral "🔗 最近の参加記録はまだありません。"
+      stop
+    }
+    reply ephemeral "🔗 **最近の参加記録**\n{join(lines, \"\\n\")}"
+  }
+
+  command panel {
+    description "招待リンク発行パネルをチャンネルに設置します（運営役職が必要です）"
+
+    option channel: channel {
+      description "設置先チャンネル（省略時はこのチャンネル）"
+    }
+
+    if not is_staff() {
+      reply ephemeral "実行できませんでした。この操作は運営（夜衛以上またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    # 💡 チャンネル省略時は、実行したチャンネルへパネル自体を返信します
+    if channel exists {
+      send channel {
+        content "🔗 **招待リンク発行**\n下のボタンで、あなた専用の招待リンクを作成できます。"
+        buttons {
+          button invite_issue "招待リンクを作成" style primary persistent
+        }
+      }
+      reply ephemeral "招待リンク発行パネルを設置しました。"
+    } else {
+      reply {
+        content "🔗 **招待リンク発行**\n下のボタンで、あなた専用の招待リンクを作成できます。"
+        buttons {
+          button invite_issue "招待リンクを作成" style primary persistent
+        }
+      }
+    }
+  }
+}
+
+# 💡 招待リンク発行ボタン（作成先はコマンド指定チャンネルか、押した場所です）
+on button invite_issue {
+  bot_permission create_instant_invite
+  guild_only
+  let destination = channel
+  if member_store.invite_channel_id != "" {
+    let found = find_channel(guild, member_store.invite_channel_id)
+    if found exists {
+      destination = found
+    }
+  }
+  let invite = create_invite(destination, {max_age: 0, max_uses: 0, unique: true, reason: "招待リンク発行"})
+  member_store.invite_code = invite.code
+  reply ephemeral "🔗 あなたの招待リンクです: {invite.url}"
+}
+
+# 📌 /recruit 募集作成（モーダル＋参加ボタン）
+modal recruit_form {
+  title "募集を作成"
+  field recruit_title {
+    label "タイトル"
+    required
+    placeholder "例：VALORANT カスタム募集"
+    max_length 100
+  }
+  field recruit_schedule {
+    label "日時（任意）"
+    placeholder "例：今日 21:00〜"
+    max_length 100
+  }
+  field recruit_body {
+    label "募集内容"
+    style paragraph
+    required
+    placeholder "内容や参加条件を書いてください"
+    max_length 1000
+  }
+  field recruit_capacity {
+    label "募集人数（参加ボタンで入れる人数）"
+    required
+    placeholder "例：4（1〜50）"
+    max_length 2
+  }
+  field recruit_note {
+    label "備考（任意）"
+    placeholder "例：初心者歓迎、途中参加OK"
+    max_length 500
+  }
+}
+
+command recruit {
+  description "募集を作成します（テンプレート入力・参加ボタン・定員つき）"
+  guild_only
+  show_modal recruit_form
+}
+
+on modal recruit_form {
+  let capacity = parse_number(trim(recruit_capacity))
+  if trim(recruit_title) == "" or trim(recruit_body) == "" {
+    reply ephemeral "タイトルと募集内容は必須です。もう一度 /recruit から入力し直してください。"
+    stop
+  }
+  if capacity < 1 or capacity > 50 {
+    reply ephemeral "募集人数は1〜50人で入力してください。もう一度 /recruit から入力し直してください。"
+    stop
+  }
+  let state = {title: trim(recruit_title), schedule: trim(recruit_schedule), body: recruit_body, note: trim(recruit_note), capacity: capacity, creator_id: author.id, creator_name: author.display_name, closed: false, participants: [], participant_names: []}
+  let sent = reply {
+    content "{recruit_text(state)}"
+    buttons {
+      button recruit_join "参加する" style success persistent
+      button recruit_leave "辞退する" style secondary persistent
+      button recruit_toggle "締切／再開" style danger persistent
+    }
+  }
+  save_recruit(sent.id, state)
+}
+
+# 💡 募集ボタンは押されたメッセージIDで募集を引きます（複数募集対応）
+on button recruit_join {
+  let state = load_recruit(message.id)
+  if count(state) == 0 {
+    reply ephemeral "この募集は見つかりませんでした。"
+    stop
+  }
+  if dict_get(state, "closed", false) {
+    reply ephemeral "この募集は締め切られています。"
+    stop
+  }
+  let participants = dict_get(state, "participants", [])
+  let names = dict_get(state, "participant_names", [])
+  if list_contains(participants, author.id) {
+    reply ephemeral "既にこの募集に参加しています。"
+    stop
+  }
+  if count(participants) >= dict_get(state, "capacity", 0) {
+    reply ephemeral "この募集は満員です。"
+    stop
+  }
+  append(participants, author.id)
+  append(names, author.display_name)
+  dict_set(state, "participants", participants)
+  dict_set(state, "participant_names", names)
+  save_recruit(dict_get(state, "_message_id", message.id), state)
+  update {
+    content "{recruit_text(state)}"
+    buttons {
+      button recruit_join "参加する" style success persistent
+      button recruit_leave "辞退する" style secondary persistent
+      button recruit_toggle "締切／再開" style danger persistent
+    }
+  }
+  reply ephemeral "募集に参加しました。"
+}
+
+on button recruit_leave {
+  let state = load_recruit(message.id)
+  if count(state) == 0 {
+    reply ephemeral "この募集は見つかりませんでした。"
+    stop
+  }
+  let participants = dict_get(state, "participants", [])
+  let names = dict_get(state, "participant_names", [])
+  if not list_contains(participants, author.id) {
+    reply ephemeral "この募集には参加していません。"
+    stop
+  }
+  let kept_ids = []
+  let kept_names = []
+  let index = 0
+  for participant_id in participants {
+    index += 1
+    if participant_id != author.id {
+      append(kept_ids, participant_id)
+      if index <= count(names) {
+        append(kept_names, names[index - 1])
+      }
+    }
+  }
+  dict_set(state, "participants", kept_ids)
+  dict_set(state, "participant_names", kept_names)
+  save_recruit(dict_get(state, "_message_id", message.id), state)
+  update {
+    content "{recruit_text(state)}"
+    buttons {
+      button recruit_join "参加する" style success persistent
+      button recruit_leave "辞退する" style secondary persistent
+      button recruit_toggle "締切／再開" style danger persistent
+    }
+  }
+  reply ephemeral "辞退しました。"
+}
+
+on button recruit_toggle {
+  let state = load_recruit(message.id)
+  if count(state) == 0 {
+    reply ephemeral "この募集は見つかりませんでした。"
+    stop
+  }
+  if author.id != dict_get(state, "creator_id", "") and not is_staff() {
+    reply ephemeral "締切と再開は募集者本人（または夜衛以上の役職・サーバー管理権限の保持者）だけができます。"
+    stop
+  }
+  dict_set(state, "closed", not dict_get(state, "closed", false))
+  save_recruit(dict_get(state, "_message_id", message.id), state)
+  update {
+    content "{recruit_text(state)}"
+    buttons {
+      button recruit_join "参加する" style success persistent
+      button recruit_leave "辞退する" style secondary persistent
+      button recruit_toggle "締切／再開" style danger persistent
+    }
+  }
+  if dict_get(state, "closed", false) {
+    reply ephemeral "募集を締め切りました。参加者はこのまま残ります。"
+  } else {
+    reply ephemeral "募集を再開しました。"
+  }
+}
+
+# 📌 /staff-roles 運営役職ロールの登録
+# 💡 登録は共有storeのstaff_rolesへ入り、影縫・言ノ葉・紡言の運営判定にも効きます
+command_group staff-roles {
+  description "運営役職（月主・近侍・月司・宵守・夜司・夜衛）のロールを登録します"
+  guild_only
+
+  command set {
+    description "指定した役職のロールを登録・更新します（近侍・月主のみ）"
+
+    option tsukishu: role {
+      description "月主のロール"
+    }
+
+    option kinji: role {
+      description "近侍のロール"
+    }
+
+    option tsukiji: role {
+      description "月司のロール"
+    }
+
+    option yoimori: role {
+      description "宵守のロール"
+    }
+
+    option yaji: role {
+      description "夜司のロール"
+    }
+
+    option yaei: role {
+      description "夜衛のロール"
+    }
+
+    if not is_admin_staff() {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    let roles = guild_store.staff_roles
+    let updated = []
+    if tsukishu exists {
+      roles["tsukishu"] = tsukishu.id
+      append(updated, "月主: {tsukishu.name}")
+    }
+    if kinji exists {
+      roles["kinji"] = kinji.id
+      append(updated, "近侍: {kinji.name}")
+    }
+    if tsukiji exists {
+      roles["tsukiji"] = tsukiji.id
+      append(updated, "月司: {tsukiji.name}")
+    }
+    if yoimori exists {
+      roles["yoimori"] = yoimori.id
+      append(updated, "宵守: {yoimori.name}")
+    }
+    if yaji exists {
+      roles["yaji"] = yaji.id
+      append(updated, "夜司: {yaji.name}")
+    }
+    if yaei exists {
+      roles["yaei"] = yaei.id
+      append(updated, "夜衛: {yaei.name}")
+    }
+    if count(updated) == 0 {
+      reply ephemeral "役職ロールは更新されませんでした。登録したい役職のロールを指定してください。"
+    } else {
+      guild_store.staff_roles = roles
+      reply ephemeral "役職ロールを登録しました。\n{join(updated, \"\\n\")}"
+    }
+  }
+
+  command show {
+    description "登録済みの役職ロールを表示します"
+    let lines = []
+    for pair in [["月主", "tsukishu"], ["近侍", "kinji"], ["月司", "tsukiji"], ["宵守", "yoimori"], ["夜司", "yaji"], ["夜衛", "yaei"]] {
+      let role_id = dict_get(guild_store.staff_roles, pair[1], "")
+      if role_id == "" {
+        append(lines, "{pair[0]}: 未登録")
+      } else {
+        let role = find_role(guild, role_id)
+        if role exists {
+          append(lines, "{pair[0]}: {role.name}")
+        } else {
+          append(lines, "{pair[0]}: 登録済み（ロールが見つかりません）")
+        }
+      }
+    }
+    reply ephemeral "👥 **運営役職ロール**\n{join(lines, \"\\n\")}"
+  }
+
+  command clear {
+    description "役職ロールの登録を削除します（近侍・月主のみ）"
+    if not is_admin_staff() {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    guild_store.staff_roles = {}
+    reply ephemeral "役職ロールの登録を削除しました。"
+  }
+}
+
+# 📌 /owner Botオーナー専用（bot_owner_only＋env overrideで実効化）
+# 💡 オーナーは環境変数NIGHTCALM_OWNER_IDSの本人だけです（未設定なら誰も実行不可）。
+# 💡 許可・ブラックリストの変更はenv overrideとして共有storeへ入り、5体すべてへ
+# 💡 効きます。環境変数の初期リストも削除印で無効化でき、再度追加で戻ります。
+# 💡 現在のサーバーが対象のallow-remove・blacklist-addでは、返信の後に
+# 💡 leave_guildでBot自身が退出します（他サーバーは次回guild_joinで退出します）
+command_group owner {
+  description "Botオーナー専用です。許可リストとブラックリストを管理します"
+  bot_owner_only
+  guild_only
+
+  command status {
+    description "稼働状態（参加サーバー・許可件数・連携設定の有無）を表示します"
+    let allowed_count = count(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"))
+    let blacklisted_count = count(env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS"))
+    let site_base = env("YANAGI_API_BASE_URL")
+    let site_state = "未設定"
+    if site_base != "" {
+      site_state = "設定済み"
+    }
+    reply ephemeral "🛠️ 星燈の状態\n現在のサーバー: {guild.name}（メンバー {guild.member_count}人）\n許可サーバー: {allowed_count} 件（env override適用後）\nブラックリスト: {blacklisted_count} 件（env override適用後）\nサイト連携: {site_state} / heartbeat送信 {global_store.heartbeat_count} 回（失敗 {global_store.heartbeat_failures} 回）\n応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)}"
+  }
+
+  command allow-add {
+    description "サーバーを許可リストへ追加します"
+
+    option guild_id: string {
+      description "対象サーバーのID"
+      required
+      max_length 32
+    }
+
+    if not valid_guild_id(guild_id) {
+      reply ephemeral "追加できませんでした。サーバーIDは17〜20桁の数字で指定してください。"
+      stop
+    }
+    if env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild_id {
+      reply ephemeral "サーバー {guild_id} はすでに許可リストにあります。"
+      stop
+    }
+    let updated = env_list_add("NIGHTCALM_ALLOWED_GUILD_IDS", guild_id)
+    reply ephemeral "サーバー {guild_id} を許可リストへ追加しました（現在 {count(updated)} 件、5体すべてに反映されます）。"
+  }
+
+  command allow-remove {
+    description "サーバーを許可リストから削除します"
+
+    option guild_id: string {
+      description "対象サーバーのID"
+      required
+      max_length 32
+    }
+
+    if not valid_guild_id(guild_id) {
+      reply ephemeral "削除できませんでした。サーバーIDは17〜20桁の数字で指定してください。"
+      stop
+    }
+    if not (env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild_id) and guild_id != guild.id {
+      reply ephemeral "サーバー {guild_id} は許可リストにありません。"
+      stop
+    }
+    let updated = env_list_remove("NIGHTCALM_ALLOWED_GUILD_IDS", guild_id)
+    if guild_id == guild.id {
+      reply ephemeral "サーバー {guild_id} を許可リストから削除しました（現在 {count(updated)} 件）。このサーバーから退出します。"
+      leave_guild guild reason "許可リストから削除されました"
+    } else {
+      reply ephemeral "サーバー {guild_id} を許可リストから削除しました（現在 {count(updated)} 件）。参加中の場合は次回guild_joinで退出します。"
+    }
+  }
+
+  command blacklist-add {
+    description "サーバーをブラックリストへ登録します"
+
+    option guild_id: string {
+      description "対象サーバーのID"
+      required
+      max_length 32
+    }
+
+    option reason: string {
+      description "登録理由"
+      max_length 500
+      default ""
+    }
+
+    if not valid_guild_id(guild_id) {
+      reply ephemeral "登録できませんでした。サーバーIDは17〜20桁の数字で指定してください。"
+      stop
+    }
+    let already = env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild_id
+    let updated = env_list_add("NIGHTCALM_BLACKLISTED_GUILD_IDS", guild_id)
+    log warn "サーバー {guild_id} をブラックリストへ登録しました（理由: {reason}）"
+    if guild_id == guild.id {
+      reply ephemeral "サーバー {guild_id} をブラックリストへ登録しました（現在 {count(updated)} 件、5体すべてに反映されます）。このサーバーから退出します。"
+      leave_guild guild reason "ブラックリストに登録されました"
+    } else { if already {
+      reply ephemeral "サーバー {guild_id} はすでにブラックリストにあります（現在 {count(updated)} 件）。"
+    } else {
+      reply ephemeral "サーバー {guild_id} をブラックリストへ登録しました（現在 {count(updated)} 件、5体すべてに反映されます）。参加中の場合は次回guild_joinで退出します。"
+    } }
+  }
+
+  command blacklist-remove {
+    description "サーバーをブラックリストから解除します"
+
+    option guild_id: string {
+      description "対象サーバーのID"
+      required
+      max_length 32
+    }
+
+    if not valid_guild_id(guild_id) {
+      reply ephemeral "解除できませんでした。サーバーIDは17〜20桁の数字で指定してください。"
+      stop
+    }
+    if not (env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild_id) {
+      reply ephemeral "サーバー {guild_id} はブラックリストにありません。"
+      stop
+    }
+    let updated = env_list_remove("NIGHTCALM_BLACKLISTED_GUILD_IDS", guild_id)
+    reply ephemeral "サーバー {guild_id} をブラックリストから解除しました（現在 {count(updated)} 件）。"
+  }
+
+  command guilds {
+    description "許可リスト・ブラックリストの一覧を表示します"
+    let allowed = join(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"), ", ")
+    let blacklisted = join(env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS"), ", ")
+    reply ephemeral "🛠️ 許可サーバー（env override適用後）: {allowed}\nブラックリスト（env override適用後）: {blacklisted}\n現在のサーバー: {guild.name}（{guild.id}）"
+  }
+}
+
+# 💡 サーバーIDの形式確認（17〜20桁の数字）
+fn valid_guild_id(guild_id: string) {
+  if count(guild_id) < 17 or count(guild_id) > 20 {
+    return false
+  }
+  for ch in guild_id {
+    if not ("0123456789" contains ch) {
+      return false
+    }
+  }
+  return true
+}
+
+# 💓 heartbeat（60秒ごと。接続先は環境変数、シークレットはbearer_envで渡します）
+# 💡 YANAGI_API_BASE_URL未設定時は送信せず、無効である旨をログで案内します。
+# 💡 実ホストはbot宣言のhttp allowにも合わせて差し替えてください
+schedule heartbeat {
+  every 1 minutes
+  global
+  let site_base = env("YANAGI_API_BASE_URL")
+  if site_base == "" {
+    log warn "星燈: YANAGI_API_BASE_URL未設定のためheartbeatは無効です"
+    stop
+  }
+  try {
+    let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "seito"}})
+    if response.ok {
+      global_store.heartbeat_count += 1
+      global_store.heartbeat_failures = 0
+      log "星燈: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+    } else {
+      global_store.heartbeat_failures += 1
+      log warn "星燈: heartbeatに失敗しました（status {response.status}、連続{global_store.heartbeat_failures}回）"
+    }
+  } catch error {
+    global_store.heartbeat_failures += 1
+    log warn "星燈: heartbeat送信に失敗しました（YANAGI_HEARTBEAT_SECRETとhttp allowのホストを確認してください）: {error.message}"
+  }
+}
+
+# 📨 サイト問い合わせ取り込み（Discord IDのある問い合わせをチケット化します）
+# 💡 種別別カーソルで過去分を送らず、1件取り込むごとにカーソルを進めます。
+# ⚠️ 応答JSONの細部は骨組みであり、実API仕様に合わせた調整が必要です
+schedule site_contact_poll {
+  every 1 minutes
+  bot_permission manage_channels, manage_roles
+  let site_base = env("YANAGI_API_BASE_URL")
+  if site_base == "" {
+    log warn "星燈: YANAGI_API_BASE_URL未設定のためサイト問い合わせ取り込みは無効です"
+    stop
+  }
+  if guild_store.ticket_category == "" {
+    log warn "星燈: チケット受付が未設定のためサイト問い合わせを取り込めません（/ticket panelで設定してください）"
+    stop
+  }
+  try {
+    let after = guild_store.site_contact_cursor
+    if after < 0 {
+      after = 0
+    }
+    let response = http_get("{site_base}/api/integration/notifications?kind=contact&after={after}", {bearer_env: "YANAGI_INTEGRATION_SECRET"})
+    if response.ok {
+      if guild_store.site_contact_cursor < 0 {
+        guild_store.site_contact_cursor = response.json.latestId
+        log "星燈: サイト問い合わせカーソルを初期化しました（過去分は取り込みません）"
+      } else {
+        for item in response.json.items {
+          let created = make_channel("ticket-site-{item.number}", "text", guild_store.ticket_category, "サイト問い合わせ（{item.displayName}）")
+          let everyone = find_role(guild, guild.id)
+          if everyone exists {
+            set_channel_overwrite created everyone deny view_channel reason "サイト問い合わせチケットの非公開化"
+          }
+          if guild_store.ticket_staff_role != "" {
+            let staff_role = find_role(guild, guild_store.ticket_staff_role)
+            if staff_role exists {
+              set_channel_overwrite created staff_role allow view_channel, send_messages reason "チケット運営の閲覧許可"
+            }
+          }
+          send created "🎫 サイト問い合わせ {item.number}\n送信者: {item.displayName}\n概要: {item.summary}\n受付: {item.createdAt}"
+          guild_store.site_contact_cursor = item.id
+        }
+      }
+    } else {
+      log warn "星燈: サイト問い合わせの取得に失敗しました（status {response.status}）"
+    }
+  } catch error {
+    log warn "星燈: サイト問い合わせ取り込みに失敗しました: {error.message}"
+  }
+}

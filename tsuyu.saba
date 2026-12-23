@@ -1,0 +1,178 @@
+# 📌 月結（tsuyu）試作：サイト連携通知Bot（SabaLang v0.20.0版nightcalm試作）
+# 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
+# 💡 許可・ブラックリストはenv overrideで星燈の/ownerから初期リストも変更できます
+# 💡 コマンドは持たず、サイトAPIポーリング通知とheartbeatだけを行います
+# 💡 実URL・シークレット・実チャンネルIDは書かず、環境変数で渡します（値は書きません）
+# 💡 接続先ベースURL（YANAGI_API_BASE_URL）と通知先チャンネルID
+# 💡 （NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID）はenv許可リストで読みます。シークレットは
+# 💡 bearer_env経由です。実ホストはbot宣言のhttp allowにも合わせて差し替えてください
+# 💡 （環境変数だけでは許可先は広がりません）。未設定時は安全側に倒して送信しません
+bot "tsuyu" {
+  intents guilds
+  presence online watching "サイトの更新"
+  owner_env "NIGHTCALM_OWNER_IDS"
+  # 💡 許可外サーバーからBot自身が退出する明示opt-inです
+  guild_leave enabled
+  env {
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID"
+    override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
+  }
+  http {
+    allow "site.example.com"
+    timeout 15
+    max_bytes 1048576
+  }
+}
+
+# 💡 サーバーごとの通知設定と種別ごとのカーソル
+# 💡 カーソル-1は未初期化を表し、初回は過去分を送らず最新IDへ合わせます
+store guild {
+  notify_channel_id: string default ""
+  application_cursor: number default -1
+  contact_cursor: number default -1
+  poll_failures: number default 0
+}
+
+# 💡 Bot全体のheartbeat記録（許可・ブラックリストはenv overrideで5体に効きます）
+store global {
+  heartbeat_count: number default 0
+  heartbeat_failures: number default 0
+}
+
+# 📌 起動ログ（未設定項目があれば無効である旨を案内します）
+on ready {
+  let site_base = env("YANAGI_API_BASE_URL")
+  let notify_channel = env("NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID")
+  let site_state = "未設定"
+  if site_base != "" {
+    site_state = "設定済み"
+  }
+  let notify_state = "未設定"
+  if notify_channel != "" {
+    notify_state = "設定済み"
+  }
+  log "月結が起動しました（試作）。サイト連携: {site_state} / 通知先: {notify_state}（シークレットはbearer_env経由）"
+}
+
+# 💡 許可判定: env overrideで上書きされた許可リストにあり、
+# 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
+fn guild_join_allowed() {
+  if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+    return false
+  }
+  return env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild.id
+}
+
+# 💡 許可外・ブラックリスト対象なら、理由を記録してBot自身が退出します
+# 💡 （guild_leave enabled の明示opt-inと leave_guild 明示文がそろった場合だけ）
+on guild_join {
+  if guild_join_allowed() {
+    log "{guild.name} は許可サーバーです"
+  } else {
+    log warn "{guild.name} は許可リストに無い、またはブラックリスト対象のため退出します"
+    leave_guild guild reason "許可サーバーではありません"
+  }
+}
+
+# 📨 サイト通知ポーリング（application＝参加申請、contact＝お問い合わせ）
+# 💡 contactはDiscord IDの無い問い合わせだけが対象で、IDのあるものは星燈のチケット取り込みが担います
+# 💡 その振り分けはサイトAPI側の応答に含まれる前提で、ここでは種別ごとに取得して通知します
+# 💡 1件送るごとにカーソルを進めるため、途中で失敗しても送信済み分は再送しません
+# ⚠️ 応答JSONの細部（項目名・巻き戻り検出・上限100件）は骨組みであり、実API仕様に合わせた調整が必要です
+schedule site_poll {
+  every 1 minutes
+  let site_base = env("YANAGI_API_BASE_URL")
+  if site_base == "" {
+    log warn "月結: YANAGI_API_BASE_URL未設定のためサイト通知は無効です"
+    stop
+  }
+  # 💡 通知先は環境変数を優先し、未設定時はguild storeの投入値を予備に使います
+  let notify_channel_id = env("NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID")
+  if notify_channel_id == "" {
+    notify_channel_id = guild_store.notify_channel_id
+  }
+  if notify_channel_id == "" {
+    log warn "月結: 通知先チャンネル未設定のためサイト通知は無効です（NIGHTCALM_TSUYU_NOTIFY_CHANNEL_IDを設定してください）"
+    stop
+  }
+  let target = find_channel(guild, notify_channel_id)
+  if target == none {
+    log warn "月結: 通知先チャンネルが見つからないためサイト通知を送れません"
+    stop
+  }
+  try {
+    let app_after = guild_store.application_cursor
+    if app_after < 0 {
+      app_after = 0
+    }
+    let app_response = http_get("{site_base}/api/integration/notifications?kind=application&after={app_after}", {bearer_env: "YANAGI_INTEGRATION_SECRET"})
+    if app_response.ok {
+      if guild_store.application_cursor < 0 {
+        guild_store.application_cursor = app_response.json.latestId
+        log "月結: 参加申請カーソルを初期化しました（過去分は通知しません）"
+      } else {
+        for item in app_response.json.items {
+          send target "📨 参加申請 {item.number}\n送信者: {item.displayName}\n概要: {item.summary}\n受付: {item.createdAt}"
+          guild_store.application_cursor = item.id
+        }
+      }
+    } else {
+      guild_store.poll_failures += 1
+      log warn "月結: 参加申請の取得に失敗しました（status {app_response.status}、連続{guild_store.poll_failures}回）"
+    }
+  } catch error {
+    guild_store.poll_failures += 1
+    log warn "月結: サイト連携未設定または取得失敗のため参加申請通知を送れません: {error.message}"
+  }
+  try {
+    let contact_after = guild_store.contact_cursor
+    if contact_after < 0 {
+      contact_after = 0
+    }
+    let contact_response = http_get("{site_base}/api/integration/notifications?kind=contact&after={contact_after}", {bearer_env: "YANAGI_INTEGRATION_SECRET"})
+    if contact_response.ok {
+      if guild_store.contact_cursor < 0 {
+        guild_store.contact_cursor = contact_response.json.latestId
+        log "月結: お問い合わせカーソルを初期化しました（過去分は通知しません）"
+      } else {
+        for item in contact_response.json.items {
+          send target "📨 お問い合わせ {item.number}\n送信者: {item.displayName}\n概要: {item.summary}\n受付: {item.createdAt}"
+          guild_store.contact_cursor = item.id
+        }
+      }
+      guild_store.poll_failures = 0
+    } else {
+      guild_store.poll_failures += 1
+      log warn "月結: お問い合わせの取得に失敗しました（status {contact_response.status}、連続{guild_store.poll_failures}回）"
+    }
+  } catch error {
+    guild_store.poll_failures += 1
+    log warn "月結: サイト連携未設定または取得失敗のためお問い合わせ通知を送れません: {error.message}"
+  }
+}
+
+# 💓 heartbeat（60秒ごと。接続先は環境変数、シークレットはbearer_envで渡します）
+# 💡 YANAGI_API_BASE_URL未設定時は送信せず、無効である旨をログで案内します
+schedule heartbeat {
+  every 1 minutes
+  global
+  let site_base = env("YANAGI_API_BASE_URL")
+  if site_base == "" {
+    log warn "月結: YANAGI_API_BASE_URL未設定のためheartbeatは無効です"
+    stop
+  }
+  try {
+    let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "tsuyu"}})
+    if response.ok {
+      global_store.heartbeat_count += 1
+      global_store.heartbeat_failures = 0
+      log "月結: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+    } else {
+      global_store.heartbeat_failures += 1
+      log warn "月結: heartbeatに失敗しました（status {response.status}、連続{global_store.heartbeat_failures}回）"
+    }
+  } catch error {
+    global_store.heartbeat_failures += 1
+    log warn "月結: heartbeat送信に失敗しました（YANAGI_HEARTBEAT_SECRETとhttp allowのホストを確認してください）: {error.message}"
+  }
+}
