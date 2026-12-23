@@ -1,12 +1,12 @@
-# 📌 紡言（read_aloud_b）のSabaLang版試作（v0.21.0追随）
+# 📌 紡言（read_aloud_b）のSabaLang版試作（v0.22.0追随）
 # 💡 言ノ葉（read_aloud_a）と同じ機能の読み上げBot 2台のうちの1台で、差分はbot名・表示名だけです
 # 💡 本番nightcalmとは無関係の試作です。トークンや実ギルドIDは書かず、接続先は環境変数で渡します
 # 💡 読み上げには SABA_TTS_URL（VOICEVOX互換API）か SABA_TTS_COMMAND の設定が必要です
 # 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、許可・
 # 💡 ブラックリストはenv override、辞書はstore辞書型＋replace_dict、話者は
 # 💡 tts_speakers実取得、読み上げ上限はspeech宣言、運営役職判定は星燈と共有します
-# 💡 文字起こしはSABA_STT_URL等の設定でwhisperへ実接続します。録音ファイルの
-# 💡 削除操作はv0.21.0でも本体に無いため、recordings/の掃除は運用側に残ります
+# 💡 文字起こしはSABA_STT_URL等の設定でwhisperへ実接続します。録音ファイルは
+# 💡 v0.22.0のdelete_recordingで文字起こし後に削除し、掃除を運用側へ残しません
 # 💡 v0.20.4で録音フォルダ作成等の失敗が日本語で捕捉できるようになったため、
 # 💡 /transcribeの開始・停止失敗をtry/catchで案内し、状態を戻します
 bot "tsumugikoto" {
@@ -644,8 +644,8 @@ command speakers {
 # 💡 かSABA_STT_COMMANDの設定時だけで、未設定時は日本語エラーで案内します。
 # 💡 dry-run / saba testでは実接続せず、未接続時の案内まで通ります。
 # 💡 開始・停止は運営役職判定（星燈の/staff-roles登録を共有）で行います。
-# ⚠️ transcribe_fileへ渡すためkeep_recordingで録音ファイルを残します（削除操作は
-# ⚠️ 言語に無いため、recordings/の掃除は運用側で行ってください）
+# 💡 transcribe_fileへ渡すためkeep_recordingで録音ファイルを残し、文字起こし後に
+# 💡 delete_recording（v0.22.0）で削除します
 command_group transcribe {
   description "ボイスチャンネルの発言を文字起こしします"
   guild_only
@@ -740,11 +740,13 @@ command_group transcribe {
 on recording_end {
   if guild_store.transcribe_channel == "" {
     log warn "文字起こしの投稿先が未設定のため、結果を送れませんでした"
+    delete_kept_recording(recording.path, recording.filename)
     stop
   }
   let target = find_channel(guild, guild_store.transcribe_channel)
   if target == none {
     log warn "文字起こしの投稿先チャンネルが見つからないため、結果を送れませんでした"
+    delete_kept_recording(recording.path, recording.filename)
     stop
   }
   try {
@@ -757,5 +759,19 @@ on recording_end {
   } catch error {
     log error "文字起こしに失敗しました: {error.message}"
     send target "🎙️ 文字起こしに失敗しました。SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{error.message}）"
+  }
+  # 💡 成功・失敗のどちらでも、保持した録音は残さず削除します（再試行の経路は
+  # 💡 無く、同意は文字起こし目的のためです）
+  delete_kept_recording(recording.path, recording.filename)
+}
+
+# 🗑️ keep_recordingで保持した録音ファイルを削除します（v0.22.0のdelete_recording）
+# 💡 削除失敗で文字起こしの結果送信を巻き戻さないよう、失敗はログだけにします
+fn delete_kept_recording(path: string, filename: string) {
+  try {
+    let deleted = delete_recording(path)
+    log "録音ファイルを削除しました: {filename}（削除: {deleted}）"
+  } catch error {
+    log warn "録音ファイルを削除できませんでした: {error.message}"
   }
 }
