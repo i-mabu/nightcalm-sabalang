@@ -1,0 +1,97 @@
+# 📌 pushとPRでsaba checkとsaba test（偽Discord）を回す
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+# 💡 同じブランチの古い実行は止めて、待ち時間と課金を抑える
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          # 💡 本体の版はこのファイルで固定しているため、ここを鍵にする
+          cache-dependency-path: .github/workflows/ci.yml
+      # 💡 本体はREADME記載の版へタグ固定する（mainの変化で急に壊れない）。
+      # 💡 本体を上げるときはREADMEの版表記と一緒にここも上げる
+      - name: Install SabaLang
+        run: >-
+          python -m pip install
+          "sabalang[discord,image] @
+          git+https://github.com/i-mabu/sabalang.git@v0.22.0"
+      # 💡 実IDやトークンらしい値が.sabaへ混ざったら止める
+      - name: Check no real IDs or tokens
+        shell: bash
+        run: |
+          if grep -En "[0-9]{17,20}" ./*.saba; then
+            echo "::error::.sabaに実IDらしい数字があります（環境変数へ移してください）"
+            exit 1
+          fi
+          if grep -En "DISCORD_TOKEN[[:space:]]*=[[:space:]]*[^[:space:]\"']" ./*.saba; then
+            echo "::error::.sabaにトークンらしい値があります"
+            exit 1
+          fi
+      # 💡 .saba追加時に検査漏れしないよう全件を回す
+      - name: Check
+        shell: bash
+        run: |
+          for f in ./*.saba; do
+            echo "check $f"
+            saba check "$f"
+          done
+      # 💡 言ノ葉と紡言は名前以外同一のはずなので、片方だけの直し忘れを出す
+      - name: Check kotonoha and tsumugikoto stay in sync
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib
+          def normalized(name):
+              text = pathlib.Path(name).read_text(encoding="utf-8")
+              for old, new in (
+                      ("言ノ葉", "読み上げBot"), ("紡言", "読み上げBot"),
+                      ("kotonoha", "read-aloud"),
+                      ("tsumugikoto", "read-aloud"),
+                      ("read_aloud_a", "read_aloud"),
+                      ("read_aloud_b", "read_aloud"),
+                      ("読み上げBot A", "読み上げBot"),
+                      ("読み上げBot B", "読み上げBot")):
+                  text = text.replace(old, new)
+              return text
+          assert normalized("kotonoha.saba") == \
+              normalized("tsumugikoto.saba"), \
+              "kotonoha.sabaとtsumugikoto.sabaの差分が名前以外にあります"
+          assert pathlib.Path("kotonoha.test.json").read_bytes() == \
+              pathlib.Path("tsumugikoto.test.json").read_bytes(), \
+              "言ノ葉と紡言の期待値ファイルが食い違っています"
+          print("kotonoha/tsumugikoto in sync")
+          PY
+      # 💡 件数が減ったら取りこぼしとして気づけるようにする
+      - name: Test
+        shell: bash
+        run: |
+          set -o pipefail
+          saba test . | tee test-output.txt
+          python - <<'PY'
+          import pathlib, re
+          text = pathlib.Path("test-output.txt").read_text(
+              encoding="utf-8")
+          match = re.search(r"(\d+) 件成功、(\d+) 件失敗", text)
+          assert match, "saba testの結果行が読めません"
+          passed, failed = int(match.group(1)), int(match.group(2))
+          print(f"passed={passed} failed={failed}")
+          assert failed == 0
+          assert passed >= 106, f"テスト件数が減っています: {passed}"
+          PY

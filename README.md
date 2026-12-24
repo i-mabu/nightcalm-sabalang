@@ -130,6 +130,8 @@ saba import-store seito.saba --from migrated.json --shared-store /var/lib/sabala
 
 ## 検証
 
+GitHub ActionsのCIでも、pushとPRごとに本体v0.22.0（タグ固定）で全`.saba`の`saba check`と`saba test .`を回します（実Discordへは接続しません）。
+
 実Discordへ接続せず、偽Discordで確認しました（SabaLang v0.22.0、2026-12-24）。本試作は実Discord未接続です（水無瀬組試作の実接続確認とは別で、本試作の5体は未確認です）。
 
 ```bash
