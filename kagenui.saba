@@ -129,6 +129,21 @@ fn log_channel_id(event: string) {
   return dict_get(guild_store.log_channels, event, "")
 }
 
+# 💡 対象つきログ種別の送信先を引く（対象ごとに複数保持し、旧形式も読む）
+fn targeted_log_channel_id(event: string, target_id: string) {
+  if target_id == "" {
+    return ""
+  }
+  let channel_id = dict_get(guild_store.log_channels, "{event}:{target_id}", "")
+  if channel_id != "" {
+    return channel_id
+  }
+  if dict_get(guild_store.log_channels, "{event}_target", "") == target_id {
+    return log_channel_id(event)
+  }
+  return ""
+}
+
 # 💡 設定済みのログ送信先へ送る（未設定なら何もしない）
 fn send_log(event: string, text: string) {
   send_log_to(log_channel_id(event), text)
@@ -149,50 +164,62 @@ fn log_needs_target(event: string) {
   return event == "voice_category" or event == "voice_category_join" or event == "voice_category_leave" or event == "voice_channel" or event == "thread_category"
 }
 
-# 💡 ログ送信先を設定する（対象IDが要る種別で未指定ならfalse）
+# 💡 ログ送信先を設定する（対象つき種別は対象IDごとに複数保持する）
 fn set_log(event: string, channel_id: string, target_id: string) {
   if log_needs_target(event) and target_id == "" {
     return false
   }
   let channels = guild_store.log_channels
-  channels[event] = channel_id
   if log_needs_target(event) {
-    channels["{event}_target"] = target_id
+    channels["{event}:{target_id}"] = channel_id
+  } else {
+    channels[event] = channel_id
   }
   guild_store.log_channels = channels
   return true
 }
 
-# 💡 ログ送信先を解除する（対象IDが要る種別で対象が合わなければfalse）
+# 💡 ログ送信先を解除する（対象つき種別は指定対象だけを解除する）
 fn clear_log(event: string, target_id: string) {
-  if log_needs_target(event) {
-    if target_id == "" {
-      return false
-    }
-    if dict_get(guild_store.log_channels, "{event}_target", "") != target_id {
-      return false
-    }
+  if log_needs_target(event) and target_id == "" {
+    return false
   }
   let channels = guild_store.log_channels
-  dict_remove(channels, event)
-  dict_remove(channels, "{event}_target")
+  if log_needs_target(event) {
+    dict_remove(channels, "{event}:{target_id}")
+    if dict_get(channels, "{event}_target", "") == target_id {
+      dict_remove(channels, event)
+      dict_remove(channels, "{event}_target")
+    }
+  } else {
+    dict_remove(channels, event)
+    dict_remove(channels, "{event}_target")
+  }
   guild_store.log_channels = channels
   return true
 }
 
 # 💡 VCログ送信先の優先解決（チャンネル別→カテゴリー別→全体）
 fn voice_log_target(kind: string, channel_id: string, category_id: string) {
-  if log_channel_id("voice_channel") != "" and dict_get(guild_store.log_channels, "voice_channel_target", "") == channel_id {
-    return log_channel_id("voice_channel")
+  let channel_log = targeted_log_channel_id("voice_channel", channel_id)
+  if channel_log != "" {
+    return channel_log
   }
-  if kind == "join" and log_channel_id("voice_category_join") != "" and dict_get(guild_store.log_channels, "voice_category_join_target", "") == category_id {
-    return log_channel_id("voice_category_join")
+  if kind == "join" {
+    let category_join_log = targeted_log_channel_id("voice_category_join", category_id)
+    if category_join_log != "" {
+      return category_join_log
+    }
   }
-  if kind == "leave" and log_channel_id("voice_category_leave") != "" and dict_get(guild_store.log_channels, "voice_category_leave_target", "") == category_id {
-    return log_channel_id("voice_category_leave")
+  if kind == "leave" {
+    let category_leave_log = targeted_log_channel_id("voice_category_leave", category_id)
+    if category_leave_log != "" {
+      return category_leave_log
+    }
   }
-  if log_channel_id("voice_category") != "" and dict_get(guild_store.log_channels, "voice_category_target", "") == category_id {
-    return log_channel_id("voice_category")
+  let category_log = targeted_log_channel_id("voice_category", category_id)
+  if category_log != "" {
+    return category_log
   }
   if kind == "join" and log_channel_id("voice_join") != "" {
     return log_channel_id("voice_join")
@@ -435,8 +462,9 @@ on voice_state {
 
 # 🧵 スレッド作成ログ（カテゴリー別を全体より優先します）
 on thread_create {
-  if log_channel_id("thread_category") != "" and dict_get(guild_store.log_channels, "thread_category_target", "") == channel.category_id {
-    send_log_to(log_channel_id("thread_category"), "🧵 スレッド作成: {thread.name}（{channel.name}）")
+  let category_log = targeted_log_channel_id("thread_category", channel.category_id)
+  if category_log != "" {
+    send_log_to(category_log, "🧵 スレッド作成: {thread.name}（{channel.name}）")
   } else {
     send_log("thread", "🧵 スレッド作成: {thread.name}（{channel.name}）")
   }

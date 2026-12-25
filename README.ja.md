@@ -94,14 +94,35 @@ saba run --shared-store /var/lib/sabalang/nightcalm-shared.db kagenui.saba
 
 ### 既存DB移行について
 
-試作では実DBに触れていません。移行する場合は本体の `saba import-store` を使います。member項目の `scope_id` は「ギルドID:ユーザーID」形式のため、既存DBからその形式へ変換した中間JSON／CSVを用意し、まず `--dry-run` で検査と件数を確認してから取り込んでください。shared項目は `--shared-store` の指定が必要です。既存値は既定で見送り、`--overwrite` で上書きします。
+旧SQLiteのコピーを読み取り専用で開き、bot別の取り込みJSONを生成する
+`scripts/migrate_legacy_sqlite.py` を使います。対象はサーバー機能設定
+（参加・退出、自動ロール、ログ送信先、チケット・月隠れ、運営役職）、
+ブラックリスト、ポイント残高と日次・クールダウン状態、サイト連携
+カーソルです。ポイント台帳は共有履歴 `game_logs` 用JSONとして別出力し、
+未移行の設定キーと他ギルド分・運用表の件数は `report.json` に残ります。
+VCカテゴリー別ログは対象カテゴリーごとに複数保持します。
 
 ```bash
+# 💡 旧DBのコピーから取り込みJSONと報告を生成する
+python3 scripts/migrate_legacy_sqlite.py \
+  --db /path/to/p1228-copy.db \
+  --guild-id <ギルドID> \
+  --yaji-role-id <夜司ロールID> \
+  --out-dir /path/to/migration-json
+
 # 💡 まずdry-runで検査だけ（書き込みなし）
-saba import-store seito.saba --from migrated.json --dry-run --shared-store /var/lib/sabalang/nightcalm-shared.db
-# 💡 問題なければ取り込む（既存値は見送る）
-saba import-store seito.saba --from migrated.json --shared-store /var/lib/sabalang/nightcalm-shared.db
+saba import-store seito.saba --from /path/to/migration-json/seito.json \
+  --dry-run --store /var/lib/sabalang/seito.store.db \
+  --shared-store /var/lib/sabalang/nightcalm-shared.db
+# 💡 問題なければbotごとに取り込む（既存値は見送る）
+saba import-store seito.saba --from /path/to/migration-json/seito.json \
+  --store /var/lib/sabalang/seito.store.db \
+  --shared-store /var/lib/sabalang/nightcalm-shared.db
 ```
+
+ポイント台帳JSONは `saba import-store` の対象外のため、共有storeの
+`sabalang_history` へ移行作業で取り込みます。移行前に旧DBと新storeの
+バックアップを取り、コピーで件数と値を検証してから本番へ適用してください。
 
 ## 各Botの対応状況
 
