@@ -5,8 +5,8 @@
 A prototype that explores how far nightcalm — five bots: Seito
 （星燈）, Kagenui （影縫）, Tsuyu （月結）, Kotonoha （言ノ葉） and
 Tsumugikoto （紡言） — can be written in
-[SabaLang](https://github.com/i-mabu/sabalang) v0.22.0. It follows
-the stage 15–20 language features and the v0.20.1–v0.22.0
+[SabaLang](https://github.com/i-mabu/sabalang) v0.24.0. It follows
+the stage 15–20 language features and the v0.20.1–v0.24.0
 live-connection audit fixes, frame generation and live-connection
 hardening (confirmed 2026-12-24).
 
@@ -76,8 +76,7 @@ target.
   leave notices, auto-roles, audit-style logs, sticky reposting,
   empty-VC cleanup, posting points credited to the shared store)
 - **Tsuyu**: no commands; site polling and heartbeat schedules
-  (1-minute interval). The endpoint host is a `site.example.com`
-  placeholder; no live connection has been made
+  (1-minute interval). The endpoint host is configured; no live connection has been made
 - **Kotonoha / Tsumugikoto**: 8 commands each — join/leave, `/say`
   with dictionary substitution, per-guild/per-user config,
   `/dictionary`, `/speakers` (fetched live when `SABA_TTS_URL` is
@@ -113,7 +112,7 @@ saba run --shared-store /var/lib/sabalang/nightcalm-shared.db kagenui.saba
 | `NIGHTCALM_OWNER_IDS` | All five | Bot owner user IDs (comma/space separated); used for `/owner` identity checks |
 | `NIGHTCALM_ALLOWED_GUILD_IDS` | All five | Initial allow-list of guilds; adjustable via `/owner` (env override) |
 | `NIGHTCALM_BLACKLISTED_GUILD_IDS` | All five | Initial blacklist of guilds (same as above) |
-| `YANAGI_API_BASE_URL` | Seito, Tsuyu | Site API base URL. Unset disables heartbeat, notifications and intake. The real host must also replace the `http allow "site.example.com"` placeholder in the bot declarations |
+| `YANAGI_API_BASE_URL` | Seito, Tsuyu | Site API base URL. Unset disables heartbeat, notifications and intake. The real host is set in the bot declarations' `http allow` |
 | `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | Tsuyu | Site-notification channel ID; falls back to a guild-store value when unset |
 | `NIGHTCALM_AI_MODEL` | Seito | Model name for `/ai` (default `local-model`) |
 | `YANAGI_INTEGRATION_SECRET` | Seito, Tsuyu | Site API auth secret (via `bearer_env`; unreadable from code) |
@@ -134,10 +133,10 @@ See [README.ja.md](README.ja.md) for details.
 ## Verification
 
 CI (GitHub Actions) runs `saba check` on every `.saba` file and
-`saba test .` on push and PR, pinned to SabaLang core v0.22.0,
+`saba test .` on push and PR, pinned to SabaLang core v0.24.0,
 without connecting to real Discord.
 
-Verified against the fake-Discord environment with SabaLang v0.22.0
+Verified against the fake-Discord environment with SabaLang v0.24.0
 (2026-12-24); this prototype has never connected to real Discord.
 Cross-bot behavior was also checked with a shared in-memory store:
 leaving non-allow-listed guilds, env-override list changes, shared

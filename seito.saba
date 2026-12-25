@@ -1,4 +1,4 @@
-# 📌 星燈（general）SabaLang版試作（v0.22.0追随）
+# 📌 星燈（general）SabaLang版試作（v0.24.0追随）
 # 💡 nightcalm 5体のうち星燈19コマンドを近似実装した試作です
 # 💡 本番nightcalm・実Discord・トークン・実ギルドIDには一切触れません。秘密情報は書きません
 # 💡 第15〜20段階へ追随済み: bot_permission、env許可リスト＋owner_env＋
@@ -32,7 +32,7 @@ bot "星燈" {
   }
   http {
     # 💡 サイトAPI（プレースホルダ。実ホストへ差し替えてください）
-    allow "site.example.com"
+    allow "yanagisaba.pages.dev"
     # 💡 /aiの同一マシンllama（ポートはプレースホルダ。実ポートへ差し替えてください）
     allow_local "127.0.0.1:8080"
     timeout 30
@@ -79,6 +79,7 @@ store guild {
   role_panels: dict default {}
   recruits: dict default {}
   site_contact_cursor: number default -1
+  site_contact_attempts: dict default {}
 }
 
 # 💡 Bot全体: heartbeatの記録だけです。許可・ブラックリストはenv overrideで
@@ -215,7 +216,32 @@ fn find_shop_item(item_id: string) {
 }
 
 # 💡 ロールパネルの状態をセッションと辞書の両方へ保持します（複数パネル対応）
+fn prune_old_states() {
+  let now = timestamp()
+  let panels = guild_store.role_panels
+  for panel_id, panel_state in panels {
+    let created = dict_get(panel_state, "created_at", 0)
+    if created > 0 and now - created > 2592000 {
+      dict_remove(panels, panel_id)
+      session_delete("role_panel:" + panel_id)
+    }
+  }
+  guild_store.role_panels = panels
+  let recruits = guild_store.recruits
+  for recruit_id, recruit_state in recruits {
+    let created = dict_get(recruit_state, "created_at", 0)
+    if created > 0 and now - created > 604800 {
+      dict_remove(recruits, recruit_id)
+      session_delete("recruit:" + recruit_id)
+    }
+  }
+  guild_store.recruits = recruits
+}
+
 fn save_panel(message_id: string, state: dict) {
+  if dict_get(state, "created_at", 0) == 0 {
+    dict_set(state, "created_at", timestamp())
+  }
   session_set("role_panel:" + message_id, state, {ttl_seconds: 2592000})
   let panels = guild_store.role_panels
   panels[message_id] = state
@@ -225,6 +251,7 @@ fn save_panel(message_id: string, state: dict) {
 # 💡 ロールパネルの状態を引きます。セッションに無ければ辞書から復元します。
 # 💡 メッセージIDで引けず保持が1件だけの場合は、その1件を使います
 fn load_panel(message_id: string) {
+  prune_old_states()
   if session_exists("role_panel:" + message_id) {
     return session_get("role_panel:" + message_id, {})
   }
@@ -242,6 +269,9 @@ fn load_panel(message_id: string) {
 
 # 💡 募集の状態をセッションと辞書の両方へ保持します（複数募集対応）
 fn save_recruit(message_id: string, state: dict) {
+  if dict_get(state, "created_at", 0) == 0 {
+    dict_set(state, "created_at", timestamp())
+  }
   session_set("recruit:" + message_id, state, {ttl_seconds: 604800})
   let recruits = guild_store.recruits
   recruits[message_id] = state
@@ -252,6 +282,7 @@ fn save_recruit(message_id: string, state: dict) {
 # 💡 メッセージIDで引けず保持が1件だけの場合は、その1件を使います。
 # 💡 保存先IDはstateの_message_idに入れて返します
 fn load_recruit(message_id: string) {
+  prune_old_states()
   if session_exists("recruit:" + message_id) {
     let state = session_get("recruit:" + message_id, {})
     dict_set(state, "_message_id", message_id)
@@ -2048,7 +2079,7 @@ schedule heartbeat {
     stop
   }
   try {
-    let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "seito"}})
+    let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "general"}})
     if response.ok {
       global_store.heartbeat_count += 1
       global_store.heartbeat_failures = 0
@@ -2064,8 +2095,8 @@ schedule heartbeat {
 }
 
 # 📨 サイト問い合わせ取り込み（Discord IDのある問い合わせをチケット化します）
-# 💡 種別別カーソルで過去分を送らず、1件取り込むごとにカーソルを進めます。
-# ⚠️ 応答JSONの細部は骨組みであり、実API仕様に合わせた調整が必要です
+# 💡 contacts APIで詳細を取り、チケット作成後にチャンネルIDを書き戻します。
+# 💡 IDの無い件・書き戻し済みの件は飛ばし、失敗は10回まで再試行します
 schedule site_contact_poll {
   every 1 minutes
   bot_permission manage_channels, manage_roles
@@ -2083,32 +2114,78 @@ schedule site_contact_poll {
     if after < 0 {
       after = 0
     }
-    let response = http_get("{site_base}/api/integration/notifications?kind=contact&after={after}", {bearer_env: "YANAGI_INTEGRATION_SECRET"})
-    if response.ok {
-      if guild_store.site_contact_cursor < 0 {
-        guild_store.site_contact_cursor = response.json.latestId
-        log "星燈: サイト問い合わせカーソルを初期化しました（過去分は取り込みません）"
-      } else {
-        for item in response.json.items {
-          let created = make_channel("ticket-site-{item.number}", "text", guild_store.ticket_category, "サイト問い合わせ（{item.displayName}）")
-          let everyone = find_role(guild, guild.id)
-          if everyone exists {
-            set_channel_overwrite created everyone deny view_channel reason "サイト問い合わせチケットの非公開化"
-          }
-          if guild_store.ticket_staff_role != "" {
-            let staff_role = find_role(guild, guild_store.ticket_staff_role)
-            if staff_role exists {
-              set_channel_overwrite created staff_role allow view_channel, send_messages reason "チケット運営の閲覧許可"
-            }
-          }
-          send created "🎫 サイト問い合わせ {item.number}\n送信者: {item.displayName}\n概要: {item.summary}\n受付: {item.createdAt}"
-          guild_store.site_contact_cursor = item.id
-        }
-      }
-    } else {
+    let response = http_get("{site_base}/api/integration/contacts?after={after}", {bearer_env: "YANAGI_INTEGRATION_SECRET"})
+    if response.ok == false {
       log warn "星燈: サイト問い合わせの取得に失敗しました（status {response.status}）"
+      stop
+    }
+    if guild_store.site_contact_cursor < 0 or response.json.latestId < guild_store.site_contact_cursor {
+      guild_store.site_contact_cursor = response.json.latestId
+      log "星燈: サイト問い合わせカーソルを初期化しました（過去分は取り込みません）"
+      stop
+    }
+    for item in response.json.items {
+      if item.id <= guild_store.site_contact_cursor {
+        continue
+      }
+      if item.discordId == "" or item.ticketChannelId != "" {
+        guild_store.site_contact_cursor = item.id
+        continue
+      }
+      try {
+        let created = make_channel("ticket-site-{item.number}", "text", guild_store.ticket_category, "サイト問い合わせ（{item.displayName}）")
+        let everyone = find_role(guild, guild.id)
+        if everyone exists {
+          set_channel_overwrite created everyone deny view_channel reason "サイト問い合わせチケットの非公開化"
+        }
+        let contact_member = find_member(guild, item.discordId)
+        if contact_member exists {
+          set_channel_overwrite created contact_member allow view_channel, send_messages reason "問い合わせ本人の閲覧許可"
+        }
+        if guild_store.ticket_staff_role != "" {
+          let staff_role = find_role(guild, guild_store.ticket_staff_role)
+          if staff_role exists {
+            set_channel_overwrite created staff_role allow view_channel, send_messages reason "チケット運営の閲覧許可"
+          }
+        }
+        let wants = "希望しない"
+        if item.wantsReply {
+          wants = "希望する"
+        }
+        send created "📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）\n<@{item.discordId}> さん\n呼び名：{item.displayName}\n分類：{item.category}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{item.createdAt}\n\n{item.body}"
+        let writeback = http_post("{site_base}/api/integration/contacts/{item.id}/ticket", {bearer_env: "YANAGI_INTEGRATION_SECRET", json: {channelId: created.id}})
+        if writeback.ok == false and writeback.status != 409 {
+          log warn "星燈: チケット書き戻しに失敗しました（status {writeback.status}、受付番号 {item.number}）"
+        }
+        let tickets = guild_store.ticket_channels
+        tickets[created.id] = {owner_id: item.discordId, owner_name: item.displayName, opened_at: now_text()}
+        guild_store.ticket_channels = tickets
+        guild_store.site_contact_cursor = item.id
+        let attempts = guild_store.site_contact_attempts
+        dict_remove(attempts, "{item.id}")
+        guild_store.site_contact_attempts = attempts
+      } catch error {
+        let attempts = guild_store.site_contact_attempts
+        let count = dict_get(attempts, "{item.id}", 0) + 1
+        attempts["{item.id}"] = count
+        guild_store.site_contact_attempts = attempts
+        log error "星燈: サイト問い合わせを取り込めませんでした（{count}回目、受付番号 {item.number}）: {error.message}"
+        if count >= 10 {
+          guild_store.site_contact_cursor = item.id
+          log error "星燈: サイト問い合わせの取り込みを諦めました（受付番号 {item.number}）。サイト管理画面に残っています"
+          continue
+        }
+        stop
+      }
     }
   } catch error {
     log warn "星燈: サイト問い合わせ取り込みに失敗しました: {error.message}"
   }
+}
+
+# 🧹 古いロールパネル・募集の掃除（パネル30日・募集7日）
+schedule cleanup_old_states {
+  every 1 days
+  prune_old_states()
+  log "古いロールパネル・募集の掃除を行いました"
 }

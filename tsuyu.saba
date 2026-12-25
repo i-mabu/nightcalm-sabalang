@@ -1,4 +1,4 @@
-# 📌 月結（tsuyu）試作：サイト連携通知Bot（SabaLang v0.22.0版nightcalm試作）
+# 📌 月結（tsuyu）試作：サイト連携通知Bot（SabaLang v0.24.0追随）
 # 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
 # 💡 許可・ブラックリストはenv overrideで星燈の/ownerから初期リストも変更できます
 # 💡 コマンドは持たず、サイトAPIポーリング通知とheartbeatだけを行います
@@ -23,7 +23,7 @@ bot "tsuyu" {
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
   }
   http {
-    allow "site.example.com"
+    allow "yanagisaba.pages.dev"
     timeout 15
     max_bytes 1048576
   }
@@ -112,13 +112,15 @@ schedule site_poll {
     }
     let app_response = http_get("{site_base}/api/integration/notifications?kind=application&after={app_after}", {bearer_env: "YANAGI_INTEGRATION_SECRET"})
     if app_response.ok {
-      if guild_store.application_cursor < 0 {
+      if guild_store.application_cursor < 0 or app_response.json.latestId < guild_store.application_cursor {
         guild_store.application_cursor = app_response.json.latestId
         log "月結: 参加申請カーソルを初期化しました（過去分は通知しません）"
       } else {
         for item in app_response.json.items {
-          send target "📨 参加申請 {item.number}\n送信者: {item.displayName}\n概要: {item.summary}\n受付: {item.createdAt}"
-          guild_store.application_cursor = item.id
+          if item.id > guild_store.application_cursor {
+            send target "📮 新しい参加申請が届きました\n申請番号: {item.number}\n申請者: {item.displayName}\n概要: {item.summary}\n受付日時: {item.createdAt}"
+            guild_store.application_cursor = item.id
+          }
         }
       }
     } else {
@@ -136,13 +138,18 @@ schedule site_poll {
     }
     let contact_response = http_get("{site_base}/api/integration/notifications?kind=contact&after={contact_after}", {bearer_env: "YANAGI_INTEGRATION_SECRET"})
     if contact_response.ok {
-      if guild_store.contact_cursor < 0 {
+      if guild_store.contact_cursor < 0 or contact_response.json.latestId < guild_store.contact_cursor {
         guild_store.contact_cursor = contact_response.json.latestId
         log "月結: お問い合わせカーソルを初期化しました（過去分は通知しません）"
       } else {
         for item in contact_response.json.items {
-          send target "📨 お問い合わせ {item.number}\n送信者: {item.displayName}\n概要: {item.summary}\n受付: {item.createdAt}"
-          guild_store.contact_cursor = item.id
+          if item.id > guild_store.contact_cursor {
+            # 💡 Discord IDのある問い合わせは星燈のチケットが通知を兼ねます
+            if item.discordId == "" {
+              send target "📩 新しいお問い合わせが届きました\n問い合わせ番号: {item.number}\n送信者: {item.displayName}\n概要: {item.summary}\n受付日時: {item.createdAt}"
+            }
+            guild_store.contact_cursor = item.id
+          }
         }
       }
       guild_store.poll_failures = 0

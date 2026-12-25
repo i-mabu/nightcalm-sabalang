@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-SabaLang v0.22.0 で、nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）をどこまで書けるか試した試作です。第15〜20段階の新機能と、v0.20.1〜v0.22.0の実接続監査修正・額縁生成追加・実接続堅牢化へ追随済みです（2026-12-24確認）。
+SabaLang v0.24.0 で、nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）をどこまで書けるか試した試作です。第15〜20段階の新機能と、v0.20.1〜v0.24.0の実接続監査修正・額縁生成追加・実接続堅牢化へ追随済みです（2026-12-24確認）。
 
 **本番置き換え用ではありません。** 本番の nightcalm には触れておらず、実Discord接続も未実施です。トークンは使っていません。秘密情報や実ギルドIDは書かず、プレースホルダと環境変数名だけを使っています（値は書きません）。
 
@@ -38,9 +38,9 @@ saba test .                  # 偽Discordでテスト（接続しません）
 - **例外の日本語化・捕捉可能化（v0.20.3・v0.20.4）**: Botフォルダへの書き込み失敗、ファイル読み込み、録音フォルダ作成、store破損が日本語の捕捉できるエラーになりました。言ノ葉・紡言の `/transcribe start`・`stop` をtry/catchで包み、失敗時は開始要求の状態を戻して理由（`error.message`）を案内します。星燈 `/ai`・言ノ葉／紡言の文字起こし失敗案内にも理由を添えます。
 - **部品容量・ID重複の検査（v0.20.4）**: 部品の行数容量とbutton/select間のID重複が検査で弾かれるようになりました。星燈のゲームパネル（13ボタン）・数字当て（9ボタン）・ロールパネル（5ボタン）は容量内で、`saba check` を通過します。招待発行ボタンIDの再利用は別メッセージ・同一ハンドラのため問題ありません。
 - **額縁生成 `frame_image`（v0.21.0）**: 素材なしで額縁を生成する組み込みが追加されましたが、現行nightcalm 5体に額縁・画像加工コマンドは無く、置き換え対象（`overlay_image` 等の使用箇所）もありません。現行コマンド集合から外れる新コマンドは追加せず、未使用であることを明記します。
-- **その他**: 部品なし送信・`overwrites`代入・mediaチャンネル作成・フォーラムタグ編集／削除・イベントハンドラ失敗の波及は本体側の修正で、試作側に該当する回避策はありませんでした（フォーラムはチケット記録の `create_forum_post` のみ使用）。録音ファイル削除操作はv0.21.0時点では本体に無く残件でした（v0.22.0で解消、下記）。
+- **その他**: 部品なし送信・`overwrites`代入・mediaチャンネル作成・フォーラムタグ編集／削除・イベントハンドラ失敗の波及は本体側の修正で、試作側に該当する回避策はありませんでした（フォーラムはチケット記録の `create_forum_post` のみ使用）。録音ファイル削除操作はv0.21.0時点では本体に無く残件でした（v0.24.0で解消、下記）。
 
-## v0.22.0への追随（実接続の堅牢化）
+## v0.24.0への追随（実接続の堅牢化）
 
 - **`delete_recording`（録音ファイル削除）**: 言ノ葉・紡言の残件だった録音ファイル削除が本体に入りました。`keep_recording` で保持した録音を、文字起こしの成功・失敗のどちらでも `recording_end` の最後に削除し、投稿先未設定・チャンネル不在で送れなかった場合も削除します。削除失敗はログだけにし、結果送信を巻き戻しません。`recordings/` の掃除を運用側へ残す前提は解消しました。
 - **永続部品の登録漏れ解消・容量分割**: プログラム全体の再帰走査で try/catch・for/while・ページ内の部品も登録され、容量（5行）超過分は複数Viewへ分割されます。星燈のゲームパネル・ロールパネル・募集等の部品は従来どおりで、試作側の回避策はありませんでした。
@@ -62,7 +62,7 @@ saba test .                  # 偽Discordでテスト（接続しません）
 - **運営役職判定の共有**: 星燈 `/staff-roles` の登録を共有storeへ入れ、影縫・言ノ葉・紡言の運営判定（サーバー設定変更・サーバー辞書変更・文字起こし開始／停止）にも同じ登録が効きます。サーバー管理権限保持者も従来どおり許可します。
 - **チケット記録の改善**: 開いた人・時刻を辞書で保持し、close時に直近の会話要約（最大20件）つきで記録先へ送ります。記録先がフォーラムならフォーラム投稿、それ以外は通常送信です。
 - **localhost HTTP**: 星燈 `/ai` は `http allow_local "127.0.0.1:8080"`（プレースホルダのポート）への `http_post` です。実ポートへ差し替えてください。dry-run／テストでは実通信しません。
-- **文字起こし実接続**: 言ノ葉・紡言 `/transcribe` は告知つき録音→停止後 `transcribe_file`→投稿先へ送信の形です。実接続は下記 `SABA_STT_*` の設定時だけで、試作では実接続していません。開始・停止の失敗はtry/catchで理由を案内し状態を戻します。録音ファイルは文字起こし後に `delete_recording`（v0.22.0）で削除するため、`recordings/` の掃除は運用側に残りません。
+- **文字起こし実接続**: 言ノ葉・紡言 `/transcribe` は告知つき録音→停止後 `transcribe_file`→投稿先へ送信の形です。実接続は下記 `SABA_STT_*` の設定時だけで、試作では実接続していません。開始・停止の失敗はtry/catchで理由を案内し状態を戻します。録音ファイルは文字起こし後に `delete_recording`（v0.24.0）で削除するため、`recordings/` の掃除は運用側に残りません。
 
 ### 共有storeの起動方法
 
@@ -83,7 +83,7 @@ saba run --shared-store /var/lib/sabalang/nightcalm-shared.db kagenui.saba
 | `NIGHTCALM_OWNER_IDS` | 全5体 | BotオーナーのユーザーID（カンマ・空白区切りで複数可）。`/owner` の本人確認に使います |
 | `NIGHTCALM_ALLOWED_GUILD_IDS` | 全5体 | 許可サーバーの初期リスト（カンマ・空白区切り）。env overrideで `/owner` から追加・削除できます |
 | `NIGHTCALM_BLACKLISTED_GUILD_IDS` | 全5体 | ブラックリストサーバーの初期リスト（同上） |
-| `YANAGI_API_BASE_URL` | 星燈・月結 | サイトAPIのベースURL。未設定時はheartbeat・通知・取り込みが無効です。実ホストは bot 宣言の `http allow "site.example.com"` にも合わせて差し替えます |
+| `YANAGI_API_BASE_URL` | 星燈・月結 | サイトAPIのベースURL。未設定時はheartbeat・通知・取り込みが無効です。実ホストは bot 宣言の `http allow` に設定済みです |
 | `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | 月結 | サイト通知の投稿先チャンネルID。未設定時はguild storeの投入値を予備に使います |
 | `NIGHTCALM_AI_MODEL` | 星燈 | `/ai` のモデル名（省略時は `local-model`） |
 | `YANAGI_INTEGRATION_SECRET` | 星燈・月結 | サイトAPI認証シークレット（`bearer_env` 経由。コードからは読めません） |
@@ -122,7 +122,7 @@ saba import-store seito.saba --from migrated.json --shared-store /var/lib/sabala
 - コマンド0件。schedule 2件（site_poll・heartbeat、各1分間隔）。
 - site_poll: 種別別カーソル（過去分を送らない初期化）、環境変数のベースURLへの `http_get`＋`bearer_env` によるBearer指定、通知先チャンネルIDは環境変数優先（guild storeは予備）、1件送信ごとにカーソル前進、失敗回数記録。未設定時は送信せずログで案内します。
 - heartbeat: 環境変数のベースURLへの `http_post`。未設定時は無効でログ案内のみです。
-- 接続先ホストは `site.example.com` プレースホルダで、実接続は未実施です。許可外ギルドからは退出します。
+- 接続先ホストは実ホスト設定済みで、実接続は未実施です。許可外ギルドからは退出します。
 
 ### 言ノ葉・紡言（kotonoha.saba / tsumugikoto.saba）
 
@@ -132,16 +132,16 @@ saba import-store seito.saba --from migrated.json --shared-store /var/lib/sabala
 
 ## 検証
 
-GitHub ActionsのCIでも、pushとPRごとに本体v0.22.0（タグ固定）で全`.saba`の`saba check`と`saba test .`を回します（実Discordへは接続しません）。
+GitHub ActionsのCIでも、pushとPRごとに本体v0.24.0（タグ固定）で全`.saba`の`saba check`と`saba test .`を回します（実Discordへは接続しません）。
 
-実Discordへ接続せず、偽Discordで確認しました（SabaLang v0.22.0、2026-12-24）。本試作は実Discord未接続です（水無瀬組試作の実接続確認とは別で、本試作の5体は未確認です）。
+実Discordへ接続せず、偽Discordで確認しました（SabaLang v0.24.0、2026-12-24）。本試作は実Discord未接続です（水無瀬組試作の実接続確認とは別で、本試作の5体は未確認です）。
 
 ```bash
 for f in seito kagenui tsuyu kotonoha tsumugikoto; do
   saba check $f.saba
 done
 saba test .
-# 106 件成功、0 件失敗（全 106 件）
+# 111 件成功、0 件失敗（全 111 件）
 ```
 
 内訳: 星燈40件、影縫23件、月結5件、言ノ葉19件、紡言19件（check/ready/message＋全コマンド・scheduleのダミー実行と期待文字列照合）。
@@ -158,4 +158,4 @@ saba run --dry-run kotonoha.saba --command join
 
 ## 残る不足
 
-旧P0と第18〜20段階、v0.20.1〜v0.22.0で解消・確認した項目は [MISSING_FEATURES.md](MISSING_FEATURES.md) の解消済みにまとめました。録音ファイル削除操作の不在はv0.22.0の `delete_recording` で解消しました。残る主なものは、サイトAPIの実ホスト差し替えと応答JSONの調整、実接続の未検証です。
+旧P0と第18〜20段階、v0.20.1〜v0.24.0で解消・確認した項目は [MISSING_FEATURES.md](MISSING_FEATURES.md) の解消済みにまとめました。録音ファイル削除操作の不在はv0.24.0の `delete_recording` で解消しました。残る主なものは、サイトAPIの実ホスト差し替えと応答JSONの調整、実接続の未検証です。

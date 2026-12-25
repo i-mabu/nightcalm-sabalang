@@ -1,4 +1,4 @@
-# 📌 影縫（backstage）試作：管理・裏方Bot（SabaLang v0.22.0版nightcalm試作）
+# 📌 影縫（backstage）試作：管理・裏方Bot（SabaLang v0.24.0追随）
 # 💡 本番nightcalm・実Discord・トークン・実ギルドIDには触れない試作です
 # 💡 設定はguild storeへ保存し、イベント側で実際に参照します
 # 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
@@ -200,7 +200,12 @@ fn guild_join_allowed() {
 # 💡 （guild_leave enabled の明示opt-inと leave_guild 明示文がそろった場合だけ）
 on guild_join {
   if guild_join_allowed() {
-    log "{guild.name} は許可サーバーです"
+    try {
+      let snapshot = invite_snapshot()
+      log "{guild.name} は許可サーバーです（招待の基準 {snapshot.invite_count} 件を取得しました）"
+    } catch error {
+      log warn "招待の基準を取得できませんでした: {error.message}"
+    }
   } else {
     log warn "{guild.name} は許可リストに無い、またはブラックリスト対象のため退出します"
     leave_guild guild reason "許可サーバーではありません"

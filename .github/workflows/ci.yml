@@ -31,7 +31,7 @@ jobs:
         run: >-
           python -m pip install
           "sabalang[discord,image] @
-          git+https://github.com/i-mabu/sabalang.git@v0.22.0"
+          git+https://github.com/i-mabu/sabalang.git@v0.24.0"
       # 💡 実IDやトークンらしい値が.sabaへ混ざったら止める
       - name: Check no real IDs or tokens
         shell: bash
@@ -93,5 +93,5 @@ jobs:
           passed, failed = int(match.group(1)), int(match.group(2))
           print(f"passed={passed} failed={failed}")
           assert failed == 0
-          assert passed >= 106, f"テスト件数が減っています: {passed}"
+          assert passed >= 111, f"テスト件数が減っています: {passed}"
           PY

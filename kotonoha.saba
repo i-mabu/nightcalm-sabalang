@@ -1,4 +1,4 @@
-# 📌 言ノ葉（read_aloud_a）のSabaLang版試作（v0.22.0追随）
+# 📌 言ノ葉（read_aloud_a）のSabaLang版試作（v0.24.0追随）
 # 💡 紡言（read_aloud_b）と同じ機能の読み上げBot 2台のうちの1台で、差分はbot名・表示名だけです
 # 💡 本番nightcalmとは無関係の試作です。トークンや実ギルドIDは書かず、接続先は環境変数で渡します
 # 💡 読み上げには SABA_TTS_URL（VOICEVOX互換API）か SABA_TTS_COMMAND の設定が必要です
@@ -107,13 +107,67 @@ fn guild_settings() {
   return {enabled: enabled, speaker: speaker, speed: speed, volume: volume}
 }
 
-# ⚙️ 設定表示の本文を組み立てます。話者名は引けないためID表示です
+# ⚙️ 話者名を解決します。エンジン未設定時は固定リストへ倒します
+fn speaker_label(speaker: number) {
+  try {
+    for entry in tts_speakers() {
+      if entry.id == speaker {
+        return "{entry.name}（{entry.style}） ID：{speaker}"
+      }
+    }
+  } catch error {
+    log warn "話者名を取得できませんでした: {error.message}"
+  }
+  if speaker == 0 {
+    return "四国めたん（あまあま） ID：0"
+  }
+  if speaker == 1 {
+    return "ずんだもん（あまあま） ID：1"
+  }
+  if speaker == 2 {
+    return "四国めたん（ノーマル） ID：2"
+  }
+  if speaker == 3 {
+    return "ずんだもん（ノーマル） ID：3"
+  }
+  if speaker == 8 {
+    return "春日部つむぎ（ノーマル） ID：8"
+  }
+  return "ID：{speaker}"
+}
+
+# 💡 話者オプションの候補です。エンジン未設定時は固定リストへ倒します
+fn speaker_choices(current: string) {
+  let choices = []
+  try {
+    for entry in tts_speakers() {
+      let choice_label = "{entry.id}：{entry.name}（{entry.style}）"
+      if current == "" or choice_label contains current {
+        if count(choices) < 25 {
+          append(choices, {name: choice_label, value: entry.id})
+        }
+      }
+    }
+  } catch error {
+    log warn "話者候補を取得できませんでした: {error.message}"
+  }
+  if count(choices) == 0 {
+    for entry in [{id: 0, name: "四国めたん", style: "あまあま"}, {id: 1, name: "ずんだもん", style: "あまあま"}, {id: 2, name: "四国めたん", style: "ノーマル"}, {id: 3, name: "ずんだもん", style: "ノーマル"}, {id: 8, name: "春日部つむぎ", style: "ノーマル"}] {
+      let choice_label = "{entry.id}：{entry.name}（{entry.style}）"
+      if current == "" or choice_label contains current {
+        append(choices, {name: choice_label, value: entry.id})
+      }
+    }
+  }
+  return choices
+}
+
 fn format_settings(enabled: boolean, speaker: number, speed: number, volume: number) {
   let enabled_label = "無効"
   if enabled {
     enabled_label = "有効"
   }
-  return "自動読み上げ：{enabled_label}\n話者：ID：{speaker}\n話速：{speed}\n音量：{volume}"
+  return "自動読み上げ：{enabled_label}\n話者：{speaker_label(speaker)}\n話速：{speed}\n音量：{volume}"
 }
 
 # 📌 読み上げ辞書（storeの辞書型で保持し、区切り文字の制約はありません）
@@ -155,6 +209,27 @@ fn is_staff() {
     return true
   }
   let names = staff_role_names()
+  if count(names) == 0 {
+    return false
+  }
+  return has_any_role(author, names)
+}
+
+# 💡 サーバー設定・辞書の変更は近侍・月主（またはサーバー管理権限）だけです
+fn is_admin_staff() {
+  if has_permission(author, "manage_guild") {
+    return true
+  }
+  let names = []
+  for key in ["tsukishu", "kinji"] {
+    let role_id = dict_get(guild_store.staff_roles, key, "")
+    if role_id != "" {
+      let role = find_role(guild, role_id)
+      if role exists {
+        append(names, role.name)
+      }
+    }
+  }
   if count(names) == 0 {
     return false
   }
@@ -320,6 +395,7 @@ command_group config {
       description "話者ID（/speakers で確認できます）"
       min 0
       max 100000
+      autocomplete speaker_choices
     }
 
     option speed: number {
@@ -392,7 +468,7 @@ command_group config {
 
 # ⚙️ サーバーの読み上げ設定を管理します（変更は運営役職またはサーバー管理権限）
 command_group guild-config {
-  description "サーバーの読み上げ設定を管理します（変更には運営役職が必要です）"
+  description "サーバーの読み上げ設定を管理します（変更は近侍・月主のみ）"
   guild_only
 
   command show {
@@ -412,6 +488,7 @@ command_group guild-config {
       description "話者ID（/speakers で確認できます）"
       min 0
       max 100000
+      autocomplete speaker_choices
     }
 
     option speed: number {
@@ -426,8 +503,8 @@ command_group guild-config {
       max 2.0
     }
 
-    if not is_staff() {
-      reply ephemeral "運営役職が必要です。サーバーの読み上げ設定は変更できませんでした。"
+    if not is_admin_staff() {
+      reply ephemeral "近侍・月主（またはサーバー管理権限保持者）だけが変更できます。サーバーの読み上げ設定は変更できませんでした。"
       stop
     }
     let changed = 0
@@ -461,8 +538,8 @@ command_group guild-config {
 
   command reset {
     description "読み上げ設定を削除し、既定値に戻します"
-    if not is_staff() {
-      reply ephemeral "運営役職が必要です。サーバーの読み上げ設定は変更できませんでした。"
+    if not is_admin_staff() {
+      reply ephemeral "近侍・月主（またはサーバー管理権限保持者）だけが変更できます。サーバーの読み上げ設定は変更できませんでした。"
       stop
     }
     let saved = 0
@@ -502,7 +579,7 @@ command_group dictionary {
     description "単語の読みを登録します"
 
     option target: string {
-      description "辞書の対象（サーバー用の変更には運営役職が必要です）"
+      description "辞書の対象（サーバー用の変更は近侍・月主のみ）"
       choices {
         choice "自分用" "user"
         choice "サーバー用" "guild"
@@ -526,8 +603,8 @@ command_group dictionary {
       stop
     }
     if target == "guild" {
-      if not is_staff() {
-        reply ephemeral "運営役職が必要です。サーバー用辞書は変更できませんでした。"
+      if not is_admin_staff() {
+        reply ephemeral "近侍・月主（またはサーバー管理権限保持者）だけが変更できます。サーバー用辞書は変更できませんでした。"
         stop
       }
       let guild_dictionary = guild_store.ra_dictionary
@@ -546,7 +623,7 @@ command_group dictionary {
     description "単語の読みを削除します"
 
     option target: string {
-      description "辞書の対象（サーバー用の変更には運営役職が必要です）"
+      description "辞書の対象（サーバー用の変更は近侍・月主のみ）"
       choices {
         choice "自分用" "user"
         choice "サーバー用" "guild"
@@ -560,8 +637,8 @@ command_group dictionary {
     }
 
     if target == "guild" {
-      if not is_staff() {
-        reply ephemeral "運営役職が必要です。サーバー用辞書は変更できませんでした。"
+      if not is_admin_staff() {
+        reply ephemeral "近侍・月主（またはサーバー管理権限保持者）だけが変更できます。サーバー用辞書は変更できませんでした。"
         stop
       }
       if dict_has(guild_store.ra_dictionary, word) {
@@ -643,7 +720,7 @@ command speakers {
 # 💡 実接続は環境変数SABA_STT_URL（Whisper互換。whisper.cppはSABA_STT_FORMAT=whisper）
 # 💡 かSABA_STT_COMMANDの設定時だけで、未設定時は日本語エラーで案内します。
 # 💡 dry-run / saba testでは実接続せず、未接続時の案内まで通ります。
-# 💡 開始・停止は運営役職判定（星燈の/staff-roles登録を共有）で行います。
+# 💡 開始・停止はメンバー全員ができます（本番の権限配分どおり）。
 # 💡 transcribe_fileへ渡すためkeep_recordingで録音ファイルを残し、文字起こし後に
 # 💡 delete_recording（v0.22.0）で削除します
 command_group transcribe {
@@ -651,7 +728,7 @@ command_group transcribe {
   guild_only
 
   command start {
-    description "文字起こしを開始します（運営役職が必要です）"
+    description "文字起こしを開始します"
     bot_permission connect
     guild_only
 
@@ -659,10 +736,6 @@ command_group transcribe {
       description "文字起こしの投稿先（省略時はこのチャンネル）"
     }
 
-    if not is_staff() {
-      reply ephemeral "運営役職が必要です。文字起こしの開始と停止はできませんでした。"
-      stop
-    }
     if voice.connected == false {
       reply ephemeral "文字起こしを開始できませんでした。ボイスチャンネルに接続していません。先に /join で接続してください。"
       stop
@@ -694,13 +767,9 @@ command_group transcribe {
   }
 
   command stop {
-    description "文字起こしを停止します（運営役職が必要です）"
+    description "文字起こしを停止します"
     bot_permission connect
     guild_only
-    if not is_staff() {
-      reply ephemeral "運営役職が必要です。文字起こしの開始と停止はできませんでした。"
-      stop
-    }
     if guild_store.transcribe_requested {
       guild_store.transcribe_requested = false
       try {
