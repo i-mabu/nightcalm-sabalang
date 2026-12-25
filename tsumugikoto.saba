@@ -11,6 +11,7 @@
 # 💡 /transcribeの開始・停止失敗をtry/catchで案内し、状態を戻します
 bot "tsumugikoto" {
   intents guilds, guild_messages, message_content, guild_voice_states
+  presence online watching "夜凪 | 読み上げBot"
   owner_env "NIGHTCALM_OWNER_IDS"
   # 💡 許可外サーバーからBot自身が退出する明示opt-inです
   guild_leave enabled

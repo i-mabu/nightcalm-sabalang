@@ -13,7 +13,7 @@
 # 💡 チャンネル種別の事前判定は本体側で効き、試作側の変更は不要でした
 bot "kagenui" {
   intents guilds, guild_members, guild_messages, message_content, guild_voice_states, guild_invites
-  presence online watching "サーバーの裏側"
+  presence online watching "夜凪 | 見回り役"
   owner_env "NIGHTCALM_OWNER_IDS"
   # 💡 許可外サーバーからBot自身が退出する明示opt-inです
   guild_leave enabled

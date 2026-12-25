@@ -14,7 +14,7 @@
 # 💡 試作側の変更は不要でした
 bot "tsuyu" {
   intents guilds
-  presence online watching "サイトの更新"
+  presence online watching "夜凪 | お知らせ係"
   owner_env "NIGHTCALM_OWNER_IDS"
   # 💡 許可外サーバーからBot自身が退出する明示opt-inです
   guild_leave enabled

@@ -19,7 +19,7 @@ bot "星燈" {
   # 💡 message_contentは/ticket closeの会話要約（fetch_messagesの本文）に必要です
   # 💡 特権intentのため、実接続時は開発者ポータル側でも有効化してください
   intents guilds, guild_members, guild_messages, message_content, guild_invites
-  presence online watching "星燈"
+  presence online watching "夜凪 | 総合受付"
   # 💡 Botオーナーは環境変数で指定します（未設定の間は/ownerを誰も実行できません）
   owner_env "NIGHTCALM_OWNER_IDS"
   # 💡 許可外サーバーからBot自身が退出する明示opt-inです
