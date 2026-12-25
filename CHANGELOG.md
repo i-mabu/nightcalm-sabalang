@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- READMEを英日二本立てにした（`README.md` 英語・`README.ja.md` 日本語、冒頭に言語切替リンク）。行数表記は陳腐化するため外した
+
 - CIワークフローを追加した。pushとPRで、SabaLang本体v0.22.0
   （タグ固定、discord/image拡張込み）を入れて全`.saba`の
   `saba check`と`saba test .`（偽Discord、実Discordへは接続しない）
