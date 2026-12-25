@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 試作のため独自のバージョン・タグ・Releaseは作らず、SabaLang本体の版に追随する。変更は `[Unreleased]` へ記録する。
+
 - READMEを英日二本立てにした（`README.md` 英語・`README.ja.md` 日本語、冒頭に言語切替リンク）。行数表記は陳腐化するため外した
 
 - CIワークフローを追加した。pushとPRで、SabaLang本体v0.22.0
