@@ -1,0 +1,24 @@
+# 📌 依存更新はPRで提案し、CIが通ったものだけ取り込む
+version: 2
+updates:
+  # 💡 Python依存はminor/patchをまとめ、majorは分けて提案させる
+  # 💡 本体（sabalang）の固定上げは手手順のため、PRは検証材料として扱う
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch
+  # 💡 Actionsも同じくminor/patchをまとめ、majorは分ける
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      minor-and-patch:
+        update-types:
+          - minor
+          - patch

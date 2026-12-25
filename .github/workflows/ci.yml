@@ -23,15 +23,17 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          # 💡 本体の版はこのファイルで固定しているため、ここを鍵にする
-          cache-dependency-path: .github/workflows/ci.yml
-      # 💡 本体はREADME記載の版へタグ固定する（mainの変化で急に壊れない）。
-      # 💡 本体を上げるときはREADMEの版表記と一緒にここも上げる
+          # 💡 本体と依存の固定はロックが正本のため、ここを鍵にする
+          cache-dependency-path: requirements.lock.txt
+      # 💡 本体版・ロック・READMEがずれていたら導入前に止める
+      - name: Check dependency lock
+        run: python scripts/check_dependencies.py
+      # 💡 本体と依存はロックで固定する（mainの変化で急に壊れない）
       - name: Install SabaLang
-        run: >-
-          python -m pip install
-          "sabalang[discord,image] @
-          git+https://github.com/i-mabu/sabalang.git@v0.24.0"
+        run: python -m pip install -r requirements.lock.txt
+      # 💡 導入された実体がロックどおりか確かめる
+      - name: Check installed dependencies
+        run: python scripts/check_dependencies.py --installed
       # 💡 実IDやトークンらしい値が.sabaへ混ざったら止める
       - name: Check no real IDs or tokens
         shell: bash
@@ -95,3 +97,25 @@ jobs:
           assert failed == 0
           assert passed >= 111, f"テスト件数が減っています: {passed}"
           PY
+
+  # 📌 既知の脆弱性がある依存で失敗させる
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      # 💡 監査対象が読めていることを件数で確かめてから監査する
+      - name: Check dependency lock
+        run: python scripts/check_dependencies.py
+      - name: Install pip-audit
+        run: python -m pip install "pip-audit==2.10.1"
+      # 💡 Pillow 13.0.0のCVE-2026-137940は修正版が無いため1件だけ除外する
+      # 💡 修正版が出たらこの除外を外す（2026-12-25確認）
+      - name: Audit dependencies
+        run: >-
+          pip-audit -r requirements.lock.txt --no-deps --disable-pip
+          --ignore-vuln CVE-2026-137940

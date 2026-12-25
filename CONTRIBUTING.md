@@ -23,3 +23,25 @@
   and commits are GPG-signed.
 - Never write secrets or personal information in issues or pull
   requests; mask them first.
+
+## Updating dependencies and the SabaLang version
+
+- The SabaLang version lives in `sabalang-version.txt`; the actual
+  code is pinned by commit in `requirements.lock.txt`, and
+  transitive dependencies are pinned there too. Do not hard-code
+  another pin in CI or the READMEs; `scripts/check_dependencies.py`
+  fails CI on drift.
+- To bump SabaLang, first pass the prototype tests (all
+  `saba check` files and `saba test .`) against the new version,
+  then raise `sabalang-version.txt`, the lock commit pin, and the
+  README version mentions in the same change. Never raise the pin
+  to a version whose tests fail; fix SabaLang or adapt the
+  prototype first.
+- Dependency updates are proposed by Dependabot pull requests
+  (minor/patch grouped, major separate). Merge only when CI
+  (tests, lock consistency, dependency audit) is green.
+- Audit ignores are allowed one at a time, only when no fix exists,
+  with the reason and check date (currently Pillow 13.0.0
+  CVE-2026-137940, checked 2026-12-25).
+- To roll back, revert the bump commit so the version file, lock,
+  and READMEs return together.
