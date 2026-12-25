@@ -15,8 +15,14 @@ bot "kotonoha" {
   # 💡 許可外サーバーからBot自身が退出する明示opt-inです
   guild_leave enabled
   env {
-    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL"
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
+  }
+  http {
+    # 💡 サイトへのheartbeat送信先だけを許可します（実ホスト）
+    allow "yanagisaba.pages.dev"
+    timeout 30
+    max_bytes 262144
   }
   # 💡 読み上げ上限は現行版と同じ1000字で、超えたら文で分割します
   speech {
@@ -35,6 +41,12 @@ store member {
   ra_speed: number default -1
   ra_volume: number default -1
   ra_dictionary: dict default {}
+}
+
+# 💡 Bot全体: heartbeatの記録だけです
+store global {
+  heartbeat_count: number default 0
+  heartbeat_failures: number default 0
 }
 
 # 💡 サーバー設定と文字起こしの状態。transcribe_channelは投稿先チャンネルIDです
@@ -842,5 +854,30 @@ fn delete_kept_recording(path: string, filename: string) {
     log "録音ファイルを削除しました: {filename}（削除: {deleted}）"
   } catch error {
     log warn "録音ファイルを削除できませんでした: {error.message}"
+  }
+}
+
+# 💓 heartbeat（60秒ごと。接続先は環境変数、シークレットはbearer_envで渡します）
+schedule heartbeat {
+  every 1 minutes
+  global
+  let site_base = env("YANAGI_API_BASE_URL")
+  if site_base == "" {
+    log warn "言ノ葉: YANAGI_API_BASE_URL未設定のためheartbeatは無効です"
+    stop
+  }
+  try {
+    let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "read_aloud_a"}})
+    if response.ok {
+      global_store.heartbeat_count += 1
+      global_store.heartbeat_failures = 0
+      log "言ノ葉: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+    } else {
+      global_store.heartbeat_failures += 1
+      log warn "言ノ葉: heartbeatに失敗しました（status {response.status}、連続{global_store.heartbeat_failures}回）"
+    }
+  } catch error {
+    global_store.heartbeat_failures += 1
+    log warn "言ノ葉: heartbeat送信に失敗しました（YANAGI_HEARTBEAT_SECRETとhttp allowのホストを確認してください）: {error.message}"
   }
 }

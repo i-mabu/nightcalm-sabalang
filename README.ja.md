@@ -83,11 +83,11 @@ saba run --shared-store /var/lib/sabalang/nightcalm-shared.db kagenui.saba
 | `NIGHTCALM_OWNER_IDS` | 全5体 | BotオーナーのユーザーID（カンマ・空白区切りで複数可）。`/owner` の本人確認に使います |
 | `NIGHTCALM_ALLOWED_GUILD_IDS` | 全5体 | 許可サーバーの初期リスト（カンマ・空白区切り）。env overrideで `/owner` から追加・削除できます |
 | `NIGHTCALM_BLACKLISTED_GUILD_IDS` | 全5体 | ブラックリストサーバーの初期リスト（同上） |
-| `YANAGI_API_BASE_URL` | 星燈・月結 | サイトAPIのベースURL。未設定時はheartbeat・通知・取り込みが無効です。実ホストは bot 宣言の `http allow` に設定済みです |
+| `YANAGI_API_BASE_URL` | 全5体 | サイトAPIのベースURL。未設定時はheartbeat・通知・取り込みが無効です。実ホストは bot 宣言の `http allow` に設定済みです |
 | `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | 月結 | サイト通知の投稿先チャンネルID。未設定時はguild storeの投入値を予備に使います |
 | `NIGHTCALM_AI_MODEL` | 星燈 | `/ai` のモデル名（省略時は `local-model`） |
 | `YANAGI_INTEGRATION_SECRET` | 星燈・月結 | サイトAPI認証シークレット（`bearer_env` 経由。コードからは読めません） |
-| `YANAGI_HEARTBEAT_SECRET` | 星燈・月結 | heartbeat認証シークレット（同上） |
+| `YANAGI_HEARTBEAT_SECRET` | 全5体 | heartbeat認証シークレット（同上） |
 | `SABA_SHARED_STORE_PATH` | 全5体 | 共有storeのSQLiteパス（`--shared-store` でも指定可） |
 | `SABA_TTS_URL`／`SABA_TTS_COMMAND` | 言ノ葉・紡言 | 読み上げエンジン（VOICEVOX互換URLか外部コマンド）。`SABA_TTS_URL` 設定時は `/speakers` も実取得します |
 | `SABA_STT_URL`／`SABA_STT_FORMAT`／`SABA_STT_COMMAND` | 言ノ葉・紡言 | 文字起こしエンジン。`SABA_STT_FORMAT=whisper` でwhisper.cpp形式。未設定時は文字起こし時に日本語エラーで案内します |

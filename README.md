@@ -112,11 +112,11 @@ saba run --shared-store /var/lib/sabalang/nightcalm-shared.db kagenui.saba
 | `NIGHTCALM_OWNER_IDS` | All five | Bot owner user IDs (comma/space separated); used for `/owner` identity checks |
 | `NIGHTCALM_ALLOWED_GUILD_IDS` | All five | Initial allow-list of guilds; adjustable via `/owner` (env override) |
 | `NIGHTCALM_BLACKLISTED_GUILD_IDS` | All five | Initial blacklist of guilds (same as above) |
-| `YANAGI_API_BASE_URL` | Seito, Tsuyu | Site API base URL. Unset disables heartbeat, notifications and intake. The real host is set in the bot declarations' `http allow` |
+| `YANAGI_API_BASE_URL` | All five bots | Site API base URL. Unset disables heartbeat, notifications and intake. The real host is set in the bot declarations' `http allow` |
 | `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | Tsuyu | Site-notification channel ID; falls back to a guild-store value when unset |
 | `NIGHTCALM_AI_MODEL` | Seito | Model name for `/ai` (default `local-model`) |
 | `YANAGI_INTEGRATION_SECRET` | Seito, Tsuyu | Site API auth secret (via `bearer_env`; unreadable from code) |
-| `YANAGI_HEARTBEAT_SECRET` | Seito, Tsuyu | Heartbeat auth secret (same as above) |
+| `YANAGI_HEARTBEAT_SECRET` | All five bots | Heartbeat auth secret (same as above) |
 | `SABA_SHARED_STORE_PATH` | All five | Shared-store SQLite path (or `--shared-store`) |
 | `SABA_TTS_URL` / `SABA_TTS_COMMAND` | Kotonoha, Tsumugikoto | Read-aloud engine (VOICEVOX-compatible URL or external command) |
 | `SABA_STT_URL` / `SABA_STT_FORMAT` / `SABA_STT_COMMAND` | Kotonoha, Tsumugikoto | Transcription engine (`SABA_STT_FORMAT=whisper` for whisper.cpp format) |

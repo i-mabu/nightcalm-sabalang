@@ -17,8 +17,14 @@ bot "kagenui" {
   owner_env "NIGHTCALM_OWNER_IDS"
   # 💡 許可外サーバーからBot自身が退出する明示opt-inです
   guild_leave enabled
+  http {
+    # 💡 サイトへのheartbeat送信先だけを許可します（実ホスト）
+    allow "yanagisaba.pages.dev"
+    timeout 30
+    max_bytes 262144
+  }
   env {
-    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL"
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
   }
 }
@@ -39,9 +45,9 @@ store guild {
   game_points_per_message: number default 1
   game_cooldown_seconds: number default 60
   game_daily_limit: number default 50
-  game_lottery_cost: number default 10
-  game_lottery_prize: number default 50
-  game_lottery_chance: number default 20
+  game_lottery_cost: number default 10 shared
+  game_lottery_prize: number default 50 shared
+  game_lottery_chance: number default 20 shared
   # 💡 ロビーチャンネルID→{category_id, mode, base}（複数ロビー対応）
   vc_lobbies: dict default {}
   # 💡 生成中の一時VCチャンネルID→true
@@ -67,8 +73,46 @@ store member {
 
 # 💡 ゲーム履歴は共有履歴で星燈と共有します（limitは星燈とそろえます）。
 # 💡 /game-logs・/game-statsで星燈のゲーム履歴も見えます
+store global {
+  heartbeat_count: number default 0
+  heartbeat_failures: number default 0
+}
+
 history shared game_logs {
   limit 10000
+}
+
+# 💡 運営ランク: 夜衛1・夜司2・宵守/月司3・近侍/月主4。サーバー管理権限は4相当
+fn staff_rank() {
+  if has_permission(author, "manage_guild") {
+    return 4
+  }
+  let rank = 0
+  for key, value in {yaei: 1, yaji: 2, yoimori: 3, tsukiji: 3, kinji: 4, tsukishu: 4} {
+    let role_id = dict_get(guild_store.staff_roles, key, "")
+    if role_id != "" {
+      let role = find_role(guild, role_id)
+      if role exists and has_any_role(author, [role.name]) and value > rank {
+        rank = value
+      }
+    }
+  }
+  return rank
+}
+
+# 💡 ランク不足なら日本語で知らせて止めます（呼び出し側でstop判定に使います）
+fn rank_denied(needed: number) {
+  if staff_rank() >= needed {
+    return false
+  }
+  if needed >= 4 {
+    reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+  } else { if needed == 3 {
+    reply ephemeral "実行できませんでした。この操作は宵守・月司以上の運営役職（またはサーバー管理権限保持者）だけができます。"
+  } else {
+    reply ephemeral "実行できませんでした。この操作は夜衛以上の運営役職（またはサーバー管理権限保持者）だけができます。"
+  } }
+  return true
 }
 
 # 💡 参加・退出メッセージのプレースホルダ置換
@@ -291,9 +335,13 @@ on message {
       member_store.daily_points = 0
     }
     if now_epoch - member_store.last_points_at >= guild_store.game_cooldown_seconds {
-      if member_store.daily_points < guild_store.game_daily_limit {
-        member_store.points += guild_store.game_points_per_message
-        member_store.daily_points += guild_store.game_points_per_message
+      let grant = guild_store.game_points_per_message
+      if member_store.daily_points + grant > guild_store.game_daily_limit {
+        grant = guild_store.game_daily_limit - member_store.daily_points
+      }
+      if grant > 0 {
+        member_store.points += grant
+        member_store.daily_points += grant
         member_store.last_points_at = now_epoch
       }
     }
@@ -402,7 +450,6 @@ on invite_create {
 # ⚙️ 参加時メッセージ設定
 command_group welcome {
   description "参加時メッセージを設定します"
-  permission manage_guild
   contexts guild
 
   command set {
@@ -416,6 +463,9 @@ command_group welcome {
       required
       max_length 1000
     }
+    if rank_denied(4) {
+      stop
+    }
     guild_store.welcome_channel_id = channel.id
     guild_store.welcome_message = message
     reply ephemeral "参加時メッセージを設定しました（送信先: {channel.mention}）"
@@ -423,6 +473,9 @@ command_group welcome {
 
   command disable {
     description "参加時メッセージを無効化します"
+    if rank_denied(4) {
+      stop
+    }
     guild_store.welcome_channel_id = ""
     guild_store.welcome_message = ""
     reply ephemeral "参加時メッセージを無効化しました"
@@ -432,7 +485,6 @@ command_group welcome {
 # ⚙️ 退出時メッセージ設定
 command_group goodbye {
   description "退出時メッセージを設定します"
-  permission manage_guild
   contexts guild
 
   command set {
@@ -446,6 +498,9 @@ command_group goodbye {
       required
       max_length 1000
     }
+    if rank_denied(4) {
+      stop
+    }
     guild_store.goodbye_channel_id = channel.id
     guild_store.goodbye_message = message
     reply ephemeral "退出時メッセージを設定しました（送信先: {channel.mention}）"
@@ -453,6 +508,9 @@ command_group goodbye {
 
   command disable {
     description "退出時メッセージを無効化します"
+    if rank_denied(4) {
+      stop
+    }
     guild_store.goodbye_channel_id = ""
     guild_store.goodbye_message = ""
     reply ephemeral "退出時メッセージを無効化しました"
@@ -462,7 +520,6 @@ command_group goodbye {
 # ⚙️ 自動ロール設定
 command_group autorole {
   description "参加時に自動で付与するロールを設定します"
-  permission manage_guild
   contexts guild
 
   command set {
@@ -472,6 +529,9 @@ command_group autorole {
     }
     option bot_role: role {
       description "Botに付与するロール"
+    }
+    if rank_denied(4) {
+      stop
     }
     if user_role == none and bot_role == none {
       reply ephemeral "ユーザー用とBot用のどちらか、または両方を指定してください"
@@ -497,6 +557,9 @@ command_group autorole {
         choice "Bot用のみ" "bot"
       }
     }
+    if rank_denied(4) {
+      stop
+    }
     if target == "all" or target == "user" {
       guild_store.autorole_user_role_id = ""
     }
@@ -508,6 +571,9 @@ command_group autorole {
 
   command show {
     description "現在の自動ロール設定を表示します"
+    if rank_denied(1) {
+      stop
+    }
     let user_text = "未設定"
     let bot_text = "未設定"
     if guild_store.autorole_user_role_id != "" {
@@ -523,7 +589,6 @@ command_group autorole {
 # ⛔ ブラックリスト管理（共有store経由で自動ロール除外に加え、星燈のロールパネル・購入も拒否します）
 command_group blacklist {
   description "自動ロールを付与しないメンバーを管理します"
-  permission manage_guild
   contexts guild
 
   command add {
@@ -537,6 +602,9 @@ command_group blacklist {
       default ""
       max_length 500
     }
+    if rank_denied(1) {
+      stop
+    }
     let target = member_store_for(user)
     target.blacklisted = true
     target.blacklist_reason = reason
@@ -549,6 +617,9 @@ command_group blacklist {
       description "対象メンバー"
       required
     }
+    if rank_denied(1) {
+      stop
+    }
     let target = member_store_for(user)
     target.blacklisted = false
     target.blacklist_reason = ""
@@ -559,7 +630,6 @@ command_group blacklist {
 # ⚙️ イベントログ送信先設定（18種）
 command_group logs {
   description "イベントログの送信先を設定します"
-  permission manage_guild
   contexts guild
 
   command set {
@@ -595,6 +665,9 @@ command_group logs {
     option target_id: string {
       description "対象のカテゴリーIDまたはチャンネルID（VC・スレッドの種別で指定）"
       default ""
+    }
+    if rank_denied(4) {
+      stop
     }
     if set_log(event, channel.id, target_id) {
       reply ephemeral "ログ送信先を設定しました（種別: {event}、送信先: {channel.mention}）"
@@ -633,6 +706,9 @@ command_group logs {
       description "対象のカテゴリーIDまたはチャンネルID（VC・スレッドの種別で指定）"
       default ""
     }
+    if rank_denied(4) {
+      stop
+    }
     if clear_log(event, target_id) {
       reply ephemeral "ログ送信先を解除しました（種別: {event}）"
     } else {
@@ -644,7 +720,6 @@ command_group logs {
 # 📌 固定メッセージ設定（チャンネルごとに辞書で複数保持します）
 command_group sticky {
   description "チャンネルの下部に固定メッセージを表示します"
-  permission manage_guild
   contexts guild
 
   command set {
@@ -659,6 +734,9 @@ command_group sticky {
       required
       max_length 2000
     }
+    if rank_denied(1) {
+      stop
+    }
     let stickies = guild_store.sticky_messages
     stickies[channel.id] = {message: message, message_id: ""}
     guild_store.sticky_messages = stickies
@@ -672,6 +750,9 @@ command_group sticky {
     option channel: channel {
       description "対象チャンネル"
       required
+    }
+    if rank_denied(1) {
+      stop
     }
     if dict_has(guild_store.sticky_messages, channel.id) {
       let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
@@ -695,7 +776,6 @@ command_group sticky {
 # ⚙️ ゲームルール設定（指定された項目だけ更新します）
 command game-config {
   description "ポイントの獲得と抽選のルールを設定します"
-  permission manage_guild
   guild_only
   option points_per_message: number {
     description "メッセージ1回で獲得するポイント（pt）"
@@ -727,6 +807,9 @@ command game-config {
     min 0
     max 100
   }
+  if rank_denied(4) {
+    stop
+  }
   if points_per_message exists {
     guild_store.game_points_per_message = points_per_message
   }
@@ -751,7 +834,6 @@ command game-config {
 # 🎙️ 一時VC自動生成設定（ロビーは辞書で複数保持します）
 command_group vc-auto {
   description "ロビーへの参加で専用VCを作成する機能を設定します"
-  permission manage_guild
   contexts guild
 
   command set {
@@ -775,6 +857,9 @@ command_group vc-auto {
       description "採番方式で使うベース名"
       default ""
     }
+    if rank_denied(4) {
+      stop
+    }
     let category_id = lobby.category_id
     if category exists {
       category_id = category.id
@@ -791,6 +876,9 @@ command_group vc-auto {
       description "登録を解除するロビーVC"
       required
     }
+    if rank_denied(4) {
+      stop
+    }
     if dict_has(guild_store.vc_lobbies, lobby.id) {
       let lobbies = guild_store.vc_lobbies
       dict_remove(lobbies, lobby.id)
@@ -803,6 +891,9 @@ command_group vc-auto {
 
   command list {
     description "登録済みのロビーVCと生成中の一時VCを表示します"
+    if rank_denied(1) {
+      stop
+    }
     if count(guild_store.vc_lobbies) == 0 {
       reply ephemeral "登録済みのロビーVCはありません"
     } else {
@@ -818,7 +909,6 @@ command_group vc-auto {
 # 🎮 ゲームポイント変更（共有storeのため星燈の残高へそのまま反映されます）
 command game-points {
   description "メンバーのゲームポイントを変更します"
-  permission manage_guild
   guild_only
   option user: member {
     description "対象メンバー"
@@ -835,6 +925,9 @@ command game-points {
     required
     max_length 200
   }
+  if rank_denied(3) {
+    stop
+  }
   let target = member_store_for(user)
   target.points += amount
   append_record("game_logs", user, {game: "system", delta: amount, reason: reason})
@@ -844,7 +937,6 @@ command game-points {
 # 🎮 ゲーム履歴（共有履歴のため星燈のゲーム履歴も含みます）
 command game-logs {
   description "ゲームポイントの変更履歴を確認します"
-  permission manage_guild
   guild_only
   option user: member {
     description "調査対象のメンバー（省略時は全員）"
@@ -863,6 +955,9 @@ command game-logs {
       choice "🔢 数字当て" "numberguess"
       choice "⚙️ システム" "system"
     }
+  }
+  if rank_denied(1) {
+    stop
   }
   let game_filter = ""
   if game exists {
@@ -892,8 +987,10 @@ command game-logs {
 # 🎮 ミニゲーム統計（ポイントは共有store、履歴は星燈と共有）
 command game-stats {
   description "ミニゲームの統計を表示します"
-  permission manage_guild
   guild_only
+  if rank_denied(1) {
+    stop
+  }
   let lines = []
   for row in top_members("points", 10) {
     append(lines, "{row.rank}位 {row.name}: {row.value}pt")
@@ -903,5 +1000,30 @@ command game-stats {
     reply ephemeral "ゲーム統計: 履歴 {total_records} 件。まだポイント保有者がいません"
   } else {
     reply ephemeral "ゲーム統計: 履歴 {total_records} 件\n{join(lines, \"\\n\")}"
+  }
+}
+
+# 💓 heartbeat（60秒ごと。接続先は環境変数、シークレットはbearer_envで渡します）
+schedule heartbeat {
+  every 1 minutes
+  global
+  let site_base = env("YANAGI_API_BASE_URL")
+  if site_base == "" {
+    log warn "影縫: YANAGI_API_BASE_URL未設定のためheartbeatは無効です"
+    stop
+  }
+  try {
+    let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "backstage"}})
+    if response.ok {
+      global_store.heartbeat_count += 1
+      global_store.heartbeat_failures = 0
+      log "影縫: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+    } else {
+      global_store.heartbeat_failures += 1
+      log warn "影縫: heartbeatに失敗しました（status {response.status}、連続{global_store.heartbeat_failures}回）"
+    }
+  } catch error {
+    global_store.heartbeat_failures += 1
+    log warn "影縫: heartbeat送信に失敗しました（YANAGI_HEARTBEAT_SECRETとhttp allowのホストを確認してください）: {error.message}"
   }
 }
