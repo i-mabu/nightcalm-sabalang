@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -104,6 +104,8 @@ jobs:
         run: python scripts/test_role_update_diff.py
       - name: Test delete log excerpt
         run: python scripts/test_delete_log_excerpt.py
+      - name: Test VC move log and secret masking
+        run: python scripts/test_vc_move_and_mask.py
 
   # 📌 既知の脆弱性がある依存で失敗させる
   audit:
@@ -112,7 +114,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       # 💡 監査対象が読めていることを件数で確かめてから監査する

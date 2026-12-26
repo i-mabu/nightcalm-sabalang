@@ -158,6 +158,11 @@ See [README.ja.md](README.ja.md) for details.
 - Kotonoha/Tsumugikoto `/guild-config set` replies now show the
   read-aloud target channel, and Kagenui log colors are unified
   per event kind.
+- Kagenui voice-move logs go to both the joining and leaving
+  genre logs (only once when both resolve to the same channel),
+  and message excerpts automatically mask webhook URLs,
+  bot-token-like and API-key-like strings while leaving normal
+  text, short IDs and ordinary URLs readable.
 
 ## Verification
 

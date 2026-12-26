@@ -166,6 +166,10 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 - 言ノ葉・紡言の `/guild-config set` の返信に、読み上げ対象
   チャンネルも表示します。影縫のログ色は種別ごとに統一しました
   （ブラックリスト追加は赤、解除・固定メッセージは緑、VC移動は橙）。
+- 影縫のVC移動ログは入室側・退出側の両ジャンル録へ出し
+  （送信先が同じ場合は1件だけ）、本文抜粋ではWebhook URL・
+  Botトークン・APIキーらしい文字列等を自動で伏せます。
+  通常文・短いID・通常のURLはそのまま残します。
 
 ## 検証
 
