@@ -21,7 +21,7 @@ saba test .                  # 偽Discordでテスト（接続しません）
 
 | ファイル | Bot | 内容 |
 |---|---|---|
-| `seito.saba` | 星燈（general） | 汎用Bot。19コマンド（サブコマンド込み35件）＋schedule 2件 |
+| `seito.saba` | 星燈（general） | 汎用Bot。20コマンド（サブコマンド込み36件）＋schedule 2件 |
 | `kagenui.saba` | 影縫（backstage） | 管理・裏方Bot。11コマンド（サブコマンド込み20件）＋イベント自動化 |
 | `tsuyu.saba` | 月結（tsuyu） | サイト連携通知Bot。コマンド0件、schedule 2件 |
 | `kotonoha.saba` | 言ノ葉（read_aloud_a） | 読み上げBot（A）。8コマンド（サブコマンド込み16件） |
@@ -128,7 +128,7 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 
 ### 星燈（seito.saba）
 
-- 実装済み（近似含む）19コマンド全件: `/ping`（ping・稼働時間つき）、`/role-panel`（create/remove＋永続ボタン、複数パネル保持）、`/omikuji`（1日1回判定）、`/points`、`/lottery`、`/shop`（list/add/remove、辞書型）、`/buy`、`/ticket`（panel/close＋ボタンでチャンネル作成、会話要約つき記録）、`/tsukigakure`（panel/room/vc）、`/game`（9種をボタン＋途中状態＋共有履歴で実装。ブラックジャックは手札表示）、`/today`、`/random`、`/profile`、`/ranking`、`/ai`（同一マシンllamaへ `allow_local`＋`http_post`）、`/invite`（create/stats/ranking/recent/panel、招待追跡で実績集計）、`/recruit`（モーダル＋参加/辞退/締切・再開ボタン、複数募集保持）、`/staff-roles`（set/show/clear、他Botの運営判定にも共有）、`/owner`（全6サブコマンド。env override＋退出実効化）。
+- 実装済み（近似含む）20コマンド全件: `/ping`（ping・稼働時間つき）、`/role-panel`（create/remove＋永続ボタン、複数パネル保持）、`/omikuji`（1日1回判定）、`/points`、`/lottery`、`/shop`（list/add/remove、辞書型）、`/buy`、`/ticket`（panel/close＋ボタンでチャンネル作成、会話要約つき記録）、`/tsukigakure`（panel/room/vc）、`/game`（9種をボタン＋途中状態＋共有履歴で実装。ブラックジャックは手札表示）、`/today`、`/random`、`/profile`、`/ranking`、`/ai`（同一マシンllamaへ `allow_local`＋`http_post`）、`/invite`（create/stats/ranking/recent/panel、招待追跡で実績集計）、`/recruit`（モーダル＋参加/辞退/締切・再開ボタン、複数募集保持）、`/recruit-panel`（送信権限のないチャンネル向けの募集パネル設置、近侍・月主のみ）、`/staff-roles`（set/show/clear、他Botの運営判定にも共有）、`/owner`（全6サブコマンド。env override＋退出実効化）。
 - schedule 2件: heartbeat（60秒ごと、環境変数の接続先へ送信）とサイト問い合わせ取り込み（カーソル方式でチケット化）。どちらも `YANAGI_API_BASE_URL` 未設定時は無効でログ案内のみです。
 - ポイントは影縫と共有storeで共有し、メッセージ報酬は影縫が付与します（二重付与しません）。ブラックリスト対象は便益機能全般（ロールパネル・購入・ゲーム・抽選・招待発行・募集）を拒否し、チケット・月隠れ相談は申立て経路として残します。ゲーム獲得は1日100ptまで・プレイ間隔10秒で、招待リンク発行は宵守・月司以上のみ（1回だけ・24時間有効）です。運営役職・担当ロールはパネル・ショップで配布できません。
 

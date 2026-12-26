@@ -2271,14 +2271,70 @@ command recruit {
   show_modal recruit_form
 }
 
+# 📌 /recruit-panel 募集パネル（送信権限のないチャンネル用）
+# 💡 設置は他の受付パネル（ticket／tsukigakure／invite）と同格で近侍・月主のみ。
+# 💡 ボタンは永続部品のため再起動後も効き、古いパネルもそのまま使えます。
+# 💡 重複設置しても募集の保存先は投稿ごとに分かれるため、別件を操作しません
+command recruit-panel {
+  description "募集パネルを設置します（近侍・月主のみ）"
+  guild_only
+
+  option channel: channel {
+    description "設置先チャンネル（省略時はこのチャンネル）"
+  }
+
+  if not is_admin_staff() {
+    reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+    stop
+  }
+  # 💡 チャンネル省略時は、実行したチャンネルへパネル自体を返信します
+  if channel exists {
+    send channel {
+      embed {
+        title "📣 募集"
+        description "下の「募集を作る」ボタンから募集を作成できます。タイトル・日時・募集内容・募集人数（1〜50人）・備考を入力すると、このチャンネルへ星燈名義で投稿されます。参加・辞退は募集投稿のボタンからどうぞ。"
+        color "#5865F2"
+        timestamp now
+      }
+      buttons {
+        button recruit_create "募集を作る" style primary persistent
+      }
+    }
+    reply ephemeral "募集パネルを設置しました。"
+  } else {
+    reply {
+      embed {
+        title "📣 募集"
+        description "下の「募集を作る」ボタンから募集を作成できます。タイトル・日時・募集内容・募集人数（1〜50人）・備考を入力すると、このチャンネルへ星燈名義で投稿されます。参加・辞退は募集投稿のボタンからどうぞ。"
+        color "#5865F2"
+        timestamp now
+      }
+      buttons {
+        button recruit_create "募集を作る" style primary persistent
+      }
+    }
+  }
+}
+
+# 💡 募集パネルのボタンは /recruit と同じ入力フォームを開きます
+# 💡 （保存・定員判定・参加ボタンはモーダル送信側で共通です）
+on button recruit_create {
+  guild_only
+  if member_store.blacklisted {
+    reply ephemeral "募集を作成できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+    stop
+  }
+  show_modal recruit_form
+}
+
 on modal recruit_form {
   let capacity = parse_number(trim(recruit_capacity))
   if trim(recruit_title) == "" or trim(recruit_body) == "" {
-    reply ephemeral "タイトルと募集内容は必須です。もう一度 /recruit から入力し直してください。"
+    reply ephemeral "タイトルと募集内容は必須です。もう一度入力し直してください。"
     stop
   }
   if capacity < 1 or capacity > 50 {
-    reply ephemeral "募集人数は1〜50人で入力してください。もう一度 /recruit から入力し直してください。"
+    reply ephemeral "募集人数は1〜50人で入力してください。もう一度入力し直してください。"
     stop
   }
   let state = {title: trim(recruit_title), schedule: trim(recruit_schedule), body: recruit_body, note: trim(recruit_note), capacity: capacity, creator_id: author.id, creator_name: author.display_name, closed: false, participants: [], participant_names: []}
