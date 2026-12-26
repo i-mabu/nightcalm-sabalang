@@ -1,11 +1,12 @@
 # 📌 依存のロック（本体はコミット固定、推移的依存は版固定）
 # 💡 本体の版はsabalang-version.txtが正本。上げる手順はCONTRIBUTING.ja.md参照
-# 💡 本体v0.24.0のタグが無いため、版が一致するコミットへ固定している
-sabalang[discord,image] @ git+https://github.com/i-mabu/sabalang.git@c67467603458989d8f791e4441a6c24218b4d7d6
+# 💡 本体は版が一致するコミットへ固定している（v0.31.0）
+sabalang[discord,image] @ git+https://github.com/i-mabu/sabalang.git@a7feec9cdb221003d011555c91513bdca39cc415
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.5
 aiosignal==1.4.0
 attrs==26.1.0
+audioop-lts==0.3.0; python_version >= '3.13'
 cffi==2.1.1
 discord.py==2.7.1
 frozenlist==1.8.0
