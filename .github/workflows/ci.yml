@@ -97,6 +97,9 @@ jobs:
           assert failed == 0
           assert passed >= 111, f"テスト件数が減っています: {passed}"
           PY
+      # 💡 saba testが流さないイベントは個別検査で補う
+      - name: Test thread parent name
+        run: python scripts/test_thread_parent_name.py
 
   # 📌 既知の脆弱性がある依存で失敗させる
   audit:
