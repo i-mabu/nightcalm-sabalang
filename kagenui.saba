@@ -295,6 +295,225 @@ fn send_log_to(target_id: string, text: string, kind: string) {
   }
 }
 
+# 💡 添付ファイルの大きさを読みやすい単位にします
+fn format_bytes(size: number) {
+  if size >= 1048576 {
+    let mb = round_number(size / 1048576, 1)
+    return "{mb} MB"
+  }
+  if size >= 1024 {
+    let kb = round_number(size / 1024, 1)
+    return "{kb} KB"
+  }
+  return "{size} B"
+}
+
+# 💡 添付1件の種別表示です（画像・動画・音声・その他）
+fn attachment_kind(att: attachment) {
+  if att.is_gif {
+    return "🖼️ GIF"
+  }
+  if att.is_image {
+    return "🖼️ 画像"
+  }
+  if att.is_video {
+    return "🎬 動画"
+  }
+  if att.is_audio {
+    return "🎵 音声"
+  }
+  return "📎 ファイル"
+}
+
+# 💡 添付1件の詳細行です（名前・形式・大きさ・解像度・長さ・説明）
+fn attachment_line(att: attachment) {
+  let name = truncate_text(att.filename, 80)
+  let size = format_bytes(att.size)
+  let line = "・{attachment_kind(att)} {name}（{size}"
+  if att.content_type != "" {
+    line = "{line}、{att.content_type}"
+  }
+  if att.width > 0 and att.height > 0 {
+    line = "{line}、{att.width}×{att.height}"
+  }
+  if att.duration_seconds > 0 {
+    let seconds = round_number(att.duration_seconds, 1)
+    line = "{line}、{seconds}秒"
+  }
+  if att.spoiler {
+    line = "{line}、スポイラー"
+  }
+  line = "{line}）"
+  if att.description != "" {
+    let note = truncate_text(att.description, 120)
+    line = "{line} 説明: {note}"
+  }
+  return line
+}
+
+# 💡 添付の一覧表示です（多い場合は先頭5件までで省略します）
+fn attachment_summary(msg: message) {
+  if msg.attachment_count == 0 {
+    return ""
+  }
+  let lines = ["添付 {msg.attachment_count}件:"]
+  let shown = 0
+  for att in msg.attachments {
+    if shown < 5 {
+      append(lines, attachment_line(att))
+      shown += 1
+    }
+  }
+  if msg.attachment_count > shown {
+    let rest = msg.attachment_count - shown
+    append(lines, "・…ほか{rest}件")
+  }
+  return join(lines, "\n")
+}
+
+# 💡 埋め込みの一覧表示です（題名・説明・リンクの要点だけを出します）
+fn embed_summary(msg: message) {
+  if msg.embed_count == 0 {
+    return ""
+  }
+  let lines = ["埋め込み {msg.embed_count}件:"]
+  let shown = 0
+  for emb in msg.embeds {
+    if shown < 3 {
+      shown += 1
+      let emb_title = truncate_text(dict_get(emb, "title", ""), 120)
+      let emb_body = truncate_text(dict_get(emb, "description", ""), 300)
+      let emb_url = truncate_text(dict_get(emb, "url", ""), 200)
+      if emb_title == "" and emb_body == "" and emb_url == "" {
+        append(lines, "・{shown}. （題名・説明なし）")
+      } else {
+        if emb_title != "" {
+          append(lines, "・{shown}. {emb_title}")
+        }
+        if emb_body != "" {
+          append(lines, "　{emb_body}")
+        }
+        if emb_url != "" {
+          append(lines, "　{emb_url}")
+        }
+      }
+    }
+  }
+  if msg.embed_count > shown {
+    let rest = msg.embed_count - shown
+    append(lines, "・…ほか{rest}件")
+  }
+  return join(lines, "\n")
+}
+
+# 💡 スタンプ・返信元・メンション・リアクション等の付随情報です
+fn message_extra_summary(msg: message) {
+  let lines = []
+  if msg.sticker_count > 0 {
+    let names = []
+    for sticker in msg.stickers {
+      if count(names) < 3 {
+        append(names, "{sticker.name}（{sticker.format}）")
+      }
+    }
+    append(lines, "スタンプ {msg.sticker_count}件: {join(names, \"、\")}")
+  }
+  if msg.reference_id != "" {
+    if msg.reference exists {
+      let ref_excerpt = truncate_text(msg.reference.content, 100)
+      append(lines, "返信元: {msg.reference.author.name}「{ref_excerpt}」（ID: {msg.reference_id}）")
+    } else {
+      append(lines, "返信元メッセージID: {msg.reference_id}")
+    }
+  }
+  if msg.mention_count > 0 {
+    let names = []
+    for mentioned in msg.mentions {
+      if count(names) < 5 {
+        append(names, mentioned.name)
+      }
+    }
+    append(lines, "メンション {msg.mention_count}人: {join(names, \"、\")}")
+  }
+  if count(msg.role_mentions) > 0 {
+    append(lines, "ロールメンション {count(msg.role_mentions)}件")
+  }
+  if count(msg.channel_mentions) > 0 {
+    append(lines, "チャンネルメンション {count(msg.channel_mentions)}件")
+  }
+  if msg.mention_everyone {
+    append(lines, "@everyone／@here メンションあり")
+  }
+  if msg.reaction_count > 0 {
+    let marks = []
+    for reaction in msg.reactions {
+      if count(marks) < 5 {
+        let mark = dict_get(reaction, "emoji", "")
+        let total = dict_get(reaction, "count", 0)
+        append(marks, "{mark}×{total}")
+      }
+    }
+    append(lines, "リアクション: {join(marks, \" \")}")
+  }
+  if msg.pinned {
+    append(lines, "ピン留めされていたメッセージです")
+  }
+  if msg.edited {
+    append(lines, "編集済みメッセージです（最終編集: {msg.edited_at}）")
+  }
+  if msg.webhook_id != "" {
+    append(lines, "Webhook投稿です")
+  }
+  return join(lines, "\n")
+}
+
+# 💡 削除ログへ再添付するメディアを選びます（1件8MB・合計16MB・最大4件）
+# 💡 画像・動画・音声だけを対象にし、その他ファイルは情報表示のみにします
+fn reattach_files(msg: message) {
+  let files = []
+  let total = 0
+  for att in msg.attachments {
+    if att.is_image or att.is_video or att.is_audio {
+      if att.size <= 8388608 and total + att.size <= 16777216 and count(files) < 4 {
+        append(files, att)
+        total += att.size
+      }
+    }
+  }
+  return files
+}
+
+# 💡 削除ログを送ります（メディアは再添付し、失敗したら情報のみで送ります）
+fn send_delete_log(text: string, files: list) {
+  bot_permission attach_files
+  let target_id = log_channel_id("message_delete")
+  if target_id != "" {
+    let target = find_channel(guild, target_id)
+    if target exists {
+      if count(files) > 0 {
+        try {
+          send target {
+            embed {
+              title log_title("message_delete")
+              description clip(text, 4000)
+              color log_color("message_delete")
+              field "種別" "message_delete" inline
+              footer "影縫 | 夜凪"
+              timestamp now
+            }
+            attach files
+          }
+        } catch error {
+          log warn "削除ログの添付再送に失敗しました: {error.message}"
+          send_log_to(target_id, "{text}\n（添付の再送に失敗したため、情報のみ記録します）", "message_delete")
+        }
+      } else {
+        send_log_to(target_id, text, "message_delete")
+      }
+    }
+  }
+}
+
 # 💡 対象IDが要るログ種別かどうか
 fn log_needs_target(event: string) {
   return event == "voice_category" or event == "voice_category_join" or event == "voice_category_leave" or event == "voice_channel" or event == "thread_category"
@@ -551,33 +770,77 @@ on message {
   }
 }
 
-# 📝 メッセージ編集ログ（長文でも前後どちらも見えるよう各1800文字で切ります）
+# 📝 メッセージ編集ログ（長文でも前後どちらも見えるよう各1200文字で切ります）
+# 💡 添付・埋め込み・スタンプがある場合は、その内訳も付けます
 on message_edit {
   if before.content != after.content and not after.author.bot {
-    send_log("message_edit", "✏️ メッセージ編集: {after.author.mention}（{channel.mention}）\n変更前: {truncate_text(before.content, 1800)}\n変更後: {truncate_text(after.content, 1800)}")
+    let lines = ["✏️ メッセージ編集: {after.author.mention}（{after.author.name}）", "チャンネル: {channel.mention}", "メッセージID: {after.id}", "変更前: {truncate_text(before.content, 1200)}", "変更後: {truncate_text(after.content, 1200)}"]
+    let attachments = attachment_summary(after)
+    if attachments != "" {
+      append(lines, attachments)
+    }
+    let embeds = embed_summary(after)
+    if embeds != "" {
+      append(lines, embeds)
+    }
+    let extra = message_extra_summary(after)
+    if extra != "" {
+      append(lines, extra)
+    }
+    send_log("message_edit", join(lines, "\n"))
   }
 }
 
 # 📝 メッセージ削除ログ（固定メッセージが消えたら再投稿します）
 # 💡 長文を全文再投稿せず、内容は先頭500文字までの抜粋にします。
-# 💡 本文が無い削除（埋め込みのみ等）でも投稿者と内訳が分かる形にします
+# 💡 画像・動画・音声は詳細を出し、上限内のものはログへ再添付します。
+# 💡 埋め込み・スタンプ・返信元等も要点が分かる形で記録します
 on message_delete {
-  bot_permission manage_messages, read_message_history
+  bot_permission manage_messages, read_message_history, attach_files
   guild_only
   let excerpt = "（本文なし）"
   if message.content != "" {
     excerpt = truncate_text(message.content, 500)
   }
-  send_log("message_delete", "🗑️ メッセージ削除: {message.author.mention}（{message.author.name}）\nチャンネル: {channel.mention}\n投稿時刻: {message.created_at}\n添付: {message.attachment_count}件／埋め込み: {message.embed_count}件\nメッセージID: {message.id}\n内容（先頭500文字まで）:\n{excerpt}")
+  let place = channel.mention
+  if channel.parent exists {
+    place = "{channel.mention}（スレッド、親: {channel.parent.name}）"
+  }
+  let lines = ["🗑️ メッセージ削除: {message.author.mention}（{message.author.name}）", "チャンネル: {place}", "投稿時刻: {message.created_at}", "メッセージID: {message.id}", "内容（先頭500文字まで）:", excerpt]
+  let attachments = attachment_summary(message)
+  if attachments != "" {
+    append(lines, attachments)
+  }
+  let embeds = embed_summary(message)
+  if embeds != "" {
+    append(lines, embeds)
+  }
+  let extra = message_extra_summary(message)
+  if extra != "" {
+    append(lines, extra)
+  }
+  let files = reattach_files(message)
+  if count(files) > 0 {
+    append(lines, "上記のメディア{count(files)}件をこのログへ再添付します（1件8MB・合計16MB・最大4件まで）")
+  }
+  send_delete_log(join(lines, "\n"), files)
   let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
   if dict_get(sticky, "message_id", "") == message.id {
     repost_sticky(channel)
   }
 }
 
-# 📝 メッセージ一括削除ログ
+# 📝 メッセージ一括削除ログ（添付・埋め込み・スタンプの合計も出します）
 on message_bulk_delete {
-  send_log("message_delete", "🗑️ メッセージ一括削除: {channel.mention} で {message_count} 件")
+  let attachment_total = 0
+  let embed_total = 0
+  let sticker_total = 0
+  for msg in messages {
+    attachment_total += msg.attachment_count
+    embed_total += msg.embed_count
+    sticker_total += msg.sticker_count
+  }
+  send_log("message_delete", "🗑️ メッセージ一括削除: {channel.mention} で {message_count} 件\n添付: {attachment_total}件／埋め込み: {embed_total}件／スタンプ: {sticker_total}件")
 }
 
 # 🎙️ VC入退室ログと一時VC自動作成
