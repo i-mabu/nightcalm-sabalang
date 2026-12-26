@@ -102,6 +102,8 @@ jobs:
         run: python scripts/test_thread_parent_name.py
       - name: Test role update diff
         run: python scripts/test_role_update_diff.py
+      - name: Test delete log excerpt
+        run: python scripts/test_delete_log_excerpt.py
 
   # 📌 既知の脆弱性がある依存で失敗させる
   audit:
