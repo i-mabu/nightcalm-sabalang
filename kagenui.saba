@@ -85,6 +85,9 @@ history shared game_logs {
 # 💡 運営ランク: 夜衛1・夜司2・宵守/月司3・近侍/月主4。サーバー管理権限は4相当
 # 💡 同名ロールの漏れを防ぐため、既知の役職キーで引いたロールID自体で判定します
 fn staff_rank() {
+  if member_store.blacklisted {
+    return 0
+  }
   if has_permission(author, "manage_guild") {
     return 4
   }
@@ -101,18 +104,59 @@ fn staff_rank() {
   return rank
 }
 
+# 💡 対象メンバーの運営ランクです（登録ロールIDで判定します）
+fn member_rank(target: member) {
+  let rank = 0
+  for key, value in {yaei: 1, yaji: 2, yoimori: 3, tsukiji: 3, kinji: 4, tsukishu: 4} {
+    let role_id = dict_get(guild_store.staff_roles, key, "")
+    if role_id != "" {
+      let role = find_role(guild, role_id)
+      if role exists and target.has_role(role) and value > rank {
+        rank = value
+      }
+    }
+  }
+  return rank
+}
+
+# 💡 配布・自動付与してよいロールか判定します（運営役職ロールと@everyoneを防ぎます）
+fn is_distributable_role_id(role_id: string) {
+  if role_id == "" or role_id == guild.id {
+    return false
+  }
+  for key, registered in guild_store.staff_roles {
+    if registered == role_id {
+      return false
+    }
+  }
+  return true
+}
+
+# 💡 未登録の運営役職がある場合の案内文です
+fn missing_staff_roles_note() {
+  for key in ["tsukishu", "kinji", "tsukiji", "yoimori", "yaji", "yaei"] {
+    if dict_get(guild_store.staff_roles, key, "") == "" {
+      return "（運営役職ロールが未登録の役職があります。近侍・月主に /staff-roles show での確認を依頼してください）"
+    }
+  }
+  return ""
+}
+
 # 💡 ランク不足なら日本語で知らせて止めます（呼び出し側でstop判定に使います）
 fn rank_denied(needed: number) {
   if staff_rank() >= needed {
     return false
   }
+  let note = missing_staff_roles_note()
   if needed >= 4 {
-    reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+    reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。{note}"
   } else { if needed == 3 {
-    reply ephemeral "実行できませんでした。この操作は宵守・月司以上の運営役職（またはサーバー管理権限保持者）だけができます。"
+    reply ephemeral "実行できませんでした。この操作は宵守・月司以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
+  } else { if needed == 2 {
+    reply ephemeral "実行できませんでした。この操作は夜司以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
   } else {
-    reply ephemeral "実行できませんでした。この操作は夜衛以上の運営役職（またはサーバー管理権限保持者）だけができます。"
-  } }
+    reply ephemeral "実行できませんでした。この操作は夜衛以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
+  } } }
   return true
 }
 
@@ -193,6 +237,18 @@ fn log_title(kind: string) {
   }
   if kind == "invite_create" {
     return "✉️ 招待リンク作成"
+  }
+  if kind == "blacklist_add" {
+    return "⛔ ブラックリスト追加"
+  }
+  if kind == "blacklist_remove" {
+    return "✅ ブラックリスト解除"
+  }
+  if kind == "sticky_set" {
+    return "📌 固定メッセージ設定"
+  }
+  if kind == "sticky_remove" {
+    return "📌 固定メッセージ解除"
   }
   return "📋 イベントログ"
 }
@@ -378,7 +434,7 @@ on member_join {
     send_log("invite_join", "✉️ 招待経由の参加: {member.mention}（招待者: <@{joined.inviter_id}>、コード: {joined.code}）")
   }
   if member.bot {
-    if guild_store.autorole_bot_role_id != "" {
+    if guild_store.autorole_bot_role_id != "" and is_distributable_role_id(guild_store.autorole_bot_role_id) {
       let bot_role = find_role(guild, guild_store.autorole_bot_role_id)
       if bot_role exists {
         add_role member bot_role
@@ -389,13 +445,17 @@ on member_join {
       send_log("autorole_refused", "⛔ 自動ロール付与を拒否しました: {member.mention}（ブラックリスト対象）")
     } else {
       if guild_store.autorole_user_role_id != "" {
-        let user_role = find_role(guild, guild_store.autorole_user_role_id)
-        if user_role exists {
-          add_role member user_role
+        if is_distributable_role_id(guild_store.autorole_user_role_id) {
+          let user_role = find_role(guild, guild_store.autorole_user_role_id)
+          if user_role exists {
+            add_role member user_role
+          }
+        } else {
+          send_log("autorole_refused", "⛔ 自動ロール付与を拒否しました: {member.mention}（設定ロールが運営役職ロールです）")
         }
       }
     }
-    if guild_store.welcome_channel_id != "" and guild_store.welcome_message != "" {
+    if not member_store.blacklisted and guild_store.welcome_channel_id != "" and guild_store.welcome_message != "" {
       let target = find_channel(guild, guild_store.welcome_channel_id)
       if target exists {
         # 💡 展開後に2000文字を超えないよう、送信前に切り詰めます
@@ -442,7 +502,7 @@ on member_update {
 on message {
   bot_permission manage_messages, read_message_history
   guild_only
-  if not message.author.bot {
+  if not message.author.bot and not member_store.blacklisted {
     let now_epoch = timestamp()
     if today() != member_store.daily_date {
       member_store.daily_date = today()
@@ -652,6 +712,14 @@ command_group autorole {
       reply ephemeral "ユーザー用とBot用のどちらか、または両方を指定してください"
       stop
     }
+    if user_role exists and not is_distributable_role_id(user_role.id) {
+      reply ephemeral "自動ロールを設定できませんでした。「{user_role.name}」は運営役職ロール（または@everyone）のため、自動付与できません。"
+      stop
+    }
+    if bot_role exists and not is_distributable_role_id(bot_role.id) {
+      reply ephemeral "自動ロールを設定できませんでした。「{bot_role.name}」は運営役職ロール（または@everyone）のため、自動付与できません。"
+      stop
+    }
     if user_role exists {
       guild_store.autorole_user_role_id = user_role.id
     }
@@ -709,44 +777,88 @@ command_group autorole {
   }
 }
 
-# ⛔ ブラックリスト管理（共有store経由で自動ロール除外に加え、星燈のロールパネル・購入も拒否します）
+# ⛔ ブラックリスト管理（便益機能全般を拒否します。チケット・月隠れ相談は
+# 💡 申立て経路として意図的に残します。参加自体の阻止はDiscord側BAN運用です）
 command_group blacklist {
-  description "自動ロールを付与しないメンバーを管理します"
+  description "Botの便益機能を利用できないメンバーを管理します"
   contexts guild
 
   command add {
-    description "メンバーをブラックリストに追加します"
+    description "メンバーをブラックリストに追加します（夜司以上）"
     option user: member {
       description "対象メンバー"
       required
     }
     option reason: string {
-      description "追加する理由"
-      default ""
+      description "追加する理由（必須）"
+      required
       max_length 500
     }
-    if rank_denied(1) {
+    if rank_denied(2) {
+      stop
+    }
+    if user.id == author.id or user.bot {
+      reply ephemeral "追加できませんでした。自分自身とBotは対象にできません。"
+      stop
+    }
+    if member_rank(user) > staff_rank() or (member_rank(user) == staff_rank() and staff_rank() < 4) {
+      reply ephemeral "追加できませんでした。同格以上の運営役職保持者は対象にできません。上位の運営に相談してください。"
       stop
     }
     let target = member_store_for(user)
     target.blacklisted = true
     target.blacklist_reason = reason
-    reply ephemeral "{user.mention} をブラックリストに追加しました（自動ロール付与を拒否し、星燈のロールパネル・購入も拒否します）"
+    send_log("blacklist_add", "⛔ ブラックリスト追加: {user.mention}（実行: {author.mention}、理由: {reason}）")
+    reply ephemeral "{user.mention} をブラックリストに追加しました（自動ロール・ロールパネル・購入・読み上げ・ゲーム・抽選・招待発行・募集を拒否します。チケット・月隠れ相談は利用できます）"
   }
 
   command remove {
-    description "メンバーをブラックリストから削除します"
+    description "メンバーをブラックリストから削除します（宵守・月司以上）"
     option user: member {
       description "対象メンバー"
       required
     }
-    if rank_denied(1) {
+    if rank_denied(3) {
       stop
     }
     let target = member_store_for(user)
     target.blacklisted = false
     target.blacklist_reason = ""
+    send_log("blacklist_remove", "✅ ブラックリスト解除: {user.mention}（実行: {author.mention}）")
     reply ephemeral "{user.mention} をブラックリストから削除しました"
+  }
+
+  command show {
+    description "メンバーのブラックリスト状態と理由を表示します（夜司以上）"
+    option user: member {
+      description "対象メンバー"
+      required
+    }
+    if rank_denied(2) {
+      stop
+    }
+    let target = member_store_for(user)
+    if target.blacklisted {
+      reply ephemeral {
+        embed {
+          title "⛔ ブラックリスト状態"
+          description "{user.mention} はブラックリスト対象です。\n理由: {target.blacklist_reason}"
+          color "#FEE75C"
+          footer "影縫 | 夜凪"
+          timestamp now
+        }
+      }
+    } else {
+      reply ephemeral {
+        embed {
+          title "⛔ ブラックリスト状態"
+          description "{user.mention} はブラックリスト対象ではありません。"
+          color "#57F287"
+          footer "影縫 | 夜凪"
+          timestamp now
+        }
+      }
+    }
   }
 }
 
@@ -779,6 +891,10 @@ command_group logs {
         choice "招待経由の参加" "invite_join"
         choice "招待経由の退出" "invite_leave"
         choice "招待リンク作成" "invite_create"
+        choice "ブラックリスト追加" "blacklist_add"
+        choice "ブラックリスト解除" "blacklist_remove"
+        choice "固定メッセージ設定" "sticky_set"
+        choice "固定メッセージ解除" "sticky_remove"
       }
     }
     option channel: channel {
@@ -823,6 +939,10 @@ command_group logs {
         choice "招待経由の参加" "invite_join"
         choice "招待経由の退出" "invite_leave"
         choice "招待リンク作成" "invite_create"
+        choice "ブラックリスト追加" "blacklist_add"
+        choice "ブラックリスト解除" "blacklist_remove"
+        choice "固定メッセージ設定" "sticky_set"
+        choice "固定メッセージ解除" "sticky_remove"
       }
     }
     option target_id: string {
@@ -857,7 +977,7 @@ command_group sticky {
       required
       max_length 2000
     }
-    if rank_denied(1) {
+    if rank_denied(2) {
       stop
     }
     # 💡 再設定時は旧メッセージIDを保持し、再投稿前に旧固定メッセージを消します
@@ -867,6 +987,7 @@ command_group sticky {
     stickies[channel.id] = {message: message, message_id: old_id}
     guild_store.sticky_messages = stickies
     repost_sticky(channel)
+    send_log("sticky_set", "📌 固定メッセージ設定: {channel.mention}（実行: {author.mention}）")
     reply ephemeral "固定メッセージを設定しました（対象: {channel.mention}）"
   }
 
@@ -877,24 +998,59 @@ command_group sticky {
       description "対象チャンネル"
       required
     }
-    if rank_denied(1) {
+    if rank_denied(2) {
       stop
     }
     if dict_has(guild_store.sticky_messages, channel.id) {
       let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
       let old_id = dict_get(sticky, "message_id", "")
       if old_id != "" {
-        let old = fetch_message(channel, old_id)
-        if old exists {
-          delete_message old
+        try {
+          let old = fetch_message(channel, old_id)
+          if old exists {
+            delete_message old
+          }
+        } catch error {
+          log warn "旧固定メッセージを取得できませんでした: {error.message}"
         }
       }
       let stickies = guild_store.sticky_messages
       dict_remove(stickies, channel.id)
       guild_store.sticky_messages = stickies
+      send_log("sticky_remove", "📌 固定メッセージ解除: {channel.mention}（実行: {author.mention}）")
       reply ephemeral "固定メッセージを解除しました（対象: {channel.mention}）"
     } else {
       reply ephemeral "そのチャンネルには固定メッセージが設定されていません"
+    }
+  }
+
+  command list {
+    description "固定メッセージの設定一覧を表示します（夜司以上、最大20件）"
+    if rank_denied(2) {
+      stop
+    }
+    if count(guild_store.sticky_messages) == 0 {
+      reply ephemeral "固定メッセージは設定されていません"
+    } else {
+      let lines = []
+      for channel_id, sticky in guild_store.sticky_messages {
+        if count(lines) < 20 {
+          append(lines, "<#{channel_id}>: {truncate_text(dict_get(sticky, \"message\", \"\"), 80)}")
+        }
+      }
+      let omitted = ""
+      if count(guild_store.sticky_messages) > 20 {
+        omitted = "\n…ほか{count(guild_store.sticky_messages) - 20}件は省略しています"
+      }
+      reply ephemeral {
+        embed {
+          title "📌 固定メッセージ一覧（全{count(guild_store.sticky_messages)}件）"
+          description clip(join(lines, "\n") + omitted, 3500)
+          color "#5865F2"
+          footer "影縫 | 夜凪"
+          timestamp now
+        }
+      }
     }
   }
 }
@@ -906,34 +1062,51 @@ command game-config {
   option points_per_message: number {
     description "メッセージ1回で獲得するポイント（pt）"
     min 1
-    max 1000
+    max 10
   }
   option cooldown_seconds: number {
     description "ポイント獲得のクールダウン（秒）"
-    min 0
+    min 10
     max 86400
   }
   option daily_limit: number {
     description "1日に獲得できるポイントの上限（pt）"
     min 1
-    max 100000
+    max 500
   }
   option lottery_cost: number {
     description "抽選に必要なポイント（pt）"
     min 1
-    max 100000
+    max 10000
   }
   option lottery_prize: number {
     description "当選時に追加で獲得するポイント（pt）"
     min 0
-    max 1000000
+    max 10000
   }
   option lottery_chance: number {
     description "当選確率（%）"
     min 0
-    max 100
+    max 50
   }
   if rank_denied(4) {
+    stop
+  }
+  # 💡 抽選の期待値がプラスになる設定は保存しません（更新後の値で判定します）
+  let next_cost = guild_store.game_lottery_cost
+  let next_prize = guild_store.game_lottery_prize
+  let next_chance = guild_store.game_lottery_chance
+  if lottery_cost exists {
+    next_cost = lottery_cost
+  }
+  if lottery_prize exists {
+    next_prize = lottery_prize
+  }
+  if lottery_chance exists {
+    next_chance = lottery_chance
+  }
+  if next_prize * next_chance > 100 * next_cost {
+    reply ephemeral "ゲーム設定を保存できませんでした。抽選の期待値がプラスになる設定です（費用{next_cost}pt・当選時の追加報酬{next_prize}pt・当選確率{next_chance}%）。賞金か確率を下げるか、費用を上げてください。"
     stop
   }
   if points_per_message exists {
@@ -1041,7 +1214,12 @@ command_group vc-auto {
     } else {
       let lines = []
       for lobby_id, lobby in guild_store.vc_lobbies {
-        append(lines, "ロビー {lobby_id}（方式: {dict_get(lobby, \"mode\", \"username\")}）")
+        if count(lines) < 20 {
+          append(lines, "ロビー {lobby_id}（方式: {dict_get(lobby, \"mode\", \"username\")}）")
+        }
+      }
+      if count(guild_store.vc_lobbies) > 20 {
+        append(lines, "…ほか{count(guild_store.vc_lobbies) - 20}件は省略しています")
       }
       reply ephemeral {
         embed {
@@ -1067,8 +1245,8 @@ command game-points {
   option amount: number {
     description "変更するポイント（pt、マイナスも指定できます）"
     required
-    min -1000000
-    max 1000000
+    min -1000
+    max 1000
   }
   option reason: string {
     description "変更する理由"
@@ -1078,10 +1256,19 @@ command game-points {
   if rank_denied(3) {
     stop
   }
+  if user.id == author.id and staff_rank() < 4 {
+    reply ephemeral "変更できませんでした。自分自身へのポイント変更は近侍・月主だけができます。"
+    stop
+  }
   let target = member_store_for(user)
+  let before = target.points
   target.points += amount
-  append_record("game_logs", user, {game: "system", delta: amount, reason: reason})
-  reply ephemeral "{user.mention} のゲームポイントを {amount}pt 変更しました（合計 {target.points}pt、理由: {reason}）"
+  if target.points < 0 {
+    target.points = 0
+  }
+  let applied = target.points - before
+  append_record("game_logs", user, {game: "system", delta: applied, reason: reason})
+  reply ephemeral "{user.mention} のゲームポイントを {applied}pt 変更しました（合計 {target.points}pt、理由: {reason}）"
 }
 
 # 🎮 ゲーム履歴（共有履歴のため星燈のゲーム履歴も含みます）
@@ -1115,14 +1302,14 @@ command game-logs {
   }
   let lines = []
   if user exists {
-    for entry in recent_records("game_logs", 20, user) {
-      if game_filter == "" or entry.game == game_filter {
+    for entry in recent_records("game_logs", 100, user) {
+      if count(lines) < 20 and (game_filter == "" or entry.game == game_filter) {
         append(lines, "{entry.game}: {entry.delta}pt（{dict_get(entry, \"reason\", \"\")}）")
       }
     }
   } else {
-    for entry in recent_records("game_logs", 20) {
-      if game_filter == "" or entry.game == game_filter {
+    for entry in recent_records("game_logs", 100) {
+      if count(lines) < 20 and (game_filter == "" or entry.game == game_filter) {
         append(lines, "{entry.game}: {entry.delta}pt（{dict_get(entry, \"reason\", \"\")}）")
       }
     }
@@ -1141,7 +1328,7 @@ command game-logs {
     reply ephemeral {
       embed {
         title "🎮 ゲーム履歴"
-        description clip("ゲーム履歴（直近{count(lines)}件）\n{join(lines, \"\\n\")}", 3500)
+        description clip("ゲーム履歴（直近100件から該当{count(lines)}件まで）\n" + join(lines, "\n"), 3500)
         color "#5865F2"
         footer "影縫 | 夜凪"
         timestamp now
@@ -1182,6 +1369,15 @@ command game-stats {
         timestamp now
       }
     }
+  }
+}
+
+# ⛔ サーバーがブラックリストへ登録されたら退出します（参加後の登録にも追随）
+schedule guild_blacklist_check {
+  every 1 minutes
+  if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+    log warn "{guild.name} はブラックリスト対象のため退出します"
+    leave_guild guild reason "ブラックリスト対象です"
   }
 }
 

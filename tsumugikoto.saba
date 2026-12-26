@@ -37,6 +37,9 @@ bot "tsumugikoto" {
 # 💡 個人設定。-1は未設定を表し、サーバー設定→既定値の順に倒します
 # 💡 辞書はstoreの辞書型（単語→読み）で保持します
 store member {
+  # 💡 ブラックリストは星燈・影縫と共有します（読み上げ・文字起こし開始を拒否）
+  blacklisted: boolean default false shared
+  blacklist_reason: string default "" shared
   ra_enabled: number default -1
   ra_speaker: number default -1
   ra_speed: number default -1
@@ -57,8 +60,14 @@ store guild {
   ra_speed: number default -1
   ra_volume: number default -1
   ra_dictionary: dict default {}
+  # 💡 読み上げ対象チャンネルID（空ならVC参加者の発言を全チャンネルで読みます）
+  ra_channel: string default ""
   transcribe_requested: boolean default false
   transcribe_channel: string default ""
+  # 💡 文字起こし開始者ID（停止できる人の判定に使います）
+  transcribe_started_by: string default ""
+  # 💡 全員退出で自動退出した録音は、結果を投稿せず破棄するための印です
+  transcribe_discard: boolean default false
   # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
   staff_roles: dict default {} shared
 }
@@ -191,37 +200,76 @@ fn spoken_text(text: string) {
   return replace_dict(text, merged)
 }
 
+# 💡 辞書一覧のページ案内です
+fn dictionary_omitted(total: number, page_number: number) {
+  let page_count = dictionary_page_count(total)
+  if page_count > 1 {
+    return "\n（{page_number}/{page_count}ページ。続きは page オプションで指定してください）"
+  }
+  return ""
+}
+
 # 💡 辞書を表示用の行一覧へ変換します（最大20件まで表示します）
-fn dictionary_lines(dictionary: dict) {
+fn dictionary_lines(dictionary: dict, page_number: number) {
   let lines = []
+  let index = 0
   for word, reading in dictionary {
-    if count(lines) < 20 {
+    index += 1
+    if index > (page_number - 1) * 20 and count(lines) < 20 {
       append(lines, "{word} → {reading}")
     }
   }
   return lines
 }
 
+# 💡 辞書一覧のページ数です（1ページ20件）
+fn dictionary_page_count(total: number) {
+  let page_count = 1
+  while page_count * 20 < total {
+    page_count += 1
+  }
+  return page_count
+}
+
 # 💡 運営役職判定は星燈の/staff-roles登録（共有storeのstaff_roles）を共有します
 # 💡 サーバー設定・辞書の変更は近侍・月主（またはサーバー管理権限保持者）だけです
 fn is_admin_staff() {
+  return staff_rank() >= 4
+}
+
+# 💡 運営ランク: 夜衛1・夜司2・宵守/月司3・近侍/月主4。サーバー管理権限は4相当
+# 💡 同名ロールの漏れを防ぐため、登録ロールIDで引いたロール自体で判定します
+fn staff_rank() {
   if has_permission(author, "manage_guild") {
-    return true
+    return 4
   }
-  let names = []
-  for key in ["tsukishu", "kinji"] {
+  let rank = 0
+  for key, value in {yaei: 1, yaji: 2, yoimori: 3, tsukiji: 3, kinji: 4, tsukishu: 4} {
     let role_id = dict_get(guild_store.staff_roles, key, "")
     if role_id != "" {
       let role = find_role(guild, role_id)
-      if role exists {
-        append(names, role.name)
+      if role exists and author.has_role(role) and value > rank {
+        rank = value
       }
     }
   }
-  if count(names) == 0 {
+  return rank
+}
+
+# 💡 実行者がBotと同じVCに参加しているか判定します
+fn author_in_bot_vc() {
+  if voice.connected == false {
     return false
   }
-  return has_any_role(author, names)
+  if author.voice_channel exists {
+    return author.voice_channel.id == voice.channel.id
+  }
+  return false
+}
+
+# 💡 参加後にサーバーがブラックリストへ登録された場合も機能を止めます
+fn guild_blacklisted() {
+  return env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id
 }
 
 on ready {
@@ -259,6 +307,23 @@ on message {
   if voice.connected == false {
     stop
   }
+  if guild_blacklisted() or member_store.blacklisted {
+    stop
+  }
+  # 💡 VC参加者の発言だけを読みます（VC外・別VCの発言や、運営専用
+  # 💡 チャンネルの内容がVCへ漏れる経路を塞ぎます）
+  let in_vc = false
+  for vc_member in voice.channel.members {
+    if vc_member.id == message.author.id {
+      in_vc = true
+    }
+  }
+  if in_vc == false {
+    stop
+  }
+  if guild_store.ra_channel != "" and channel.id != guild_store.ra_channel {
+    stop
+  }
   let settings = effective_settings()
   if settings.enabled == false {
     stop
@@ -279,6 +344,17 @@ on voice_state {
   if voice.connected == false {
     stop
   }
+  # 💡 録音中にVCへ入ってきた人へ、投稿先経由で録音中であることを知らせます
+  if voice.recording and after.channel exists and after.channel.id == voice.channel.id {
+    if before.channel == none or before.channel.id != voice.channel.id {
+      if guild_store.transcribe_channel != "" {
+        let notice_target = find_channel(guild, guild_store.transcribe_channel)
+        if notice_target exists {
+          send notice_target "🎙️ {member.mention} さん、現在このVCでは録音と文字起こし中です。結果はこのチャンネルへ投稿されます。停止は /transcribe stop で行えます。"
+        }
+      }
+    }
+  }
   if before.channel == none {
     stop
   }
@@ -290,6 +366,10 @@ on voice_state {
       }
     }
     if humans == 0 {
+      # 💡 全員退出した録音は、結果を投稿せず破棄します
+      if voice.recording or guild_store.transcribe_requested {
+        guild_store.transcribe_discard = true
+      }
       guild_store.transcribe_requested = false
       leave_voice
       log "VCに人間がいなくなったため自動で退出しました"
@@ -307,7 +387,25 @@ command join {
     description "接続先のボイスチャンネル（省略時はあなたのいるVC）"
   }
 
+  if guild_blacklisted() or member_store.blacklisted {
+    reply ephemeral "ボイスチャンネルに接続できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+    stop
+  }
+  if voice.recording {
+    reply ephemeral "ボイスチャンネルに接続できませんでした。文字起こし中は移動できません。先に /transcribe stop で停止してください。"
+    stop
+  }
   if channel exists {
+    if not is_admin_staff() {
+      let in_target = false
+      if author.voice_channel exists and author.voice_channel.id == channel.id {
+        in_target = true
+      }
+      if in_target == false {
+        reply ephemeral "ボイスチャンネルに接続できませんでした。自分が参加しているVCにだけ接続できます。先にそのVCへ入ってください。"
+        stop
+      }
+    }
     join_voice channel
     reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
   } else {
@@ -326,8 +424,17 @@ command leave {
   bot_permission connect
   guild_only
 
+  if voice.recording {
+    reply ephemeral "ボイスチャンネルから退出できませんでした。文字起こし中です。先に /transcribe stop で停止してください。"
+    stop
+  }
   if voice.connected {
+    if not author_in_bot_vc() and not is_admin_staff() {
+      reply ephemeral "ボイスチャンネルから退出できませんでした。Botと同じボイスチャンネルに参加している人か、近侍・月主だけが実行できます。"
+      stop
+    }
     guild_store.transcribe_requested = false
+    guild_store.transcribe_started_by = ""
     leave_voice
     reply ephemeral "ボイスチャンネルから退出しました。"
   } else {
@@ -354,6 +461,14 @@ command say {
   }
   if voice.connected == false {
     reply ephemeral "読み上げを受け付けできませんでした。ボイスチャンネルに接続していません。先に /join で接続してください。"
+    stop
+  }
+  if guild_blacklisted() or member_store.blacklisted {
+    reply ephemeral "読み上げできませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+    stop
+  }
+  if not author_in_bot_vc() {
+    reply ephemeral "読み上げできませんでした。Botと同じボイスチャンネルに参加してから実行してください。"
     stop
   }
   let settings = effective_settings()
@@ -476,10 +591,14 @@ command_group guild-config {
   command show {
     description "現在の読み上げ設定を表示します"
     let settings = guild_settings()
+    let channel_text = "未設定（VC参加者の発言を全チャンネルで読みます）"
+    if guild_store.ra_channel != "" {
+      channel_text = "<#{guild_store.ra_channel}> のみ"
+    }
     reply ephemeral {
       embed {
         title "サーバーの現在の読み上げ設定です。"
-        description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+        description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}\n読み上げ対象チャンネル：{channel_text}"
         color "#5865F2"
         timestamp now
       }
@@ -512,6 +631,10 @@ command_group guild-config {
       max 2.0
     }
 
+    option channel: text_channel {
+      description "読み上げ対象チャンネル（指定するとそのチャンネルの発言だけ読みます）"
+    }
+
     if not is_admin_staff() {
       reply ephemeral "近侍・月主（またはサーバー管理権限保持者）だけが変更できます。サーバーの読み上げ設定は変更できませんでした。"
       stop
@@ -535,6 +658,10 @@ command_group guild-config {
     }
     if volume exists {
       guild_store.ra_volume = volume
+      changed += 1
+    }
+    if channel exists {
+      guild_store.ra_channel = channel.id
       changed += 1
     }
     if changed == 0 {
@@ -571,10 +698,14 @@ command_group guild-config {
     if guild_store.ra_volume > -1 {
       saved += 1
     }
+    if guild_store.ra_channel != "" {
+      saved += 1
+    }
     reset guild_store.ra_enabled
     reset guild_store.ra_speaker
     reset guild_store.ra_speed
     reset guild_store.ra_volume
+    reset guild_store.ra_channel
     if saved == 0 {
       reply ephemeral "サーバーの読み上げ設定は保存されていなかったため、変更はありません。"
     } else {
@@ -678,7 +809,7 @@ command_group dictionary {
   }
 
   command list {
-    description "登録済みの単語と読みを一覧表示します"
+    description "登録済みの単語と読みを一覧表示します（1ページ20件）"
 
     option target: string {
       description "辞書の対象"
@@ -688,8 +819,15 @@ command_group dictionary {
       }
     }
 
+    option page: number {
+      description "ページ番号（省略時は1ページ目）"
+      min 1
+      max 100
+      default 1
+    }
+
     if target == "guild" {
-      let guild_lines = dictionary_lines(guild_store.ra_dictionary)
+      let guild_lines = dictionary_lines(guild_store.ra_dictionary, page)
       if count(guild_lines) == 0 {
         reply ephemeral {
           embed {
@@ -703,14 +841,14 @@ command_group dictionary {
         reply ephemeral {
           embed {
             title "サーバー用辞書の登録一覧（{count(guild_store.ra_dictionary)}件）"
-            description truncate_text(join(guild_lines, "\n"), 4096)
+            description truncate_text(join(guild_lines, "\n") + dictionary_omitted(count(guild_store.ra_dictionary), page), 4096)
             color "#5865F2"
             timestamp now
           }
         }
       }
     } else {
-      let member_lines = dictionary_lines(member_store.ra_dictionary)
+      let member_lines = dictionary_lines(member_store.ra_dictionary, page)
       if count(member_lines) == 0 {
         reply ephemeral {
           embed {
@@ -724,7 +862,7 @@ command_group dictionary {
         reply ephemeral {
           embed {
             title "自分用辞書の登録一覧（{count(member_store.ra_dictionary)}件）"
-            description truncate_text(join(member_lines, "\n"), 4096)
+            description truncate_text(join(member_lines, "\n") + dictionary_omitted(count(member_store.ra_dictionary), page), 4096)
             color "#5865F2"
             timestamp now
           }
@@ -747,6 +885,9 @@ command speakers {
       if count(lines) < 25 {
         append(lines, "{speaker.id}：{speaker.name}（{speaker.style}）")
       }
+    }
+    if count(speakers) > 25 {
+      append(lines, "…ほか{count(speakers) - 25}件は省略しています（最大25件まで表示します）")
     }
     if count(lines) == 0 {
       reply ephemeral {
@@ -785,7 +926,7 @@ command speakers {
 # 💡 実接続は環境変数SABA_STT_URL（Whisper互換。whisper.cppはSABA_STT_FORMAT=whisper）
 # 💡 かSABA_STT_COMMANDの設定時だけで、未設定時は日本語エラーで案内します。
 # 💡 dry-run / saba testでは実接続せず、未接続時の案内まで通ります。
-# 💡 開始・停止はメンバー全員ができます（本番の権限配分どおり）。
+# 💡 開始はBotと同じVCの参加者だけ、停止は開始者・VC参加者・運営役職だけです。
 # 💡 transcribe_fileへ渡すためkeep_recordingで録音ファイルを残し、文字起こし後に
 # 💡 delete_recording（v0.22.0）で削除します
 command_group transcribe {
@@ -809,7 +950,17 @@ command_group transcribe {
       reply ephemeral "文字起こしはすでに開始されています。停止は /transcribe stop で行ってください。"
       stop
     }
+    if guild_blacklisted() or member_store.blacklisted {
+      reply ephemeral "文字起こしを開始できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+      stop
+    }
+    if not author_in_bot_vc() {
+      reply ephemeral "文字起こしを開始できませんでした。Botと同じボイスチャンネルに参加してから実行してください。"
+      stop
+    }
     guild_store.transcribe_requested = true
+    guild_store.transcribe_started_by = author.id
+    guild_store.transcribe_discard = false
     if channel exists {
       guild_store.transcribe_channel = channel.id
     } else {
@@ -821,11 +972,12 @@ command_group transcribe {
       # 💡 告知先はオプション名channelの上書きを避けるためinteractionから明示します
       join_voice voice.channel listen
       let notice = interaction.channel
-      start_recording consent_notice "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先チャンネルへ送信されます。" notice_channel notice max_seconds 600 language "ja" keep_recording
+      start_recording consent_notice "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先 <#{guild_store.transcribe_channel}> へ送信されます。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。" notice_channel notice max_seconds 600 language "ja" keep_recording
       reply ephemeral "文字起こしを開始しました。投稿先は <#{guild_store.transcribe_channel}> です。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
     } catch error {
       # 💡 録音フォルダ作成等の失敗も日本語で捕捉できます（v0.20.4）
       guild_store.transcribe_requested = false
+      guild_store.transcribe_started_by = "" 
       log error "文字起こしの開始に失敗しました: {error.message}"
       reply ephemeral "文字起こしを開始できませんでした。（{error.message}）"
     }
@@ -835,7 +987,11 @@ command_group transcribe {
     description "文字起こしを停止します"
     bot_permission connect
     guild_only
-    if guild_store.transcribe_requested {
+    if guild_store.transcribe_requested or voice.recording {
+      if author.id != guild_store.transcribe_started_by and not author_in_bot_vc() and staff_rank() < 1 {
+        reply ephemeral "文字起こしを停止できませんでした。開始した人、Botと同じボイスチャンネルに参加している人、または運営役職だけが停止できます。"
+        stop
+      }
       guild_store.transcribe_requested = false
       try {
         stop_recording keep_recording
@@ -855,6 +1011,12 @@ command_group transcribe {
 
   command status {
     description "文字起こしの状態を表示します"
+    if guild_store.transcribe_requested or voice.recording {
+      if author.id != guild_store.transcribe_started_by and not author_in_bot_vc() and staff_rank() < 1 {
+        reply ephemeral "文字起こしの状態は、開始した人、Botと同じボイスチャンネルに参加している人、または運営役職だけが確認できます。"
+        stop
+      }
+    }
     let requested = "なし"
     if guild_store.transcribe_requested {
       requested = "あり"
@@ -883,6 +1045,14 @@ command_group transcribe {
 on recording_end {
   # 💡 自動停止・手動停止のどちらでも、開始要求はここで下ろします
   guild_store.transcribe_requested = false
+  guild_store.transcribe_started_by = ""
+  # 💡 全員退出で自動退出した録音は、文字起こしも投稿もせず破棄します
+  if guild_store.transcribe_discard {
+    guild_store.transcribe_discard = false
+    log "全員退出のため、文字起こし結果を投稿せず録音を破棄しました"
+    delete_kept_recording(recording.path, recording.filename)
+    stop
+  }
   if guild_store.transcribe_channel == "" {
     log warn "文字起こしの投稿先が未設定のため、結果を送れませんでした"
     delete_kept_recording(recording.path, recording.filename)
@@ -940,6 +1110,15 @@ fn delete_kept_recording(path: string, filename: string) {
     log "録音ファイルを削除しました: {filename}（削除: {deleted}）"
   } catch error {
     log warn "録音ファイルを削除できませんでした: {error.message}"
+  }
+}
+
+# ⛔ サーバーがブラックリストへ登録されたら退出します（参加後の登録にも追随）
+schedule guild_blacklist_check {
+  every 1 minutes
+  if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+    log warn "{guild.name} はブラックリスト対象のため退出します"
+    leave_guild guild reason "ブラックリスト対象です"
   }
 }
 

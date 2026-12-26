@@ -59,6 +59,12 @@ store member {
   invite_code: string default ""
   invite_channel_id: string default ""
   invite_uses: number default 0
+  # 💡 ゲーム連打対策: 前回決着時刻と、日次の獲得上限（100pt）の集計です
+  game_last_at: number default 0
+  game_daily_date: string default ""
+  game_daily_earned: number default 0
+  lottery_daily_date: string default ""
+  lottery_daily_count: number default 0
   quiz_answer: number default -1
   guess_target: number default 0
   guess_left: number default 0
@@ -165,34 +171,23 @@ fn has_registered_role(key: string) {
   return false
 }
 
-# 💡 日常対応（夜衛以上相当）: サーバー管理権限か、既知の運営役職のいずれか
+# 💡 日常対応（夜衛以上相当）です
 fn is_staff() {
-  if has_permission(author, "manage_guild") {
-    return true
-  }
-  for key in ["yaei", "yaji", "yoimori", "tsukiji", "kinji", "tsukishu"] {
-    if has_registered_role(key) {
-      return true
-    }
-  }
-  return false
+  return staff_rank() >= 1
 }
 
-# 💡 設定変更（近侍・月主相当）: サーバー管理権限か、近侍・月主ロール
+# 💡 設定変更（近侍・月主相当）です
 fn is_admin_staff() {
-  if has_permission(author, "manage_guild") {
-    return true
-  }
-  for key in ["tsukishu", "kinji"] {
-    if has_registered_role(key) {
-      return true
-    }
-  }
-  return false
+  return staff_rank() >= 4
 }
 
 # 💡 運営ランク: 夜衛1・夜司2・宵守/月司3・近侍/月主4。サーバー管理権限は4相当
+# 💡 ブラックリスト対象者は、役職ロールを持っていても運営操作を止めます
+# 💡 （解除は他の運営が行います）
 fn staff_rank() {
+  if member_store.blacklisted {
+    return 0
+  }
   if has_permission(author, "manage_guild") {
     return 4
   }
@@ -205,18 +200,111 @@ fn staff_rank() {
   return rank
 }
 
-# 💡 ゲーム結果をポイント・成績・履歴へ反映し、現在の残高を返します
+# 💡 ゲームで1日に獲得できる上限（pt）です。メッセージ報酬の上限とは別枠です
+fn game_daily_cap() {
+  return 100
+}
+
+# 💡 日次集計が今日のものでなければ戻し、残りの獲得枠を返します
+fn game_daily_remaining() {
+  if member_store.game_daily_date != today() {
+    member_store.game_daily_date = today()
+    member_store.game_daily_earned = 0
+  }
+  let remaining = game_daily_cap() - member_store.game_daily_earned
+  if remaining < 0 {
+    remaining = 0
+  }
+  return remaining
+}
+
+# 💡 プレイ可否の共通判定です。ブラックリスト・日次上限・10秒間隔を見ます
+# 💡 （通常の遊びを邪魔せず、連打での稼ぎだけを抑える形です）
+fn game_gate() {
+  if member_store.blacklisted {
+    reply ephemeral "ゲームは利用できません。ブラックリスト対象のため、ポイント機能は利用できません。運営に確認してください。"
+    return false
+  }
+  if game_daily_remaining() <= 0 {
+    reply ephemeral "今日のゲーム獲得上限（{game_daily_cap()}pt）に達しました。また明日遊んでください。（残高 {member_store.points}pt）"
+    return false
+  }
+  let wait = 10 - (timestamp() - member_store.game_last_at)
+  if member_store.game_last_at > 0 and wait > 0 {
+    reply ephemeral "少し間隔を空けてください。あと{wait}秒で次のゲームができます。"
+    return false
+  }
+  return true
+}
+
+# 💡 付与額の表示（+10pt／-5pt／±0pt）です
+fn delta_text(delta: number) {
+  if delta > 0 {
+    return "+{delta}pt"
+  }
+  if delta < 0 {
+    return "{delta}pt"
+  }
+  return "±0pt"
+}
+
+# 💡 ゲーム結果をポイント・成績・履歴へ反映し、残高と実付与額を返します
+# 💡 獲得は日次上限で切り詰め、表示と実付与がずれないよう実額を返します
 fn award_points(game: string, delta: number, won: boolean) {
-  member_store.points += delta
-  if member_store.points < 0 {
+  let applied = delta
+  if member_store.blacklisted {
+    applied = 0
+  } else { if applied > 0 {
+    let remaining = game_daily_remaining()
+    if applied > remaining {
+      applied = remaining
+    }
+    member_store.game_daily_earned += applied
+  } }
+  let before = member_store.points
+  member_store.points += applied
+  # 💡 残高0付近の負けは0で止めますが、運営が付けたマイナス残高は消しません
+  if before >= 0 and member_store.points < 0 {
     member_store.points = 0
   }
+  member_store.game_last_at = timestamp()
   member_store.plays += 1
   if won {
     member_store.wins += 1
   }
-  append_record("game_logs", member, {game: game, delta: delta, reason: ""})
-  return member_store.points
+  append_record("game_logs", member, {game: game, delta: applied, reason: ""})
+  return {total: member_store.points, delta: applied}
+}
+
+# 💡 パネル・ショップで配布してよいロールか判定します。運営役職ロール・
+# 💡 チケット／月隠れ担当ロール・@everyoneは、作成時と付与時の両方で防ぎます
+fn is_distributable_role_id(role_id: string) {
+  if role_id == "" or role_id == guild.id {
+    return false
+  }
+  if role_id == guild_store.ticket_staff_role or role_id == guild_store.tsuki_staff_role {
+    return false
+  }
+  for key, registered in guild_store.staff_roles {
+    if registered == role_id {
+      return false
+    }
+  }
+  return true
+}
+
+# 💡 未登録の運営役職名を並べた案内文です（全て登録済みなら空文字）
+fn missing_staff_roles_text() {
+  let missing = []
+  for pair in [["月主", "tsukishu"], ["近侍", "kinji"], ["月司", "tsukiji"], ["宵守", "yoimori"], ["夜司", "yaji"], ["夜衛", "yaei"]] {
+    if dict_get(guild_store.staff_roles, pair[1], "") == "" {
+      append(missing, pair[0])
+    }
+  }
+  if count(missing) == 0 {
+    return ""
+  }
+  return "\n未登録の役職: " + join(missing, "、") + "（未登録の役職は判定に使われません。近侍・月主が /staff-roles set で登録してください）"
 }
 
 # 💡 ショップ商品を商品IDで探します。無ければ空のレコードを返します
@@ -495,6 +583,12 @@ command_group role-panel {
       append(roles, role5)
       append(labels, label5)
     }
+    for role in roles {
+      if not is_distributable_role_id(role.id) {
+        reply ephemeral "ロールパネルを作成できませんでした。「{role.name}」は運営役職・担当ロール（または@everyone）のため、パネルで配布できません。配布用ロールを指定してください。"
+        stop
+      }
+    }
     let role_ids = []
     let label_lines = []
     let index = 0
@@ -522,7 +616,7 @@ command_group role-panel {
         button role_panel_5 "ロール5" style primary persistent
       }
     }
-    save_panel(sent.id, {title: title, role_ids: role_ids, labels: label_lines, channel_id: channel.id})
+    save_panel(sent.id, {title: title, role_ids: role_ids, labels: label_lines, channel_id: channel.id, created_by: author.id})
     reply ephemeral "ロールパネルを {channel.mention} に投稿しました。"
   }
 
@@ -584,7 +678,13 @@ fn toggle_panel_role(slot: number) {
       remove_role member role
       reply ephemeral "ロール「{role.name}」を外しました。"
     } else {
+      # 💡 作成後に運営役職へ登録されたロールも、付与時点で防ぎます
+      if not is_distributable_role_id(role.id) {
+        reply ephemeral "ロール「{role.name}」は運営役職・担当ロールのため、パネルでは付けられません。運営に確認してください。"
+        return
+      }
       add_role member role
+      log "ロールパネルでロール付与: {author.mention}（{author.id}）→ {role.name}（パネル作成者: {dict_get(state, \"created_by\", \"不明\")}）"
       reply ephemeral "ロール「{role.name}」を付けました。"
     }
   } else {
@@ -668,20 +768,43 @@ command points {
 command lottery {
   description "ポイントを使って抽選します"
   guild_only
+  cooldown 60 seconds per user
+  if member_store.blacklisted {
+    reply ephemeral "抽選できませんでした。ブラックリスト対象のため、ポイント機能は利用できません。運営に確認してください。"
+    stop
+  }
+  if member_store.lottery_daily_date != today() {
+    member_store.lottery_daily_date = today()
+    member_store.lottery_daily_count = 0
+  }
+  if member_store.lottery_daily_count >= 20 {
+    reply ephemeral "抽選できませんでした。今日の抽選回数上限（20回）に達しました。また明日どうぞ。"
+    stop
+  }
   let cost = guild_store.game_lottery_cost
   let prize = guild_store.game_lottery_prize
   if member_store.points < cost {
     reply ephemeral "抽選できませんでした。{cost}pt必要ですが、残高は **{member_store.points}pt** です。"
     stop
   }
+  member_store.lottery_daily_count += 1
   member_store.points -= cost
   if chance(guild_store.game_lottery_chance / 100) {
-    member_store.points += prize
-    append_record("game_logs", member, {game: "lottery", delta: prize - cost})
+    # 💡 当選の純増もゲームの日次獲得上限に収めます
+    let granted = prize
+    let max_grant = cost + game_daily_remaining()
+    if granted > max_grant {
+      granted = max_grant
+    }
+    member_store.points += granted
+    if granted > cost {
+      member_store.game_daily_earned += granted - cost
+    }
+    append_record("game_logs", member, {game: "lottery", delta: granted - cost})
     reply ephemeral {
       embed {
         title "🎟️ ポイント抽選"
-        description "当選しました。追加で {prize}ptを獲得しました。残高は **{member_store.points}pt** です。"
+        description "当選しました。追加で {granted}ptを獲得しました。残高は **{member_store.points}pt** です。"
         color "#57F287"
         timestamp now
       }
@@ -705,7 +828,15 @@ command_group shop {
   guild_only
 
   command list {
-    description "販売中の商品を表示します"
+    description "販売中の商品を表示します（1ページ10件）"
+
+    option page: number {
+      description "ページ番号（省略時は1ページ目）"
+      min 1
+      max 100
+      default 1
+    }
+
     if count(guild_store.shop_items) == 0 {
       reply ephemeral {
         embed {
@@ -717,16 +848,27 @@ command_group shop {
       }
       stop
     }
+    let total = count(guild_store.shop_items)
+    let page_count = 1
+    while page_count * 10 < total {
+      page_count += 1
+    }
+    let current_page = page
+    if current_page > page_count {
+      current_page = page_count
+    }
     let lines = []
+    let index = 0
     for item_id, item in guild_store.shop_items {
-      if count(lines) < 10 {
+      index += 1
+      if index > (current_page - 1) * 10 and count(lines) < 10 {
         append(lines, "`{item_id}` — {dict_get(item, \"name\", \"\")}: {dict_get(item, \"price\", 0)}pt")
       }
     }
     reply ephemeral {
       embed {
-        title "🛍️ ショップ一覧"
-        description "{join(lines, \"\\n\")}"
+        title "🛍️ ショップ一覧（全{total}件・{current_page}/{page_count}ページ）"
+        description truncate_text(join(lines, "\n") + missing_staff_roles_text(), 3500)
         color "#5865F2"
         timestamp now
       }
@@ -768,10 +910,41 @@ command_group shop {
       reply ephemeral "商品を登録できませんでした。入力内容に不備があります。商品IDは英数字とハイフンで50文字以内、商品名は空欄不可、価格は1pt以上で入力してください。"
       stop
     }
+    if not is_distributable_role_id(role.id) {
+      reply ephemeral "商品を登録できませんでした。「{role.name}」は運営役職・担当ロール（または@everyone）のため、ショップで配布できません。配布用ロールを指定してください。"
+      stop
+    }
+    if not dict_has(guild_store.shop_items, item_id) and count(guild_store.shop_items) >= 50 {
+      reply ephemeral "商品を登録できませんでした。商品は最大50件までです。不要な商品を /shop remove で削除してください。"
+      stop
+    }
     let items = guild_store.shop_items
-    items[item_id] = {name: name, price: price, role_id: role.id}
+    items[item_id] = {name: name, price: price, role_id: role.id, created_by: author.id, created_at: timestamp()}
     guild_store.shop_items = items
     reply ephemeral "商品「{name}」を登録しました。"
+  }
+
+  command remove {
+    description "商品を削除します（購入済みでも再付与されなくなります）"
+
+    option item_id: string {
+      description "削除する商品ID"
+      required
+      max_length 50
+    }
+
+    if not is_admin_staff() {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    if not dict_has(guild_store.shop_items, item_id) {
+      reply ephemeral "商品を削除できませんでした。商品「{item_id}」は登録されていません。/shop list で確認してください。"
+      stop
+    }
+    let items = guild_store.shop_items
+    dict_remove(items, item_id)
+    guild_store.shop_items = items
+    reply ephemeral "商品「{item_id}」を削除しました。"
   }
 }
 
@@ -797,6 +970,11 @@ command buy {
     stop
   }
   let role = find_role(guild, item.role_id)
+  # 💡 登録後に運営役職へ変わったロールは、課金も再付与もせず防ぎます
+  if not is_distributable_role_id(item.role_id) {
+    reply ephemeral "購入できませんでした。「{item.name}」のロールは運営役職・担当ロールに当たるため、ショップでは配布できません。運営に確認してください。"
+    stop
+  }
   if dict_has(member_store.owned_items, item_id) {
     if role exists and not member.has_role(role) {
       add_role member role
@@ -814,6 +992,7 @@ command buy {
   member_store.owned_items = owned
   if role exists {
     add_role member role
+    log "ショップ購入でロール付与: {author.mention}（{author.id}）→ {role.name}（商品: {item_id}）"
     reply ephemeral "「{item.name}」のロールを付与しました。残高は **{member_store.points}pt** です。"
   } else {
     reply ephemeral "購入は記録しましたが、付与するロールが見つかりませんでした。運営に連絡してください。残高は **{member_store.points}pt** です。"
@@ -1031,7 +1210,11 @@ command_group tsukigakure {
     }
 
     if staff_rank() < 2 {
-      reply ephemeral "実行できませんでした。この操作は夜司以上の運営役職（またはサーバー管理権限保持者）だけができます。"
+      if dict_get(guild_store.staff_roles, "yaji", "") == "" {
+        reply ephemeral "実行できませんでした。夜司ロールが未登録のため、夜司の判定ができません。近侍・月主（またはサーバー管理権限保持者）が /staff-roles set で夜司のロールを登録してください。"
+      } else {
+        reply ephemeral "実行できませんでした。この操作は夜司以上の運営役職（またはサーバー管理権限保持者）だけができます。"
+      }
       stop
     }
     if guild_store.tsuki_category == "" or guild_store.tsuki_staff_role == "" {
@@ -1078,7 +1261,11 @@ command_group tsukigakure {
     }
 
     if staff_rank() < 2 {
-      reply ephemeral "実行できませんでした。この操作は夜司以上の運営役職（またはサーバー管理権限保持者）だけができます。"
+      if dict_get(guild_store.staff_roles, "yaji", "") == "" {
+        reply ephemeral "実行できませんでした。夜司ロールが未登録のため、夜司の判定ができません。近侍・月主（またはサーバー管理権限保持者）が /staff-roles set で夜司のロールを登録してください。"
+      } else {
+        reply ephemeral "実行できませんでした。この操作は夜司以上の運営役職（またはサーバー管理権限保持者）だけができます。"
+      }
       stop
     }
     if member.id == block.id {
@@ -1156,12 +1343,16 @@ on channel_delete {
 command game {
   description "ミニゲーム（サイコロ・じゃんけん・スロット・ブラックジャック等）を開きます"
   guild_only
+  if member_store.blacklisted {
+    reply ephemeral "ゲームは利用できません。ブラックリスト対象のため、ポイント機能は利用できません。運営に確認してください。"
+    stop
+  }
   reply {
     owner_only
     timeout 300
     embed {
       title "🎮 ミニゲーム"
-      description "遊びたいゲームのボタンを押してください。勝つとポイントが入ります。（残高: {member_store.points}pt）"
+      description "遊びたいゲームのボタンを押してください。勝つとポイントが入ります。獲得は1日{game_daily_cap()}ptまで、プレイ間隔は10秒です。（残高: {member_store.points}pt）"
       color "#5865F2"
       timestamp now
     }
@@ -1184,61 +1375,73 @@ command game {
 }
 
 on button game_dice {
+  if not game_gate() {
+    stop
+  }
   let mine = random_int(1, 6)
   let bot_roll = random_int(1, 6)
   if mine > bot_roll {
     let total = award_points("dice", 10, true)
-    reply ephemeral "🎲 サイコロ: あなた {mine} / 星燈 {bot_roll}。勝ちました！ +10pt（残高 {total}pt）"
+    reply ephemeral "🎲 サイコロ: あなた {mine} / 星燈 {bot_roll}。勝ちました！ {delta_text(total.delta)}（残高 {total.total}pt）"
   } else { if mine == bot_roll {
     total = award_points("dice", 0, false)
-    reply ephemeral "🎲 サイコロ: あなた {mine} / 星燈 {bot_roll}。引き分けです。 ±0pt（残高 {total}pt）"
+    reply ephemeral "🎲 サイコロ: あなた {mine} / 星燈 {bot_roll}。引き分けです。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } else {
     total = award_points("dice", -5, false)
-    reply ephemeral "🎲 サイコロ: あなた {mine} / 星燈 {bot_roll}。負けました。 -5pt（残高 {total}pt）"
+    reply ephemeral "🎲 サイコロ: あなた {mine} / 星燈 {bot_roll}。負けました。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } }
 }
 
 on button game_coin {
+  if not game_gate() {
+    stop
+  }
   let result = choice(["表", "裏"])
   if result == "表" {
     let total = award_points("coin", 0, true)
-    reply ephemeral "🪙 コイントス: 表が出ました！ ±0pt（残高 {total}pt）"
+    reply ephemeral "🪙 コイントス: 表が出ました！ {delta_text(total.delta)}（残高 {total.total}pt）"
   } else {
     total = award_points("coin", 0, false)
-    reply ephemeral "🪙 コイントス: 裏が出ました。 ±0pt（残高 {total}pt）"
+    reply ephemeral "🪙 コイントス: 裏が出ました。 {delta_text(total.delta)}（残高 {total.total}pt）"
   }
 }
 
 on button game_slots {
+  if not game_gate() {
+    stop
+  }
   let symbols = ["🍒", "🍋", "🍊", "🍇", "🔔", "⭐", "7️⃣"]
   let a = choice(symbols)
   let b = choice(symbols)
   let c = choice(symbols)
   if a == b and b == c {
     let total = award_points("slots", 50, true)
-    reply ephemeral "🎰 スロット: {a} {b} {c}。3つ揃いました！ +50pt（残高 {total}pt）"
+    reply ephemeral "🎰 スロット: {a} {b} {c}。3つ揃いました！ {delta_text(total.delta)}（残高 {total.total}pt）"
   } else { if a == b or b == c or a == c {
     total = award_points("slots", 15, true)
-    reply ephemeral "🎰 スロット: {a} {b} {c}。2つ揃いました。 +15pt（残高 {total}pt）"
+    reply ephemeral "🎰 スロット: {a} {b} {c}。2つ揃いました。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } else {
     total = award_points("slots", -5, false)
-    reply ephemeral "🎰 スロット: {a} {b} {c}。揃いませんでした。 -5pt（残高 {total}pt）"
+    reply ephemeral "🎰 スロット: {a} {b} {c}。揃いませんでした。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } }
 }
 
 # 💡 じゃんけん共通処理（0=グー、1=チョキ、2=パー）
 fn play_rps(mine: number) {
+  if not game_gate() {
+    return
+  }
   let bot_hand = random_int(0, 2)
   let names = ["✊ グー", "✌️ チョキ", "✋ パー"]
   if mine == bot_hand {
     let total = award_points("rps", 0, false)
-    reply ephemeral "✊ じゃんけん: あなた {names[mine]} / 星燈 {names[bot_hand]}。あいこです。 ±0pt（残高 {total}pt）"
+    reply ephemeral "✊ じゃんけん: あなた {names[mine]} / 星燈 {names[bot_hand]}。あいこです。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } else { if (mine == 0 and bot_hand == 1) or (mine == 1 and bot_hand == 2) or (mine == 2 and bot_hand == 0) {
     total = award_points("rps", 15, true)
-    reply ephemeral "✊ じゃんけん: あなた {names[mine]} / 星燈 {names[bot_hand]}。勝ちました！ +15pt（残高 {total}pt）"
+    reply ephemeral "✊ じゃんけん: あなた {names[mine]} / 星燈 {names[bot_hand]}。勝ちました！ {delta_text(total.delta)}（残高 {total.total}pt）"
   } else {
     total = award_points("rps", -5, false)
-    reply ephemeral "✊ じゃんけん: あなた {names[mine]} / 星燈 {names[bot_hand]}。負けました。 -5pt（残高 {total}pt）"
+    reply ephemeral "✊ じゃんけん: あなた {names[mine]} / 星燈 {names[bot_hand]}。負けました。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } }
 }
 
@@ -1256,6 +1459,9 @@ on button game_rps_paper {
 
 # 💡 ルーレット共通処理（0=緑、奇数=赤、偶数=黒の近似です）
 fn play_roulette(pick: string) {
+  if not game_gate() {
+    return
+  }
   let number = random_int(0, 36)
   let color_name = "黒"
   if number == 0 {
@@ -1265,13 +1471,13 @@ fn play_roulette(pick: string) {
   } }
   if color_name == pick and pick == "緑" {
     let total = award_points("roulette", 50, true)
-    reply ephemeral "🎯 ルーレット: {number}（{color_name}）。緑が当たりました！ +50pt（残高 {total}pt）"
+    reply ephemeral "🎯 ルーレット: {number}（{color_name}）。緑が当たりました！ {delta_text(total.delta)}（残高 {total.total}pt）"
   } else { if color_name == pick {
     total = award_points("roulette", 20, true)
-    reply ephemeral "🎯 ルーレット: {number}（{color_name}）。当たりました！ +20pt（残高 {total}pt）"
+    reply ephemeral "🎯 ルーレット: {number}（{color_name}）。当たりました！ {delta_text(total.delta)}（残高 {total.total}pt）"
   } else {
     total = award_points("roulette", -10, false)
-    reply ephemeral "🎯 ルーレット: {number}（{color_name}）。外れました。 -10pt（残高 {total}pt）"
+    reply ephemeral "🎯 ルーレット: {number}（{color_name}）。外れました。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } }
 }
 
@@ -1289,6 +1495,13 @@ on button game_roulette_green {
 
 # 💡 クイズは選択肢ラベルが問題ごとに変わるため一時ボタンで出します
 on button game_quiz {
+  if member_store.quiz_answer >= 0 {
+    reply ephemeral "出題中のクイズがあります。先にそちらへ回答してください。"
+    stop
+  }
+  if not game_gate() {
+    stop
+  }
   let questions = [
     {q: "JavaScriptで配列の要素数を取得するプロパティは何ですか？", a: ["length", "size", "count", "total"], answer: 0},
     {q: "Discord Botの開発で、Node.jsでよく使われるライブラリは何ですか？", a: ["discord.js", "express", "react", "lodash"], answer: 0},
@@ -1326,10 +1539,10 @@ fn answer_quiz(pick: number) {
   member_store.quiz_answer = -1
   if pick == answer {
     let total = award_points("quiz", 15, true)
-    reply ephemeral "❓ クイズ: 正解です！ +15pt（残高 {total}pt）"
+    reply ephemeral "❓ クイズ: 正解です！ {delta_text(total.delta)}（残高 {total.total}pt）"
   } else {
     total = award_points("quiz", -5, false)
-    reply ephemeral "❓ クイズ: 不正解でした。 -5pt（残高 {total}pt）"
+    reply ephemeral "❓ クイズ: 不正解でした。 {delta_text(total.delta)}（残高 {total.total}pt）"
   }
 }
 
@@ -1351,6 +1564,13 @@ on button quiz_3 {
 
 # 💡 数字当ては1〜9から3回まで選べます
 on button game_guess {
+  if member_store.guess_left > 0 {
+    reply ephemeral "数字当てが進行中です。先にそちらを終わらせてください。"
+    stop
+  }
+  if not game_gate() {
+    stop
+  }
   member_store.guess_target = random_int(1, 9)
   member_store.guess_left = 3
   reply ephemeral {
@@ -1385,7 +1605,7 @@ fn play_guess(pick: number) {
   if pick == member_store.guess_target {
     member_store.guess_left = 0
     let total = award_points("numberguess", 20, true)
-    reply ephemeral "🔢 数字当て: {pick}、正解です！ +20pt（残高 {total}pt）"
+    reply ephemeral "🔢 数字当て: {pick}、正解です！ {delta_text(total.delta)}（残高 {total.total}pt）"
     return
   }
   member_store.guess_left -= 1
@@ -1396,7 +1616,7 @@ fn play_guess(pick: number) {
   if member_store.guess_left <= 0 {
     let target = member_store.guess_target
     total = award_points("numberguess", -5, false)
-    reply ephemeral "🔢 数字当て: 外れました。正解は {target} でした。 -5pt（残高 {total}pt）"
+    reply ephemeral "🔢 数字当て: 外れました。正解は {target} でした。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } else {
     reply ephemeral "🔢 数字当て: {pick} は外れです。{hint}。あと{member_store.guess_left}回選べます。"
   }
@@ -1482,6 +1702,13 @@ fn blackjack_key() {
 }
 
 on button game_blackjack {
+  if session_exists(blackjack_key()) {
+    reply ephemeral "ブラックジャックが進行中です。先にそちらを終わらせてください（配り直しはできません）。"
+    stop
+  }
+  if not game_gate() {
+    stop
+  }
   let player_hand = [draw_card(), draw_card()]
   let dealer_hand = [draw_card(), draw_card()]
   session_set(blackjack_key(), {player: player_hand, dealer: dealer_hand}, {ttl_seconds: 1800})
@@ -1514,7 +1741,7 @@ on button bj_hit {
   if player_total > 21 {
     session_delete(blackjack_key())
     let total = award_points("blackjack", -10, false)
-    reply ephemeral "🃏 ブラックジャック: 手札 {hand_text(player_hand)}（合計 {player_total}）でバーストしました。星燈の手札: {hand_text(dealer_hand)}（合計 {hand_total(dealer_hand)}）。 -10pt（残高 {total}pt）"
+    reply ephemeral "🃏 ブラックジャック: 手札 {hand_text(player_hand)}（合計 {player_total}）でバーストしました。星燈の手札: {hand_text(dealer_hand)}（合計 {hand_total(dealer_hand)}）。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } else {
     session_set(blackjack_key(), {player: player_hand, dealer: dealer_hand}, {ttl_seconds: 1800})
     reply ephemeral "🃏 ブラックジャック: あなたの手札は {hand_text(player_hand)}（合計 {player_total}）です。ヒットかスタンドを選んでください。"
@@ -1537,18 +1764,25 @@ on button bj_stand {
   let dealer_total = hand_total(dealer_hand)
   if dealer_total > 21 or player_total > dealer_total {
     let total = award_points("blackjack", 25, true)
-    reply ephemeral "🃏 ブラックジャック: あなた {hand_text(player_hand)}（合計 {player_total}） / 星燈 {hand_text(dealer_hand)}（合計 {dealer_total}）。勝ちました！ +25pt（残高 {total}pt）"
+    reply ephemeral "🃏 ブラックジャック: あなた {hand_text(player_hand)}（合計 {player_total}） / 星燈 {hand_text(dealer_hand)}（合計 {dealer_total}）。勝ちました！ {delta_text(total.delta)}（残高 {total.total}pt）"
   } else { if player_total == dealer_total {
     total = award_points("blackjack", 5, false)
-    reply ephemeral "🃏 ブラックジャック: あなた {hand_text(player_hand)}（合計 {player_total}） / 星燈 {hand_text(dealer_hand)}（合計 {dealer_total}）。引き分けです。 +5pt（残高 {total}pt）"
+    reply ephemeral "🃏 ブラックジャック: あなた {hand_text(player_hand)}（合計 {player_total}） / 星燈 {hand_text(dealer_hand)}（合計 {dealer_total}）。引き分けです。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } else {
     total = award_points("blackjack", -10, false)
-    reply ephemeral "🃏 ブラックジャック: あなた {hand_text(player_hand)}（合計 {player_total}） / 星燈 {hand_text(dealer_hand)}（合計 {dealer_total}）。負けました。 -10pt（残高 {total}pt）"
+    reply ephemeral "🃏 ブラックジャック: あなた {hand_text(player_hand)}（合計 {player_total}） / 星燈 {hand_text(dealer_hand)}（合計 {dealer_total}）。負けました。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } }
 }
 
 # 💡 HIGH & LOW は現在の数字より次が大きいか小さいかを当てます
 on button game_highlow {
+  if member_store.hl_current != 0 {
+    reply ephemeral "HIGH & LOWが進行中です。先にそちらへ回答してください（引き直しはできません）。"
+    stop
+  }
+  if not game_gate() {
+    stop
+  }
   member_store.hl_current = random_int(1, 13)
   reply ephemeral {
     owner_only
@@ -1577,13 +1811,13 @@ fn play_highlow(high: boolean) {
   member_store.hl_current = 0
   if next == current {
     let total = award_points("highlow", 0, false)
-    reply ephemeral "🎯 HIGH & LOW: {current} → {next}。同じ数字で引き分けです。 ±0pt（残高 {total}pt）"
+    reply ephemeral "🎯 HIGH & LOW: {current} → {next}。同じ数字で引き分けです。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } else { if (high and next > current) or (not high and next < current) {
     total = award_points("highlow", 20, true)
-    reply ephemeral "🎯 HIGH & LOW: {current} → {next}。当たりました！ +20pt（残高 {total}pt）"
+    reply ephemeral "🎯 HIGH & LOW: {current} → {next}。当たりました！ {delta_text(total.delta)}（残高 {total.total}pt）"
   } else {
     total = award_points("highlow", -5, false)
-    reply ephemeral "🎯 HIGH & LOW: {current} → {next}。外れました。 -5pt（残高 {total}pt）"
+    reply ephemeral "🎯 HIGH & LOW: {current} → {next}。外れました。 {delta_text(total.delta)}（残高 {total.total}pt）"
   } }
 }
 
@@ -1707,7 +1941,7 @@ command ranking {
   reply ephemeral {
     embed {
       title "🏆 ゲームランキング"
-      description "{join(lines, \"\\n\")}"
+        description truncate_text(join(lines, "\n") + missing_staff_roles_text(), 3500)
       color "#FEE75C"
       timestamp now
     }
@@ -1729,6 +1963,10 @@ command ai {
     max_length 500
   }
 
+  if member_store.blacklisted {
+    reply ephemeral "ローカルAIは利用できません。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+    stop
+  }
   # 💡 本体の自動deferは非ephemeralの「考え中」のため、質問と回答を
   # 💡 本人だけに見せる目的で明示のdefer ephemeralを残します
   # 💡 （自動defer後に明示deferが来ても成功扱いになる修正済みです）
@@ -1777,12 +2015,17 @@ command_group invite {
   guild_only
 
   command create {
-    description "自分の招待リンクパネルを開きます（作成・作り直しはボタンで行います）"
+    description "招待リンク発行パネルを開きます（宵守・月司以上のみ、発行はボタンで行います）"
+    cooldown 60 seconds per user
 
     option channel: channel {
       description "招待先チャンネル（省略時はこのチャンネル）"
     }
 
+    if staff_rank() < 3 {
+      reply ephemeral "招待リンクを発行できませんでした。発行は宵守・月司以上の運営だけができます。参加希望の方は、公式サイトの参加申請から申し込んでください。"
+      stop
+    }
     if channel exists {
       member_store.invite_channel_id = channel.id
     } else {
@@ -1791,7 +2034,7 @@ command_group invite {
     reply ephemeral {
       embed {
         title "🔗 招待リンク"
-        description "下のボタンで、あなた専用の招待リンクを作成・作り直しできます。"
+        description "下のボタンで、審査を通過した方への招待リンクを発行します（1回だけ・24時間有効）。"
         color "#5865F2"
         timestamp now
       }
@@ -1813,6 +2056,10 @@ command_group invite {
     let target = member
     if user exists {
       target = user
+    }
+    if target.id != author.id and not is_staff() {
+      reply ephemeral "他のメンバーの招待実績は、運営（夜衛以上）だけが確認できます。"
+      stop
     }
     let data = member_store_for(target)
     let stats = invite_stats_for(target)
@@ -1837,9 +2084,13 @@ command_group invite {
   }
 
   command ranking {
-    description "招待ランキング（上位10人）を表示します"
+    description "招待ランキング（上位10人）を表示します（運営のみ）"
     bot_permission manage_guild
     guild_only
+    if not is_staff() {
+      reply ephemeral "招待ランキングは運営（夜衛以上）だけが確認できます。"
+      stop
+    }
     let lines = []
     for row in invite_stats() {
       if row.inviter_id != "" and count(lines) < 10 {
@@ -1865,7 +2116,7 @@ command_group invite {
     reply ephemeral {
       embed {
         title "🔗 招待ランキング"
-        description "{join(lines, \"\\n\")}"
+        description truncate_text(join(lines, "\n") + missing_staff_roles_text(), 3500)
         color "#FEE75C"
         timestamp now
       }
@@ -1900,7 +2151,7 @@ command_group invite {
     reply ephemeral {
       embed {
         title "🔗 最近の参加記録"
-        description "{join(lines, \"\\n\")}"
+        description truncate_text(join(lines, "\n") + missing_staff_roles_text(), 3500)
         color "#5865F2"
         timestamp now
       }
@@ -1923,7 +2174,7 @@ command_group invite {
       send channel {
         embed {
           title "🔗 招待リンク発行"
-          description "下のボタンで、あなた専用の招待リンクを作成できます。"
+          description "審査を通過した方への招待リンクを発行します（宵守・月司以上のみ、1回だけ・24時間有効）。"
           color "#5865F2"
           timestamp now
         }
@@ -1936,7 +2187,7 @@ command_group invite {
       reply {
         embed {
           title "🔗 招待リンク発行"
-          description "下のボタンで、あなた専用の招待リンクを作成できます。"
+          description "審査を通過した方への招待リンクを発行します（宵守・月司以上のみ、1回だけ・24時間有効）。"
           color "#5865F2"
           timestamp now
         }
@@ -1952,6 +2203,10 @@ command_group invite {
 on button invite_issue {
   bot_permission create_instant_invite
   guild_only
+  if staff_rank() < 3 {
+    reply ephemeral "招待リンクを発行できませんでした。発行は宵守・月司以上の運営だけができます。参加希望の方は、公式サイトの参加申請から申し込んでください。"
+    stop
+  }
   let destination = channel
   if member_store.invite_channel_id != "" {
     let found = find_channel(guild, member_store.invite_channel_id)
@@ -1959,12 +2214,13 @@ on button invite_issue {
       destination = found
     }
   }
-  let invite = create_invite(destination, {max_age: 0, max_uses: 0, unique: true, reason: "招待リンク発行"})
+  let invite = create_invite(destination, {max_age: 86400, max_uses: 1, unique: true, reason: "招待リンク発行: {author.id}"})
   member_store.invite_code = invite.code
+  log "招待リンク発行: {author.mention}（{author.id}）→ {destination.mention} コード {invite.code}（1回だけ・24時間有効）"
   reply ephemeral {
     embed {
       title "🔗 招待リンク"
-      description "あなたの招待リンクです: {invite.url}"
+      description "招待リンクです: {invite.url}\nこのリンクは1回だけ・24時間有効です。審査を通過した本人にだけ渡してください。"
       color "#57F287"
       timestamp now
     }
@@ -2008,6 +2264,10 @@ modal recruit_form {
 command recruit {
   description "募集を作成します（テンプレート入力・参加ボタン・定員つき）"
   guild_only
+  if member_store.blacklisted {
+    reply ephemeral "募集を作成できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+    stop
+  }
   show_modal recruit_form
 }
 
@@ -2025,7 +2285,7 @@ on modal recruit_form {
   let sent = reply {
     embed {
       title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
-      description "{recruit_text(state)}"
+      description truncate_text(recruit_text(state), 3500)
       color recruit_color(state)
       timestamp now
     }
@@ -2040,6 +2300,10 @@ on modal recruit_form {
 
 # 💡 募集ボタンは押されたメッセージIDで募集を引きます（複数募集対応）
 on button recruit_join {
+  if member_store.blacklisted {
+    reply ephemeral "募集に参加できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+    stop
+  }
   let state = load_recruit(message.id)
   if count(state) == 0 {
     reply ephemeral "この募集は見つかりませんでした。"
@@ -2067,7 +2331,7 @@ on button recruit_join {
   update {
     embed {
       title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
-      description "{recruit_text(state)}"
+      description truncate_text(recruit_text(state), 3500)
       color recruit_color(state)
       timestamp now
     }
@@ -2110,7 +2374,7 @@ on button recruit_leave {
   update {
     embed {
       title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
-      description "{recruit_text(state)}"
+      description truncate_text(recruit_text(state), 3500)
       color recruit_color(state)
       timestamp now
     }
@@ -2138,7 +2402,7 @@ on button recruit_toggle {
   update {
     embed {
       title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
-      description "{recruit_text(state)}"
+      description truncate_text(recruit_text(state), 3500)
       color recruit_color(state)
       timestamp now
     }
@@ -2222,10 +2486,33 @@ command_group staff-roles {
       reply ephemeral "役職ロールは更新されませんでした。登録したい役職のロールを指定してください。"
     } else {
       guild_store.staff_roles = roles
+      # 💡 配布中（パネル・ショップ）のロールを運営登録したら警告します
+      # 💡 （付与時点の検査で配布は止まりますが、気づけるようにします）
+      let warnings = []
+      for panel_id, panel_state in guild_store.role_panels {
+        for role_id in dict_get(panel_state, "role_ids", []) {
+          for key, registered in roles {
+            if registered == role_id and not list_contains(warnings, role_id) {
+              append(warnings, role_id)
+            }
+          }
+        }
+      }
+      for item_id, item in guild_store.shop_items {
+        for key, registered in roles {
+          if registered == dict_get(item, "role_id", "") and not list_contains(warnings, registered) {
+            append(warnings, registered)
+          }
+        }
+      }
+      let warning_text = ""
+      if count(warnings) > 0 {
+        warning_text = "\n⚠️ 登録したロールのうち{count(warnings)}件がロールパネル／ショップで配布中でした。運営ロールの配布は付与時点で止まりますが、パネル・商品の見直しをお願いします。"
+      }
       reply ephemeral {
         embed {
           title "👥 運営役職ロール"
-          description "役職ロールを登録しました。\n{join(updated, \"\\n\")}"
+          description truncate_text("役職ロールを登録しました。\n" + join(updated, "\n") + missing_staff_roles_text() + warning_text, 3500)
           color "#57F287"
           timestamp now
         }
@@ -2256,7 +2543,7 @@ command_group staff-roles {
     reply ephemeral {
       embed {
         title "👥 運営役職ロール"
-        description "{join(lines, \"\\n\")}"
+        description truncate_text(join(lines, "\n") + missing_staff_roles_text(), 3500)
         color "#5865F2"
         timestamp now
       }
@@ -2270,7 +2557,7 @@ command_group staff-roles {
       stop
     }
     guild_store.staff_roles = {}
-    reply ephemeral "役職ロールの登録を削除しました。"
+    reply ephemeral "役職ロールの登録を削除しました。以後、運営判定はサーバー管理権限保持者だけが通ります。再登録は /staff-roles set で行ってください。"
   }
 }
 
@@ -2489,10 +2776,16 @@ schedule site_contact_poll {
       log "星燈: サイト問い合わせカーソルを初期化しました（過去分は取り込みません）"
       stop
     }
+    let processed = 0
     for item in response.json.items {
+      if processed >= 10 {
+        log "星燈: サイト問い合わせは1回10件まで取り込みます。残りは次回に回します"
+        break
+      }
       if item.id <= guild_store.site_contact_cursor {
         continue
       }
+      processed += 1
       if item.discordId == "" or item.ticketChannelId != "" {
         guild_store.site_contact_cursor = item.id
         continue
@@ -2566,6 +2859,15 @@ schedule site_contact_poll {
     }
   } catch error {
     log warn "星燈: サイト問い合わせ取り込みに失敗しました: {error.message}"
+  }
+}
+
+# ⛔ サーバーがブラックリストへ登録されたら退出します（参加後の登録にも追随）
+schedule guild_blacklist_check {
+  every 1 minutes
+  if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+    log warn "{guild.name} はブラックリスト対象のため退出します"
+    leave_guild guild reason "ブラックリスト対象です"
   }
 }
 

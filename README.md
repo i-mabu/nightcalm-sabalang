@@ -58,7 +58,7 @@ target.
   store
 - **Shared store and history**: only items marked `shared` go into
   the shared SQLite store — points, records and the member blacklist
-  (Seito/Kagenui), staff-role registrations (Seito, Kagenui,
+  (Seito/Kagenui/Kotonoha/Tsumugikoto), staff-role registrations (Seito, Kagenui,
   Kotonoha, Tsumugikoto) — and game history is shared, so Kagenui's
   `/game-logs` and `/game-stats` also show Seito's games
 - **Seito**: all 19 commands implemented (approximations included):
@@ -71,7 +71,7 @@ target.
   schedules (both disabled with a log note when
   `YANAGI_API_BASE_URL` is unset)
 - **Kagenui**: all 11 commands — welcome/goodbye/autorole/logs
-  (18 kinds), sticky messages, VC auto-creation, game config,
+  (22 kinds), sticky messages, VC auto-creation, game config,
   blacklist, game points/logs/stats — plus event automation (join/
   leave notices, auto-roles, audit-style logs, sticky reposting,
   empty-VC cleanup, posting points credited to the shared store)
@@ -83,9 +83,20 @@ target.
   set), and `/transcribe` (announced recording → transcription →
   posting; live only when `SABA_STT_*` is configured). Recordings
   are deleted after transcription, success or failure
-- **Staff-role checks are shared**: server-setting changes,
-  server-dictionary changes and transcription start/stop use the
-  staff roles registered via Seito's `/staff-roles`
+- **Staff-role checks are shared**: server-setting changes and
+  server-dictionary changes use the staff roles registered via
+  Seito's `/staff-roles`. Transcription can be started only by a
+  member in the bot's voice channel and stopped only by the
+  starter, a voice-channel participant, or staff
+- **Safe-side defaults**: game winnings are capped at 100pt/day
+  with a 10-second play interval and no re-dealing stateful games;
+  invite links are issued by senior staff only, single-use and
+  valid for 24 hours; staff/assignee roles cannot be distributed
+  through role panels, the shop, or auto-roles (checked both at
+  setup and at grant time); the member blacklist blocks benefit
+  features in general while keeping ticket/consultation routes
+  open as an appeal path; read-aloud only reads messages from
+  members in the bot's voice channel
 - Secrets are read only through `bearer_env`; the non-secret
   settings a bot may read are declared explicitly with `env allow`,
   and token-like names cannot be read even if allowed
