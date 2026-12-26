@@ -66,7 +66,7 @@ target.
   `/buy`, `/ticket` (with conversation-summary records),
   `/tsukigakure`, `/game` (9 games with buttons and session state),
   `/today`, `/random`, `/profile`, `/ranking`, `/ai` (local LLM via
-  `allow_local`), `/invite` (with invite tracking), `/recruit`, `/recruit-panel` (recruitment panel for channels where members cannot send messages),
+  `allow_local`), `/invite` (with invite tracking), `/recruit`, `/recruit-panel` (recruitment panel for channels where members cannot send messages; genre selection routes posts to the configured game channel), `/recruit-route` (set/list/remove genre-to-channel routing, admin staff only),
   `/staff-roles`, `/owner`; plus heartbeat and site-inquiry intake
   schedules (both disabled with a log note when
   `YANAGI_API_BASE_URL` is unset)
