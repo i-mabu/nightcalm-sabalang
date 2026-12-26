@@ -36,7 +36,7 @@ write values into code).
 
 | File | Bot | Contents |
 |---|---|---|
-| `seito.saba` | Seito (general) | General-purpose bot. 19 commands (35 with subcommands) + 2 schedules |
+| `seito.saba` | Seito (general) | General-purpose bot. 20 commands (36 with subcommands) + 2 schedules |
 | `kagenui.saba` | Kagenui (backstage) | Admin/backstage bot. 11 commands (20 with subcommands) + event automation |
 | `tsuyu.saba` | Tsuyu | Site-integration notification bot. 0 commands, 2 schedules |
 | `kotonoha.saba` | Kotonoha (read_aloud_a) | Read-aloud bot (A). 8 commands (16 with subcommands) |
@@ -61,12 +61,12 @@ target.
   (Seito/Kagenui/Kotonoha/Tsumugikoto), staff-role registrations (Seito, Kagenui,
   Kotonoha, Tsumugikoto) — and game history is shared, so Kagenui's
   `/game-logs` and `/game-stats` also show Seito's games
-- **Seito**: all 19 commands implemented (approximations included):
+- **Seito**: all 20 commands implemented (approximations included):
   `/ping`, `/role-panel`, `/omikuji`, `/points`, `/lottery`, `/shop`,
   `/buy`, `/ticket` (with conversation-summary records),
   `/tsukigakure`, `/game` (9 games with buttons and session state),
   `/today`, `/random`, `/profile`, `/ranking`, `/ai` (local LLM via
-  `allow_local`), `/invite` (with invite tracking), `/recruit`,
+  `allow_local`), `/invite` (with invite tracking), `/recruit`, `/recruit-panel` (recruitment panel for channels where members cannot send messages),
   `/staff-roles`, `/owner`; plus heartbeat and site-inquiry intake
   schedules (both disabled with a log note when
   `YANAGI_API_BASE_URL` is unset)
