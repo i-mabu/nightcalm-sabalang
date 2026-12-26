@@ -144,17 +144,96 @@ fn targeted_log_channel_id(event: string, target_id: string) {
   return ""
 }
 
-# 💡 設定済みのログ送信先へ送る（未設定なら何もしない）
-fn send_log(event: string, text: string) {
-  send_log_to(log_channel_id(event), text)
+# 💡 埋め込み上限に収める切り詰め（説明4096文字を超えないよう先に切ります）
+fn clip(text: string, max_len: number) {
+  if text == "" {
+    return "—"
+  }
+  return truncate_text(text, max_len)
 }
 
-# 💡 指定IDのチャンネルへ直接送る（VC・スレッドの優先解決用）
-fn send_log_to(target_id: string, text: string) {
+# 💡 ログ種別ごとの埋め込み見出し
+fn log_title(kind: string) {
+  if kind == "member_join" {
+    return "👋 メンバー参加"
+  }
+  if kind == "invite_join" {
+    return "✉️ 招待経由の参加"
+  }
+  if kind == "member_leave" {
+    return "🚪 メンバー退出"
+  }
+  if kind == "invite_leave" {
+    return "✉️ 招待経由の退出"
+  }
+  if kind == "autorole_refused" {
+    return "⛔ 自動ロール付与の拒否"
+  }
+  if kind == "role_update" {
+    return "🏷️ ロール変更"
+  }
+  if kind == "message_edit" {
+    return "✏️ メッセージ編集"
+  }
+  if kind == "message_delete" {
+    return "🗑️ メッセージ削除"
+  }
+  if kind == "voice_join" {
+    return "🎙️ VC入室"
+  }
+  if kind == "voice_leave" {
+    return "🎙️ VC退出"
+  }
+  if kind == "voice_move" {
+    return "🎙️ VC移動"
+  }
+  if kind == "thread" {
+    return "🧵 スレッド作成"
+  }
+  if kind == "invite_create" {
+    return "✉️ 招待リンク作成"
+  }
+  return "📋 イベントログ"
+}
+
+# 🎨 ログ種別ごとの埋め込み色（参加・成功は緑、退出・削除は赤、編集・退出系は橙、警告は黄、通常は青）
+fn log_color(kind: string) {
+  if kind == "member_join" or kind == "invite_join" or kind == "voice_join" {
+    return "#57F287"
+  }
+  if kind == "member_leave" or kind == "message_delete" {
+    return "#ED4245"
+  }
+  if kind == "invite_leave" or kind == "voice_leave" or kind == "message_edit" or kind == "role_update" {
+    return "#E67E22"
+  }
+  if kind == "autorole_refused" {
+    return "#FEE75C"
+  }
+  return "#5865F2"
+}
+
+# 💡 設定済みのログ送信先へ埋め込みで送る（未設定なら何もしない）
+fn send_log(event: string, text: string) {
+  send_log_to(log_channel_id(event), text, event)
+}
+
+# 💡 指定IDのチャンネルへ埋め込みで直接送る（VC・スレッドの優先解決用）
+# 💡 本文は文面を変えず説明へ入れ、長文は上限4096文字に収まるよう切り詰めます
+fn send_log_to(target_id: string, text: string, kind: string) {
   if target_id != "" {
     let target = find_channel(guild, target_id)
     if target exists {
-      send target text
+      send target {
+        embed {
+          title log_title(kind)
+          description clip(text, 4000)
+          color log_color(kind)
+          field "種別" kind inline
+          footer "影縫 | 夜凪"
+          timestamp now
+        }
+      }
     }
   }
 }
@@ -408,13 +487,13 @@ on voice_state {
   bot_permission manage_channels, move_members
   guild_only
   if before.channel == none and after.channel exists {
-    send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "🎙️ VC入室: {member.mention} → {after.channel.name}")
+    send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "🎙️ VC入室: {member.mention} → {after.channel.name}", "voice_join")
   }
   if before.channel exists and after.channel == none {
-    send_log_to(voice_log_target("leave", before.channel.id, before.channel.category_id), "🎙️ VC退出: {member.mention} ← {before.channel.name}")
+    send_log_to(voice_log_target("leave", before.channel.id, before.channel.category_id), "🎙️ VC退出: {member.mention} ← {before.channel.name}", "voice_leave")
   }
   if before.channel exists and after.channel exists and before.channel.id != after.channel.id {
-    send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "🎙️ VC移動: {member.mention} {before.channel.name} → {after.channel.name}")
+    send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "🎙️ VC移動: {member.mention} {before.channel.name} → {after.channel.name}", "voice_move")
   }
   if after.channel exists and dict_has(guild_store.vc_lobbies, after.channel.id) and not member.bot {
     let lobby = dict_get(guild_store.vc_lobbies, after.channel.id, {})
@@ -464,7 +543,7 @@ on voice_state {
 on thread_create {
   let category_log = targeted_log_channel_id("thread_category", channel.category_id)
   if category_log != "" {
-    send_log_to(category_log, "🧵 スレッド作成: {thread.name}（{channel.name}）")
+    send_log_to(category_log, "🧵 スレッド作成: {thread.name}（{channel.name}）", "thread")
   } else {
     send_log("thread", "🧵 スレッド作成: {thread.name}（{channel.name}）")
   }
@@ -610,7 +689,15 @@ command_group autorole {
     if guild_store.autorole_bot_role_id != "" {
       bot_text = guild_store.autorole_bot_role_id
     }
-    reply ephemeral "自動ロール設定\nユーザー用: {user_text}\nBot用: {bot_text}"
+    reply ephemeral {
+      embed {
+        title "⚙️ 自動ロール設定"
+        description "ユーザー用: {user_text}\nBot用: {bot_text}"
+        color "#5865F2"
+        footer "影縫 | 夜凪"
+        timestamp now
+      }
+    }
   }
 }
 
@@ -856,7 +943,15 @@ command game-config {
   if lottery_chance exists {
     guild_store.game_lottery_chance = lottery_chance
   }
-  reply ephemeral "ゲーム設定を保存しました。メッセージ1回: {guild_store.game_points_per_message}pt / クールダウン: {guild_store.game_cooldown_seconds}秒 / 1日の上限: {guild_store.game_daily_limit}pt / 抽選: {guild_store.game_lottery_cost}pt（当選確率: {guild_store.game_lottery_chance}%、当選時の追加報酬: {guild_store.game_lottery_prize}pt）。"
+  reply ephemeral {
+    embed {
+      title "⚙️ ゲーム設定"
+      description "ゲーム設定を保存しました。メッセージ1回: {guild_store.game_points_per_message}pt / クールダウン: {guild_store.game_cooldown_seconds}秒 / 1日の上限: {guild_store.game_daily_limit}pt / 抽選: {guild_store.game_lottery_cost}pt（当選確率: {guild_store.game_lottery_chance}%、当選時の追加報酬: {guild_store.game_lottery_prize}pt）。"
+      color "#57F287"
+      footer "影縫 | 夜凪"
+      timestamp now
+    }
+  }
 }
 
 # 🎙️ 一時VC自動生成設定（ロビーは辞書で複数保持します）
@@ -923,13 +1018,29 @@ command_group vc-auto {
       stop
     }
     if count(guild_store.vc_lobbies) == 0 {
-      reply ephemeral "登録済みのロビーVCはありません"
+      reply ephemeral {
+        embed {
+          title "🎙️ 登録済みロビーVC"
+          description "登録済みのロビーVCはありません"
+          color "#5865F2"
+          footer "影縫 | 夜凪"
+          timestamp now
+        }
+      }
     } else {
       let lines = []
       for lobby_id, lobby in guild_store.vc_lobbies {
         append(lines, "ロビー {lobby_id}（方式: {dict_get(lobby, \"mode\", \"username\")}）")
       }
-      reply ephemeral "登録済みロビーVC（{count(guild_store.vc_lobbies)}件）\n{join(lines, \"\\n\")}\n生成中の一時VC: {count(guild_store.vc_temp_channels)}件"
+      reply ephemeral {
+        embed {
+          title "🎙️ 登録済みロビーVC"
+          description clip("登録済みロビーVC（{count(guild_store.vc_lobbies)}件）\n{join(lines, \"\\n\")}\n生成中の一時VC: {count(guild_store.vc_temp_channels)}件", 3500)
+          color "#5865F2"
+          footer "影縫 | 夜凪"
+          timestamp now
+        }
+      }
     }
   }
 }
@@ -1006,9 +1117,25 @@ command game-logs {
     }
   }
   if count(lines) == 0 {
-    reply ephemeral "ゲーム履歴はありません（星燈と共有する履歴です）"
+    reply ephemeral {
+      embed {
+        title "🎮 ゲーム履歴"
+        description "ゲーム履歴はありません（星燈と共有する履歴です）"
+        color "#5865F2"
+        footer "影縫 | 夜凪"
+        timestamp now
+      }
+    }
   } else {
-    reply ephemeral "ゲーム履歴（直近{count(lines)}件）\n{join(lines, \"\\n\")}"
+    reply ephemeral {
+      embed {
+        title "🎮 ゲーム履歴"
+        description clip("ゲーム履歴（直近{count(lines)}件）\n{join(lines, \"\\n\")}", 3500)
+        color "#5865F2"
+        footer "影縫 | 夜凪"
+        timestamp now
+      }
+    }
   }
 }
 
@@ -1025,9 +1152,25 @@ command game-stats {
   }
   let total_records = count_records("game_logs")
   if count(lines) == 0 {
-    reply ephemeral "ゲーム統計: 履歴 {total_records} 件。まだポイント保有者がいません"
+    reply ephemeral {
+      embed {
+        title "🎮 ゲーム統計"
+        description "ゲーム統計: 履歴 {total_records} 件。まだポイント保有者がいません"
+        color "#5865F2"
+        footer "影縫 | 夜凪"
+        timestamp now
+      }
+    }
   } else {
-    reply ephemeral "ゲーム統計: 履歴 {total_records} 件\n{join(lines, \"\\n\")}"
+    reply ephemeral {
+      embed {
+        title "🎮 ゲーム統計"
+        description clip("ゲーム統計: 履歴 {total_records} 件\n{join(lines, \"\\n\")}", 3500)
+        color "#5865F2"
+        footer "影縫 | 夜凪"
+        timestamp now
+      }
+    }
   }
 }
 

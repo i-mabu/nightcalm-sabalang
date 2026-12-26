@@ -394,7 +394,14 @@ command_group config {
   command show {
     description "現在の読み上げ設定を表示します"
     let settings = effective_settings()
-    reply ephemeral "あなたの現在の読み上げ設定です。\n{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+    reply ephemeral {
+      embed {
+        title "あなたの現在の読み上げ設定です。"
+        description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+        color "#5865F2"
+        timestamp now
+      }
+    }
   }
 
   command set {
@@ -449,7 +456,14 @@ command_group config {
       stop
     }
     let settings = effective_settings()
-    reply ephemeral "あなたの読み上げ設定を更新しました。\n{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+    reply ephemeral {
+      embed {
+        title "あなたの読み上げ設定を更新しました。"
+        description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+        color "#57F287"
+        timestamp now
+      }
+    }
   }
 
   command reset {
@@ -487,7 +501,14 @@ command_group guild-config {
   command show {
     description "現在の読み上げ設定を表示します"
     let settings = guild_settings()
-    reply ephemeral "サーバーの現在の読み上げ設定です。\n{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+    reply ephemeral {
+      embed {
+        title "サーバーの現在の読み上げ設定です。"
+        description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+        color "#5865F2"
+        timestamp now
+      }
+    }
   }
 
   command set {
@@ -546,7 +567,14 @@ command_group guild-config {
       stop
     }
     let settings = guild_settings()
-    reply ephemeral "サーバーの読み上げ設定を更新しました。\n{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+    reply ephemeral {
+      embed {
+        title "サーバーの読み上げ設定を更新しました。"
+        description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+        color "#57F287"
+        timestamp now
+      }
+    }
   }
 
   command reset {
@@ -688,16 +716,44 @@ command_group dictionary {
     if target == "guild" {
       let guild_lines = dictionary_lines(guild_store.ra_dictionary)
       if count(guild_lines) == 0 {
-        reply ephemeral "サーバー用辞書に登録されている単語はありません。"
+        reply ephemeral {
+          embed {
+            title "サーバー用辞書の登録一覧"
+            description "サーバー用辞書に登録されている単語はありません。"
+            color "#FEE75C"
+            timestamp now
+          }
+        }
       } else {
-        reply ephemeral "サーバー用辞書の登録一覧（{count(guild_store.ra_dictionary)}件）\n{join(guild_lines, \"\\n\")}"
+        reply ephemeral {
+          embed {
+            title "サーバー用辞書の登録一覧（{count(guild_store.ra_dictionary)}件）"
+            description truncate_text(join(guild_lines, "\n"), 4096)
+            color "#5865F2"
+            timestamp now
+          }
+        }
       }
     } else {
       let member_lines = dictionary_lines(member_store.ra_dictionary)
       if count(member_lines) == 0 {
-        reply ephemeral "自分用辞書に登録されている単語はありません。"
+        reply ephemeral {
+          embed {
+            title "自分用辞書の登録一覧"
+            description "自分用辞書に登録されている単語はありません。"
+            color "#FEE75C"
+            timestamp now
+          }
+        }
       } else {
-        reply ephemeral "自分用辞書の登録一覧（{count(member_store.ra_dictionary)}件）\n{join(member_lines, \"\\n\")}"
+        reply ephemeral {
+          embed {
+            title "自分用辞書の登録一覧（{count(member_store.ra_dictionary)}件）"
+            description truncate_text(join(member_lines, "\n"), 4096)
+            color "#5865F2"
+            timestamp now
+          }
+        }
       }
     }
   }
@@ -718,13 +774,34 @@ command speakers {
       }
     }
     if count(lines) == 0 {
-      reply ephemeral "利用できる話者はエンジンから取得できませんでした（0件でした）。"
+      reply ephemeral {
+        embed {
+          title "利用できる話者の一覧です"
+          description "利用できる話者はエンジンから取得できませんでした（0件でした）。"
+          color "#ED4245"
+          timestamp now
+        }
+      }
     } else {
-      reply ephemeral "利用できる話者の一覧です（ID：キャラクター（スタイル）、エンジンから取得）。\n{join(lines, \"\\n\")}"
+      reply ephemeral {
+        embed {
+          title "利用できる話者の一覧です（ID：キャラクター（スタイル）、エンジンから取得）。"
+          description truncate_text(join(lines, "\n"), 4096)
+          color "#5865F2"
+          timestamp now
+        }
+      }
     }
   } catch error {
     log warn "話者一覧を取得できませんでした: {error.message}"
-    reply ephemeral "利用できる話者の一覧です（ID：キャラクター（スタイル））。\n0：四国めたん（あまあま）\n1：ずんだもん（あまあま）\n2：四国めたん（ノーマル）\n3：ずんだもん（ノーマル）\n8：春日部つむぎ（ノーマル）\n※エンジン未設定・取得失敗のため固定リストによる近似です。SABA_TTS_URLを設定すると実取得します。"
+    reply ephemeral {
+      embed {
+        title "利用できる話者の一覧です（ID：キャラクター（スタイル））。"
+        description "0：四国めたん（あまあま）\n1：ずんだもん（あまあま）\n2：四国めたん（ノーマル）\n3：ずんだもん（ノーマル）\n8：春日部つむぎ（ノーマル）\n※エンジン未設定・取得失敗のため固定リストによる近似です。SABA_TTS_URLを設定すると実取得します。"
+        color "#FEE75C"
+        timestamp now
+      }
+    }
   }
 }
 
@@ -813,7 +890,14 @@ command_group transcribe {
     if voice.recording {
       receiving = "録音中です"
     }
-    reply ephemeral "文字起こし：whisper実接続（SABA_STT_URL設定時）\n開始要求：{requested}\n投稿先：{destination}\n受信状態：{receiving}"
+    reply ephemeral {
+      embed {
+        title "文字起こし：whisper実接続（SABA_STT_URL設定時）"
+        description "開始要求：{requested}\n投稿先：{destination}\n受信状態：{receiving}"
+        color "#5865F2"
+        timestamp now
+      }
+    }
   }
 }
 
@@ -834,13 +918,35 @@ on recording_end {
   try {
     let transcript = transcribe_file(recording.path, {language: "ja"})
     if is_blank(transcript.text) {
-      send target "🎙️ 文字起こし結果は空でした（発言が聞き取れなかった可能性があります）。"
+      send target {
+        embed {
+          title "🎙️ 文字起こし"
+          description "🎙️ 文字起こし結果は空でした（発言が聞き取れなかった可能性があります）。"
+          color "#FEE75C"
+          timestamp now
+        }
+      }
     } else {
-      send target "🎙️ **文字起こし**\n{transcript.text}"
+      # 💡 埋め込み説明の上限4096字で切り詰めて送ります
+      send target {
+        embed {
+          title "🎙️ 文字起こし"
+          description truncate_text(transcript.text, 4096)
+          color "#5865F2"
+          timestamp now
+        }
+      }
     }
   } catch error {
     log error "文字起こしに失敗しました: {error.message}"
-    send target "🎙️ 文字起こしに失敗しました。SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{error.message}）"
+    send target {
+      embed {
+        title "🎙️ 文字起こしに失敗しました。"
+        description "SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{error.message}）"
+        color "#ED4245"
+        timestamp now
+      }
+    }
   }
   # 💡 成功・失敗のどちらでも、保持した録音は残さず削除します（再試行の経路は
   # 💡 無く、同意は文字起こし目的のためです）

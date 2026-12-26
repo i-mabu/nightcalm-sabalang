@@ -15,6 +15,8 @@
 # 💡 v0.22.0追随: 永続部品の登録漏れ解消・容量分割、ボタン連打ロック、
 # 💡 Bot権限ゲートのチャンネル上書き反映、コマンド同期失敗時の起動継続は
 # 💡 本体側で効き、試作側の回避策はありませんでした
+# 💡 主要メッセージ（パネル・募集・情報表示・チャンネル通知）はembedで
+# 💡 送ります。短いエラー・完了の一言はプレーンテキストのままです
 bot "星燈" {
   # 💡 message_contentは/ticket closeの会話要約（fetch_messagesの本文）に必要です
   # 💡 特権intentのため、実接続時は開発者ポータル側でも有効化してください
@@ -325,21 +327,39 @@ fn load_recruit(message_id: string) {
   return state
 }
 
-# 💡 募集パネルの本文を募集の状態から組み立てます
+# 💡 募集の状態表示（募集中・満員・締切）を返します
+fn recruit_status(state: dict) {
+  if dict_get(state, "closed", false) {
+    return "締切"
+  }
+  if count(dict_get(state, "participants", [])) >= dict_get(state, "capacity", 0) {
+    return "満員"
+  }
+  return "募集中"
+}
+
+# 💡 募集embedの色は状態で分けます（締切は控えめ、満員は警告色です）
+fn recruit_color(state: dict) {
+  let status = recruit_status(state)
+  if status == "締切" {
+    return "#99AAB5"
+  }
+  if status == "満員" {
+    return "#FEE75C"
+  }
+  return "#5865F2"
+}
+
+# 💡 募集パネルの本文（embedの説明部分）を募集の状態から組み立てます。
+# 💡 見出しはembedのタイトルへ移すため、ここには含めません
 fn recruit_text(state: dict) {
   let participants = dict_get(state, "participants", [])
   let names = dict_get(state, "participant_names", [])
-  let status = "募集中"
-  if dict_get(state, "closed", false) {
-    status = "締切"
-  } else { if count(participants) >= dict_get(state, "capacity", 0) {
-    status = "満員"
-  } }
   let names_text = "まだいません。参加ボタンからどうぞ。"
   if count(names) > 0 {
     names_text = join(names, "、")
   }
-  let text = "📣 **募集: {dict_get(state, \"title\", \"\")}**（{status}）\n募集者: {dict_get(state, \"creator_name\", \"\")}\n参加枠: {count(participants)} / {dict_get(state, \"capacity\", 0)}人\n参加者: {names_text}"
+  let text = "募集者: {dict_get(state, \"creator_name\", \"\")}\n参加枠: {count(participants)} / {dict_get(state, \"capacity\", 0)}人\n参加者: {names_text}"
   if dict_get(state, "schedule", "") != "" {
     text += "\n日時: {dict_get(state, \"schedule\", \"\")}"
   }
@@ -389,7 +409,14 @@ on member_leave {
 command ping {
   description "星燈の応答状態を確認します"
   guild_only
-  reply ephemeral "Pong! 星燈は正常に稼働しています。（応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)} / サーバー: {guild.name} / メンバー: {guild.member_count}人）"
+  reply ephemeral {
+    embed {
+      title "🏓 Pong! 星燈は正常に稼働しています"
+      description "応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)} / サーバー: {guild.name} / メンバー: {guild.member_count}人"
+      color "#5865F2"
+      timestamp now
+    }
+  }
 }
 
 # 📌 /role-panel ロール付与パネル
@@ -502,7 +529,12 @@ command_group role-panel {
       append(label_lines, "{index}: {label_text}（{role.name}）")
     }
     let sent = send channel {
-      content "{title}\n{join(label_lines, \"\\n\")}\nボタンを押すとロールの付け外しができます。"
+      embed {
+        title "🎭 ロールパネル"
+        description "{title}\n{join(label_lines, \"\\n\")}\nボタンを押すとロールの付け外しができます。"
+        color "#5865F2"
+        timestamp now
+      }
       buttons {
         button role_panel_1 "ロール1" style primary persistent
         button role_panel_2 "ロール2" style primary persistent
@@ -616,20 +648,41 @@ command omikuji {
   description "1日1回おみくじを引きます"
   guild_only
   if member_store.omikuji_date == today() {
-    reply ephemeral "今日のおみくじは **{member_store.omikuji_result}** です。（本日分は引き済みです）"
+    reply ephemeral {
+      embed {
+        title "🎴 今日のおみくじ"
+        description "今日のおみくじは **{member_store.omikuji_result}** です。（本日分は引き済みです）"
+        color "#5865F2"
+        timestamp now
+      }
+    }
     stop
   }
   let fortune = choice(["大吉", "中吉", "小吉", "吉", "末吉", "凶"])
   member_store.omikuji_date = today()
   member_store.omikuji_result = fortune
-  reply ephemeral "今日のおみくじは **{fortune}** です。"
+  reply ephemeral {
+    embed {
+      title "🎴 今日のおみくじ"
+      description "今日のおみくじは **{fortune}** です。"
+      color "#5865F2"
+      timestamp now
+    }
+  }
 }
 
 # 📌 /points ポイント残高
 command points {
   description "ポイント残高を確認します"
   guild_only
-  reply ephemeral "所持ポイントは **{member_store.points}pt** です。"
+  reply ephemeral {
+    embed {
+      title "💰 ポイント残高"
+      description "所持ポイントは **{member_store.points}pt** です。"
+      color "#5865F2"
+      timestamp now
+    }
+  }
 }
 
 # 📌 /lottery ポイント抽選（費用・賞金・確率は影縫/game-configと共有）
@@ -646,10 +699,24 @@ command lottery {
   if chance(guild_store.game_lottery_chance / 100) {
     member_store.points += prize
     append_record("game_logs", member, {game: "lottery", delta: prize - cost})
-    reply ephemeral "当選しました。追加で {prize}ptを獲得しました。残高は **{member_store.points}pt** です。"
+    reply ephemeral {
+      embed {
+        title "🎟️ ポイント抽選"
+        description "当選しました。追加で {prize}ptを獲得しました。残高は **{member_store.points}pt** です。"
+        color "#57F287"
+        timestamp now
+      }
+    }
   } else {
     append_record("game_logs", member, {game: "lottery", delta: 0 - cost})
-    reply ephemeral "今回は外れでした。残高は **{member_store.points}pt** です。"
+    reply ephemeral {
+      embed {
+        title "🎟️ ポイント抽選"
+        description "今回は外れでした。残高は **{member_store.points}pt** です。"
+        color "#99AAB5"
+        timestamp now
+      }
+    }
   }
 }
 
@@ -661,7 +728,14 @@ command_group shop {
   command list {
     description "販売中の商品を表示します"
     if count(guild_store.shop_items) == 0 {
-      reply ephemeral "販売中の商品はありません。"
+      reply ephemeral {
+        embed {
+          title "🛍️ ショップ一覧"
+          description "販売中の商品はありません。"
+          color "#99AAB5"
+          timestamp now
+        }
+      }
       stop
     }
     let lines = []
@@ -670,7 +744,14 @@ command_group shop {
         append(lines, "`{item_id}` — {dict_get(item, \"name\", \"\")}: {dict_get(item, \"price\", 0)}pt")
       }
     }
-    reply ephemeral "{join(lines, \"\\n\")}"
+    reply ephemeral {
+      embed {
+        title "🛍️ ショップ一覧"
+        description "{join(lines, \"\\n\")}"
+        color "#5865F2"
+        timestamp now
+      }
+    }
   }
 
   command add {
@@ -799,7 +880,12 @@ command_group ticket {
       guild_store.ticket_record_channel = ""
     }
     send channel {
-      content "🎫 **チケット受付**\n運営への個別相談は、下のボタンからチケットを開いてください。チケット内はあなたと運営だけが見られます。"
+      embed {
+        title "🎫 チケット受付"
+        description "運営への個別相談は、下のボタンからチケットを開いてください。チケット内はあなたと運営だけが見られます。"
+        color "#5865F2"
+        timestamp now
+      }
       buttons {
         button ticket_open "チケットを開く" style primary persistent
       }
@@ -833,11 +919,19 @@ command_group ticket {
             append(lines, "{entry.author.name}: {truncate_text(entry.content, 100)}")
           }
         }
-        let body = "🎫 チケット記録: {channel.name}\n開いた人: <@{owner_id}>（{dict_get(ticket, \"owner_name\", \"\")}）\n開いた時刻: {dict_get(ticket, \"opened_at\", \"\")}\n閉じた人: {author.mention}\n会話要約（新しい順、最大20件）:\n{join(lines, \"\\n\")}"
+        let body = "開いた人: <@{owner_id}>（{dict_get(ticket, \"owner_name\", \"\")}）\n開いた時刻: {dict_get(ticket, \"opened_at\", \"\")}\n閉じた人: {author.mention}\n会話要約（新しい順、最大20件）:\n{join(lines, \"\\n\")}"
         if record.type == "forum" {
-          create_forum_post(record, "チケット記録 {channel.name}", truncate_text(body, 2000))
+          # 💡 フォーラム投稿は本文文字列のみのため、見出しを本文へ戻します
+          create_forum_post(record, "チケット記録 {channel.name}", truncate_text("🎫 チケット記録: {channel.name}\n{body}", 2000))
         } else {
-          send record truncate_text(body, 2000)
+          send record {
+            embed {
+              title "🎫 チケット記録: {channel.name}"
+              description truncate_text(body, 2000)
+              color "#99AAB5"
+              timestamp now
+            }
+          }
         }
       }
     }
@@ -877,7 +971,15 @@ on button ticket_open {
   let tickets = guild_store.ticket_channels
   tickets[created.id] = {owner_id: author.id, owner_name: author.display_name, opened_at: now_text()}
   guild_store.ticket_channels = tickets
-  send created "🎫 {author.mention} さん、チケットを開きました。相談内容を書いてください。閉じるときは /ticket close を実行してください。"
+  send created {
+    content "{author.mention} さん、チケットを開きました。"
+    embed {
+      title "🎫 チケット受付"
+      description "相談内容を書いてください。閉じるときは /ticket close を実行してください。"
+      color "#57F287"
+      timestamp now
+    }
+  }
   reply ephemeral "チケット {created.mention} を開きました。"
 }
 
@@ -911,7 +1013,12 @@ command_group tsukigakure {
     guild_store.tsuki_category = category.id
     guild_store.tsuki_staff_role = staff_role.id
     send channel {
-      content "🌙 **月隠れ相談受付**\n特定のメンバーとの相性や人間関係で浮上しづらい方は、下のボタンから非公開で相談できます。相談内容は月隠れ担当だけが閲覧し、通常の対応記録には残しません。苦手という理由だけで相手が処罰されることはありません。"
+      embed {
+        title "🌙 月隠れ相談受付"
+        description "特定のメンバーとの相性や人間関係で浮上しづらい方は、下のボタンから非公開で相談できます。相談内容は月隠れ担当だけが閲覧し、通常の対応記録には残しません。苦手という理由だけで相手が処罰されることはありません。"
+        color "#5865F2"
+        timestamp now
+      }
       buttons {
         button tsuki_open "月隠れ相談を開く" style primary persistent
       }
@@ -950,7 +1057,14 @@ command_group tsukigakure {
     let tickets = guild_store.ticket_channels
     tickets[created.id] = {owner_id: member.id, owner_name: member.display_name, opened_at: now_text(), kind: "tsukigakure"}
     guild_store.ticket_channels = tickets
-    send created "🌙 月隠れ相談の部屋です。ここは相談者と月隠れ担当だけが見られます。閉じるときは /ticket close を実行してください（記録は残しません）。"
+    send created {
+      embed {
+        title "🌙 月隠れ相談"
+        description "月隠れ相談の部屋です。ここは相談者と月隠れ担当だけが見られます。閉じるときは /ticket close を実行してください（記録は残しません）。"
+        color "#5865F2"
+        timestamp now
+      }
+    }
     reply ephemeral "限定チャンネル {created.mention} を作成しました。"
   }
 
@@ -1009,7 +1123,15 @@ on button tsuki_open {
   let tickets = guild_store.ticket_channels
   tickets[created.id] = {owner_id: author.id, owner_name: author.display_name, opened_at: now_text(), kind: "tsukigakure"}
   guild_store.ticket_channels = tickets
-  send created "🌙 {author.mention} さん、月隠れ相談の部屋を開きました。ここはあなたと月隠れ担当だけが見られます。記録は残しません。閉じるときは /ticket close を実行してください。"
+  send created {
+    content "{author.mention} さん、月隠れ相談の部屋を開きました。"
+    embed {
+      title "🌙 月隠れ相談"
+      description "ここはあなたと月隠れ担当だけが見られます。記録は残しません。閉じるときは /ticket close を実行してください。"
+      color "#5865F2"
+      timestamp now
+    }
+  }
   reply ephemeral "月隠れ相談の部屋 {created.mention} を開きました。"
 }
 
@@ -1019,9 +1141,14 @@ command game {
   description "ミニゲーム（サイコロ・じゃんけん・スロット・ブラックジャック等）を開きます"
   guild_only
   reply {
-    content "🎮 **ミニゲーム**\n遊びたいゲームのボタンを押してください。勝つとポイントが入ります。（残高: {member_store.points}pt）"
     owner_only
     timeout 300
+    embed {
+      title "🎮 ミニゲーム"
+      description "遊びたいゲームのボタンを押してください。勝つとポイントが入ります。（残高: {member_store.points}pt）"
+      color "#5865F2"
+      timestamp now
+    }
     buttons {
       button game_dice "🎲 サイコロ" style primary persistent
       button game_coin "🪙 コイントス" style primary persistent
@@ -1156,9 +1283,14 @@ on button game_quiz {
   let picked = choice(questions)
   member_store.quiz_answer = picked.answer
   reply ephemeral {
-    content "❓ **クイズ**\n{picked.q}"
     owner_only
     timeout 120
+    embed {
+      title "❓ クイズ"
+      description "{picked.q}"
+      color "#5865F2"
+      timestamp now
+    }
     buttons {
       button quiz_0 picked.a[0] style secondary
       button quiz_1 picked.a[1] style secondary
@@ -1206,9 +1338,14 @@ on button game_guess {
   member_store.guess_target = random_int(1, 9)
   member_store.guess_left = 3
   reply ephemeral {
-    content "🔢 **数字当て**\n1〜9の数字を当ててください。あと3回選べます。"
     owner_only
     timeout 180
+    embed {
+      title "🔢 数字当て"
+      description "1〜9の数字を当ててください。あと3回選べます。"
+      color "#5865F2"
+      timestamp now
+    }
     buttons {
       button guess_1 "1" style secondary persistent
       button guess_2 "2" style secondary persistent
@@ -1333,9 +1470,14 @@ on button game_blackjack {
   let dealer_hand = [draw_card(), draw_card()]
   session_set(blackjack_key(), {player: player_hand, dealer: dealer_hand}, {ttl_seconds: 1800})
   reply ephemeral {
-    content "🃏 **ブラックジャック**\nあなたの手札: {hand_text(player_hand)}（合計 {hand_total(player_hand)}）\n星燈の手札: {hand_text([dealer_hand[0]])} ？\nヒット（もう1枚）かスタンド（勝負）を選んでください。"
     owner_only
     timeout 180
+    embed {
+      title "🃏 ブラックジャック"
+      description "あなたの手札: {hand_text(player_hand)}（合計 {hand_total(player_hand)}）\n星燈の手札: {hand_text([dealer_hand[0]])} ？\nヒット（もう1枚）かスタンド（勝負）を選んでください。"
+      color "#5865F2"
+      timestamp now
+    }
     buttons {
       button bj_hit "ヒット" style primary persistent
       button bj_stand "スタンド" style secondary persistent
@@ -1393,9 +1535,14 @@ on button bj_stand {
 on button game_highlow {
   member_store.hl_current = random_int(1, 13)
   reply ephemeral {
-    content "🎯 **HIGH & LOW**\n現在の数字: {member_store.hl_current}\n次の数字は大きい（HIGH）か小さい（LOW）か選んでください。"
     owner_only
     timeout 180
+    embed {
+      title "🎯 HIGH & LOW"
+      description "現在の数字: {member_store.hl_current}\n次の数字は大きい（HIGH）か小さい（LOW）か選んでください。"
+      color "#5865F2"
+      timestamp now
+    }
     buttons {
       button hl_high "HIGH" style primary persistent
       button hl_low "LOW" style secondary persistent
@@ -1448,7 +1595,14 @@ command today {
     "🤝 今日のミッション: 誰かに「ありがとう」と伝えてみましょう。",
     "🎮 今日の遊び: 今日は好きなことを楽しむ時間を作りましょう。"
   ]
-  reply ephemeral "今日のひとこと: {choice(items)}"
+  reply ephemeral {
+    embed {
+      title "🌅 今日のひとこと"
+      description "{choice(items)}"
+      color "#5865F2"
+      timestamp now
+    }
+  }
 }
 
 # 📌 /random 今日のひとことガチャ
@@ -1468,9 +1622,23 @@ command random {
     "🌱 成長: 昨日の自分より1ミリだけ前へ進みましょう。"
   ]
   if chance(0.03) {
-    reply ephemeral "今日のひとこと: 👑 激レア: このメッセージを見たあなたは、とても運が良い日です。"
+    reply ephemeral {
+      embed {
+        title "🎲 今日のひとこと"
+        description "👑 激レア: このメッセージを見たあなたは、とても運が良い日です。"
+        color "#FEE75C"
+        timestamp now
+      }
+    }
   } else {
-    reply ephemeral "今日のひとこと: {choice(items)}"
+    reply ephemeral {
+      embed {
+        title "🎲 今日のひとこと"
+        description "{choice(items)}"
+        color "#5865F2"
+        timestamp now
+      }
+    }
   }
 }
 
@@ -1489,7 +1657,14 @@ command profile {
   }
   let data = member_store_for(target)
   let owned_count = count(data.owned_items)
-  reply ephemeral "👤 **{target.display_name} のゲームプロフィール**\nポイント: {data.points}pt\nプレイ回数: {data.plays}回（勝利 {data.wins}回）\n所持アイテム: {owned_count}件\n招待実績: {data.invite_uses}人"
+  reply ephemeral {
+    embed {
+      title "👤 {target.display_name} のゲームプロフィール"
+      description "ポイント: {data.points}pt\nプレイ回数: {data.plays}回（勝利 {data.wins}回）\n所持アイテム: {owned_count}件\n招待実績: {data.invite_uses}人"
+      color "#5865F2"
+      timestamp now
+    }
+  }
 }
 
 # 📌 /ranking ゲームポイントランキング
@@ -1503,10 +1678,24 @@ command ranking {
     append(lines, "{row.rank}位 {row.name}: {row.value}pt")
   }
   if count(lines) == 0 {
-    reply ephemeral "🏆 ゲームランキングはまだありません。"
+    reply ephemeral {
+      embed {
+        title "🏆 ゲームランキング"
+        description "ゲームランキングはまだありません。"
+        color "#99AAB5"
+        timestamp now
+      }
+    }
     stop
   }
-  reply ephemeral "🏆 **ゲームランキング**\n{join(lines, \"\\n\")}"
+  reply ephemeral {
+    embed {
+      title "🏆 ゲームランキング"
+      description "{join(lines, \"\\n\")}"
+      color "#FEE75C"
+      timestamp now
+    }
+  }
 }
 
 # 📌 /ai ローカルAI（同一マシンのllamaへallow_localで接続）
@@ -1533,13 +1722,34 @@ command ai {
     let response = http_post("http://127.0.0.1:8080/v1/chat/completions", {json: {model: model, stream: false, messages: [{role: "user", content: prompt}]}})
     if response.ok {
       let answer = response.json.choices[0].message.content
-      followup ephemeral "🤖 {answer}"
+      followup ephemeral {
+        embed {
+          title "🤖 ローカルAI"
+          description "{answer}"
+          color "#5865F2"
+          timestamp now
+        }
+      }
     } else {
-      followup ephemeral "🤖 ローカルAIは現在保留中です。応答がありませんでした（status {response.status}）。llamaが起動しているか、allow_localのポートが合っているか確認してください。"
+      followup ephemeral {
+        embed {
+          title "🤖 ローカルAI"
+          description "ローカルAIは現在保留中です。応答がありませんでした（status {response.status}）。llamaが起動しているか、allow_localのポートが合っているか確認してください。"
+          color "#ED4245"
+          timestamp now
+        }
+      }
     }
   } catch error {
     log error "ローカルAIへの接続に失敗しました: {error.message}"
-    followup ephemeral "🤖 ローカルAIは現在保留中です。接続できませんでした。llamaが起動しているか確認してください。（{error.message}）"
+    followup ephemeral {
+      embed {
+        title "🤖 ローカルAI"
+        description "ローカルAIは現在保留中です。接続できませんでした。llamaが起動しているか確認してください。（{error.message}）"
+        color "#ED4245"
+        timestamp now
+      }
+    }
   }
 }
 
@@ -1563,7 +1773,12 @@ command_group invite {
       member_store.invite_channel_id = ""
     }
     reply ephemeral {
-      content "🔗 **招待リンク**\n下のボタンで、あなた専用の招待リンクを作成・作り直しできます。"
+      embed {
+        title "🔗 招待リンク"
+        description "下のボタンで、あなた専用の招待リンクを作成・作り直しできます。"
+        color "#5865F2"
+        timestamp now
+      }
       buttons {
         button invite_issue "招待リンクを作成" style primary persistent
       }
@@ -1595,7 +1810,14 @@ command_group invite {
         }
       }
     }
-    reply ephemeral "🔗 **{target.display_name} さんの招待実績**\n招待で参加: {stats.joins}人 / 退出: {stats.leaves}人 / 現在: {stats.current}人\n招待リンク: {link_text}"
+    reply ephemeral {
+      embed {
+        title "🔗 {target.display_name} さんの招待実績"
+        description "招待で参加: {stats.joins}人 / 退出: {stats.leaves}人 / 現在: {stats.current}人\n招待リンク: {link_text}"
+        color "#5865F2"
+        timestamp now
+      }
+    }
   }
 
   command ranking {
@@ -1614,10 +1836,24 @@ command_group invite {
       }
     }
     if count(lines) == 0 {
-      reply ephemeral "🔗 招待ランキングはまだありません。（招待経由の参加が記録されると載ります）"
+      reply ephemeral {
+        embed {
+          title "🔗 招待ランキング"
+          description "招待ランキングはまだありません。（招待経由の参加が記録されると載ります）"
+          color "#99AAB5"
+          timestamp now
+        }
+      }
       stop
     }
-    reply ephemeral "🔗 **招待ランキング**\n{join(lines, \"\\n\")}"
+    reply ephemeral {
+      embed {
+        title "🔗 招待ランキング"
+        description "{join(lines, \"\\n\")}"
+        color "#FEE75C"
+        timestamp now
+      }
+    }
   }
 
   command recent {
@@ -1635,10 +1871,24 @@ command_group invite {
       }
     }
     if count(lines) == 0 {
-      reply ephemeral "🔗 最近の参加記録はまだありません。"
+      reply ephemeral {
+        embed {
+          title "🔗 最近の参加記録"
+          description "最近の参加記録はまだありません。"
+          color "#99AAB5"
+          timestamp now
+        }
+      }
       stop
     }
-    reply ephemeral "🔗 **最近の参加記録**\n{join(lines, \"\\n\")}"
+    reply ephemeral {
+      embed {
+        title "🔗 最近の参加記録"
+        description "{join(lines, \"\\n\")}"
+        color "#5865F2"
+        timestamp now
+      }
+    }
   }
 
   command panel {
@@ -1655,7 +1905,12 @@ command_group invite {
     # 💡 チャンネル省略時は、実行したチャンネルへパネル自体を返信します
     if channel exists {
       send channel {
-        content "🔗 **招待リンク発行**\n下のボタンで、あなた専用の招待リンクを作成できます。"
+        embed {
+          title "🔗 招待リンク発行"
+          description "下のボタンで、あなた専用の招待リンクを作成できます。"
+          color "#5865F2"
+          timestamp now
+        }
         buttons {
           button invite_issue "招待リンクを作成" style primary persistent
         }
@@ -1663,7 +1918,12 @@ command_group invite {
       reply ephemeral "招待リンク発行パネルを設置しました。"
     } else {
       reply {
-        content "🔗 **招待リンク発行**\n下のボタンで、あなた専用の招待リンクを作成できます。"
+        embed {
+          title "🔗 招待リンク発行"
+          description "下のボタンで、あなた専用の招待リンクを作成できます。"
+          color "#5865F2"
+          timestamp now
+        }
         buttons {
           button invite_issue "招待リンクを作成" style primary persistent
         }
@@ -1685,7 +1945,14 @@ on button invite_issue {
   }
   let invite = create_invite(destination, {max_age: 0, max_uses: 0, unique: true, reason: "招待リンク発行"})
   member_store.invite_code = invite.code
-  reply ephemeral "🔗 あなたの招待リンクです: {invite.url}"
+  reply ephemeral {
+    embed {
+      title "🔗 招待リンク"
+      description "あなたの招待リンクです: {invite.url}"
+      color "#57F287"
+      timestamp now
+    }
+  }
 }
 
 # 📌 /recruit 募集作成（モーダル＋参加ボタン）
@@ -1740,7 +2007,12 @@ on modal recruit_form {
   }
   let state = {title: trim(recruit_title), schedule: trim(recruit_schedule), body: recruit_body, note: trim(recruit_note), capacity: capacity, creator_id: author.id, creator_name: author.display_name, closed: false, participants: [], participant_names: []}
   let sent = reply {
-    content "{recruit_text(state)}"
+    embed {
+      title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
+      description "{recruit_text(state)}"
+      color recruit_color(state)
+      timestamp now
+    }
     buttons {
       button recruit_join "参加する" style success persistent
       button recruit_leave "辞退する" style secondary persistent
@@ -1777,7 +2049,12 @@ on button recruit_join {
   dict_set(state, "participant_names", names)
   save_recruit(dict_get(state, "_message_id", message.id), state)
   update {
-    content "{recruit_text(state)}"
+    embed {
+      title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
+      description "{recruit_text(state)}"
+      color recruit_color(state)
+      timestamp now
+    }
     buttons {
       button recruit_join "参加する" style success persistent
       button recruit_leave "辞退する" style secondary persistent
@@ -1815,7 +2092,12 @@ on button recruit_leave {
   dict_set(state, "participant_names", kept_names)
   save_recruit(dict_get(state, "_message_id", message.id), state)
   update {
-    content "{recruit_text(state)}"
+    embed {
+      title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
+      description "{recruit_text(state)}"
+      color recruit_color(state)
+      timestamp now
+    }
     buttons {
       button recruit_join "参加する" style success persistent
       button recruit_leave "辞退する" style secondary persistent
@@ -1838,7 +2120,12 @@ on button recruit_toggle {
   dict_set(state, "closed", not dict_get(state, "closed", false))
   save_recruit(dict_get(state, "_message_id", message.id), state)
   update {
-    content "{recruit_text(state)}"
+    embed {
+      title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
+      description "{recruit_text(state)}"
+      color recruit_color(state)
+      timestamp now
+    }
     buttons {
       button recruit_join "参加する" style success persistent
       button recruit_leave "辞退する" style secondary persistent
@@ -1919,7 +2206,14 @@ command_group staff-roles {
       reply ephemeral "役職ロールは更新されませんでした。登録したい役職のロールを指定してください。"
     } else {
       guild_store.staff_roles = roles
-      reply ephemeral "役職ロールを登録しました。\n{join(updated, \"\\n\")}"
+      reply ephemeral {
+        embed {
+          title "👥 運営役職ロール"
+          description "役職ロールを登録しました。\n{join(updated, \"\\n\")}"
+          color "#57F287"
+          timestamp now
+        }
+      }
     }
   }
 
@@ -1943,7 +2237,14 @@ command_group staff-roles {
         }
       }
     }
-    reply ephemeral "👥 **運営役職ロール**\n{join(lines, \"\\n\")}"
+    reply ephemeral {
+      embed {
+        title "👥 運営役職ロール"
+        description "{join(lines, \"\\n\")}"
+        color "#5865F2"
+        timestamp now
+      }
+    }
   }
 
   command clear {
@@ -1977,7 +2278,14 @@ command_group owner {
     if site_base != "" {
       site_state = "設定済み"
     }
-    reply ephemeral "🛠️ 星燈の状態\n現在のサーバー: {guild.name}（メンバー {guild.member_count}人）\n許可サーバー: {allowed_count} 件（env override適用後）\nブラックリスト: {blacklisted_count} 件（env override適用後）\nサイト連携: {site_state} / heartbeat送信 {global_store.heartbeat_count} 回（失敗 {global_store.heartbeat_failures} 回）\n応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)}"
+    reply ephemeral {
+      embed {
+        title "🛠️ 星燈の状態"
+        description "現在のサーバー: {guild.name}（メンバー {guild.member_count}人）\n許可サーバー: {allowed_count} 件（env override適用後）\nブラックリスト: {blacklisted_count} 件（env override適用後）\nサイト連携: {site_state} / heartbeat送信 {global_store.heartbeat_count} 回（失敗 {global_store.heartbeat_failures} 回）\n応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)}"
+        color "#5865F2"
+        timestamp now
+      }
+    }
   }
 
   command allow-add {
@@ -2084,7 +2392,14 @@ command_group owner {
     description "許可リスト・ブラックリストの一覧を表示します"
     let allowed = join(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"), ", ")
     let blacklisted = join(env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS"), ", ")
-    reply ephemeral "🛠️ 許可サーバー（env override適用後）: {allowed}\nブラックリスト（env override適用後）: {blacklisted}\n現在のサーバー: {guild.name}（{guild.id}）"
+    reply ephemeral {
+      embed {
+        title "🛠️ 許可・ブラックリスト"
+        description "許可サーバー（env override適用後）: {allowed}\nブラックリスト（env override適用後）: {blacklisted}\n現在のサーバー: {guild.name}（{guild.id}）"
+        color "#5865F2"
+        timestamp now
+      }
+    }
   }
 }
 
@@ -2186,7 +2501,15 @@ schedule site_contact_poll {
         if item.wantsReply {
           wants = "希望する"
         }
-        send created "📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）\n<@{item.discordId}> さん\n呼び名：{item.displayName}\n分類：{item.category}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{item.createdAt}\n\n{item.body}"
+        send created {
+          content "<@{item.discordId}> さん"
+          embed {
+            title "📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）"
+            description "呼び名：{item.displayName}\n分類：{item.category}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{item.createdAt}\n\n{item.body}"
+            color "#5865F2"
+            timestamp now
+          }
+        }
         let writeback = http_post("{site_base}/api/integration/contacts/{item.id}/ticket", {bearer_env: "YANAGI_INTEGRATION_SECRET", json: {channelId: created.id}})
         if writeback.ok == false and writeback.status != 409 {
           log warn "星燈: チケット書き戻しに失敗しました（status {writeback.status}、受付番号 {item.number}）"
