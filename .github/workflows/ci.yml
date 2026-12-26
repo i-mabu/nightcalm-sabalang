@@ -100,6 +100,8 @@ jobs:
       # 💡 saba testが流さないイベントは個別検査で補う
       - name: Test thread parent name
         run: python scripts/test_thread_parent_name.py
+      - name: Test role update diff
+        run: python scripts/test_role_update_diff.py
 
   # 📌 既知の脆弱性がある依存で失敗させる
   audit:
