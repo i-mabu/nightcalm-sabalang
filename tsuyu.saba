@@ -79,6 +79,14 @@ on guild_join {
   }
 }
 
+# 💡 埋め込み上限に収める切り詰め（説明4096文字・フィールド値1024文字を超えないよう先に切ります）
+fn clip(text: string, max_len: number) {
+  if text == "" {
+    return "—"
+  }
+  return truncate_text(text, max_len)
+}
+
 # 📨 サイト通知ポーリング（application＝参加申請、contact＝お問い合わせ）
 # 💡 contactはDiscord IDの無い問い合わせだけが対象で、IDのあるものは星燈のチケット取り込みが担います
 # 💡 その振り分けはサイトAPI側の応答に含まれる前提で、ここでは種別ごとに取得して通知します
@@ -118,7 +126,18 @@ schedule site_poll {
       } else {
         for item in app_response.json.items {
           if item.id > guild_store.application_cursor {
-            send target "📮 新しい参加申請が届きました\n申請番号: {item.number}\n申請者: {item.displayName}\n概要: {item.summary}\n受付日時: {item.createdAt}"
+            send target {
+              embed {
+                title "📮 新しい参加申請が届きました"
+                description clip("概要: {item.summary}", 3500)
+                color "#5865F2"
+                field "申請番号" "{item.number}" inline
+                field "申請者" clip("{item.displayName}", 1000) inline
+                field "受付日時" "{item.createdAt}"
+                footer "月結 | 夜凪"
+                timestamp now
+              }
+            }
             guild_store.application_cursor = item.id
           }
         }
@@ -146,7 +165,18 @@ schedule site_poll {
           if item.id > guild_store.contact_cursor {
             # 💡 Discord IDのある問い合わせは星燈のチケットが通知を兼ねます
             if item.discordId == "" {
-              send target "📩 新しいお問い合わせが届きました\n問い合わせ番号: {item.number}\n送信者: {item.displayName}\n概要: {item.summary}\n受付日時: {item.createdAt}"
+              send target {
+                embed {
+                  title "📩 新しいお問い合わせが届きました"
+                  description clip("概要: {item.summary}", 3500)
+                  color "#E67E22"
+                  field "問い合わせ番号" "{item.number}" inline
+                  field "送信者" clip("{item.displayName}", 1000) inline
+                  field "受付日時" "{item.createdAt}"
+                  footer "月結 | 夜凪"
+                  timestamp now
+                }
+              }
             }
             guild_store.contact_cursor = item.id
           }
