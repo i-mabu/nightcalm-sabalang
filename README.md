@@ -74,7 +74,11 @@ target.
   (22 kinds), sticky messages, VC auto-creation, game config,
   blacklist, game points/logs/stats — plus event automation (join/
   leave notices, auto-roles, audit-style logs, sticky reposting,
-  empty-VC cleanup, posting points credited to the shared store)
+  empty-VC cleanup, posting points credited to the shared store).
+  The message-delete log shows an excerpt plus attachment details
+  (name, type, size, dimensions, duration), embed summaries,
+  stickers and reply/mention context, and re-attaches images,
+  videos and audio within limits (8 MB each, 16 MB total, max 4)
 - **Tsuyu**: no commands; site polling and heartbeat schedules
   (1-minute interval). The endpoint host is configured; no live connection has been made
 - **Kotonoha / Tsumugikoto**: 8 commands each — join/leave, `/say`

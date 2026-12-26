@@ -1,5 +1,6 @@
-# 📌 メッセージ削除ログの抜粋表示の回帰検査
-"""影縫のmessage_delete通知が長文を全文再投稿しないか確かめる。
+# 📌 メッセージ削除ログの抜粋・メディア表示の回帰検査
+"""影縫のmessage_delete通知が長文を全文再投稿せず、
+画像・動画・埋め込み・スタンプ等の内訳を出すか確かめる。
 
 使い方:
     python scripts/test_delete_log_excerpt.py
@@ -10,10 +11,13 @@ from __future__ import annotations
 import pathlib
 
 from sabalang.fake import (
+    FakeAttachment,
     FakeChannel,
     FakeDiscord,
     FakeGuild,
     FakeMember,
+    FakeMessage,
+    FakeSticker,
 )
 from sabalang.loader import load_program
 
@@ -29,8 +33,13 @@ def descriptions(result) -> list[str]:
     ]
 
 
+def attachment_names(result) -> list[str]:
+    """💡 再添付されたファイル名を集める。"""
+    return [item.get("filename", "") for item in result.attachments]
+
+
 def main() -> None:
-    """💡 偽Discordで長文と本文なしの削除を流し、通知本文を検査する。"""
+    """💡 偽Discordで各種削除を流し、通知本文と再添付を検査する。"""
     program = load_program(ROOT / "kagenui.saba")
     fake = FakeDiscord(program)
     try:
@@ -47,6 +56,15 @@ def main() -> None:
         author = FakeMember(
             id="100000000000000002", name="poster")
 
+        def delete(message: FakeMessage):
+            """💡 任意の内容で削除イベントを流す。"""
+            return fake.dispatch_event(
+                "message_delete",
+                {"message": message, "author": author,
+                 "member": author, "channel": channel,
+                 "guild": guild},
+                member=author, guild=guild)
+
         # 💡 長文は先頭500文字までの抜粋になり、末尾は載らない
         long_text = "あ" * 600 + "末尾の目印"
         result = fake.dispatch_message_delete(
@@ -61,8 +79,6 @@ def main() -> None:
             f"投稿者が分かりません: {text[:200]}")
         assert "<#200000000000000010>" in text, (
             f"チャンネルが分かりません: {text[:200]}")
-        assert "添付: 0件／埋め込み: 0件" in text, (
-            f"添付・埋め込み件数がありません: {text[:300]}")
         assert "メッセージID:" in text, (
             f"メッセージIDがありません: {text[:300]}")
 
@@ -76,6 +92,75 @@ def main() -> None:
             f"本文なし表示がありません: {text[:300]}")
         assert "<@100000000000000002>" in text, (
             f"投稿者が分かりません: {text[:200]}")
+
+        # 💡 画像・動画・音声・その他ファイルの詳細と再添付
+        media = FakeMessage(
+            content="メディア付き", author=author, channel=channel,
+            guild=guild, deleted=True,
+            attachments=[
+                FakeAttachment(
+                    filename="photo.png", size=1536000,
+                    content_type="image/png", width=800, height=600,
+                    description="テスト画像"),
+                FakeAttachment(
+                    filename="movie.mp4", size=5242880,
+                    content_type="video/mp4", width=1280, height=720,
+                    duration_seconds=12.5),
+                FakeAttachment(
+                    filename="voice.ogg", size=204800,
+                    content_type="audio/ogg", duration_seconds=3.0),
+                FakeAttachment(
+                    filename="data.zip", size=10240,
+                    content_type="application/zip"),
+                FakeAttachment(
+                    filename="huge.mp4", size=20_000_000,
+                    content_type="video/mp4"),
+            ])
+        result = delete(media)
+        found = descriptions(result)
+        assert len(found) == 1, f"削除ログが出ていません: {found}"
+        text = found[0]
+        for expected in (
+                "添付 5件:", "🖼️ 画像 photo.png", "1.5 MB",
+                "image/png", "800×600", "説明: テスト画像",
+                "🎬 動画 movie.mp4", "1280×720", "12.5秒",
+                "🎵 音声 voice.ogg", "📎 ファイル data.zip",
+                "再添付します"):
+            assert expected in text, (
+                f"「{expected}」がありません: {text[:600]}")
+        # 💡 上限内のメディアだけ再添付し、その他と巨大動画は除く
+        names = attachment_names(result)
+        assert names == ["photo.png", "movie.mp4", "voice.ogg"], (
+            f"再添付が想定と違います: {names}")
+
+        # 💡 埋め込み・スタンプ・返信元・メンション・リアクション
+        reference = FakeMessage(
+            content="元の投稿です", author=operator, channel=channel,
+            guild=guild, id="400000000000000099")
+        rich = FakeMessage(
+            content="", author=author, channel=channel, guild=guild,
+            deleted=True, reference=reference,
+            mentions=[operator], pinned=True,
+            embeds=[{
+                "title": "📣 募集",
+                "description": "募集の説明文です",
+                "url": "https://example.com/recruit",
+            }],
+            stickers=[FakeSticker(name="saba", format="png")],
+            reactions=[{"emoji": "👍", "count": 3}])
+        result = delete(rich)
+        found = descriptions(result)
+        assert len(found) == 1, f"削除ログが出ていません: {found}"
+        text = found[0]
+        for expected in (
+                "（本文なし）", "埋め込み 1件:", "📣 募集",
+                "募集の説明文です", "https://example.com/recruit",
+                "スタンプ 1件: saba（png）", "返信元:",
+                "元の投稿です", "メンション 1人:",
+                "👍×3", "ピン留め"):
+            assert expected in text, (
+                f"「{expected}」がありません: {text[:800]}")
+
         print("delete log excerpt ok")
     finally:
         fake.close()
