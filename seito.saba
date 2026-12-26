@@ -1,6 +1,6 @@
-# 📌 星燈（general）SabaLang版試作（v0.24.0追随）
-# 💡 nightcalm 5体のうち星燈19コマンドを近似実装した試作です
-# 💡 本番nightcalm・実Discord・トークン・実ギルドIDには一切触れません。秘密情報は書きません
+# 📌 星燈（general）SabaLang版（v0.31.0追随）
+# 💡 nightcalm 5体のうち星燈です（本番稼働中）
+# 💡 トークン・実ギルドIDは書かず環境変数で渡します。秘密情報は書きません
 # 💡 第15〜20段階へ追随済み: bot_permission、env許可リスト＋owner_env＋
 # 💡 bot_owner_only、共有store、allow_local経由の/ai、guild_leaveで許可外
 # 💡 サーバーから実際に退出、許可・ブラックリストはenv override、ゲーム履歴は
@@ -94,6 +94,8 @@ store guild {
   recruit_routes: dict default {}
   site_contact_cursor: number default -1
   site_contact_attempts: dict default {}
+  # 💡 未設定警告を毎分出さないための印です
+  site_poll_warned: boolean default false
 }
 
 # 💡 Bot全体: heartbeatの記録だけです。許可・ブラックリストはenv overrideで
@@ -101,6 +103,8 @@ store guild {
 store global {
   heartbeat_count: number default 0
   heartbeat_failures: number default 0
+  # 💡 未設定警告を毎分出さないための印です
+  heartbeat_warned: boolean default false
 }
 
 # 💡 履歴: ゲーム結果は共有履歴で影縫の/game-logs・/game-statsからも見えます
@@ -115,7 +119,7 @@ history invite_joins {
 
 on ready {
   let allowed_count = count(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"))
-  log "星燈（SabaLang試作）が起動しました（環境変数の許可サーバー {allowed_count} 件）"
+  log "星燈が起動しました（環境変数の許可サーバー {allowed_count} 件）"
 }
 
 # 💡 許可判定: env overrideで上書きされた許可リストにあり、
@@ -3522,15 +3526,24 @@ schedule heartbeat {
   global
   let site_base = env("YANAGI_API_BASE_URL")
   if site_base == "" {
-    log warn "星燈: YANAGI_API_BASE_URL未設定のためheartbeatは無効です"
+    if not global_store.heartbeat_warned {
+      global_store.heartbeat_warned = true
+      log warn "星燈: YANAGI_API_BASE_URL未設定のためheartbeatは無効です（この警告は1回だけ出します）"
+    }
     stop
+  }
+  if global_store.heartbeat_warned {
+    global_store.heartbeat_warned = false
   }
   try {
     let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "general"}})
     if response.ok {
       global_store.heartbeat_count += 1
+      let recovered = global_store.heartbeat_failures > 0
       global_store.heartbeat_failures = 0
-      log "星燈: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+      if recovered or global_store.heartbeat_count % 60 == 0 {
+        log "星燈: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+      }
     } else {
       global_store.heartbeat_failures += 1
       log warn "星燈: heartbeatに失敗しました（status {response.status}、連続{global_store.heartbeat_failures}回）"
@@ -3549,12 +3562,21 @@ schedule site_contact_poll {
   bot_permission manage_channels, manage_roles
   let site_base = env("YANAGI_API_BASE_URL")
   if site_base == "" {
-    log warn "星燈: YANAGI_API_BASE_URL未設定のためサイト問い合わせ取り込みは無効です"
+    if not guild_store.site_poll_warned {
+      guild_store.site_poll_warned = true
+      log warn "星燈: YANAGI_API_BASE_URL未設定のためサイト問い合わせ取り込みは無効です（この警告は1回だけ出します）"
+    }
     stop
   }
   if guild_store.ticket_category == "" {
-    log warn "星燈: チケット受付が未設定のためサイト問い合わせを取り込めません（/ticket panelで設定してください）"
+    if not guild_store.site_poll_warned {
+      guild_store.site_poll_warned = true
+      log warn "星燈: チケット受付が未設定のためサイト問い合わせを取り込めません（/ticket panelで設定してください）（この警告は1回だけ出します）"
+    }
     stop
+  }
+  if guild_store.site_poll_warned {
+    guild_store.site_poll_warned = false
   }
   try {
     let after = guild_store.site_contact_cursor

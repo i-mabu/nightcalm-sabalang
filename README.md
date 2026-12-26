@@ -1,19 +1,16 @@
-# 🌙 "nightcalm" prototype in SabaLang
+# 🌙 "nightcalm" in SabaLang
 
 [English](README.md) | [日本語](README.ja.md)
 
-A prototype that explores how far nightcalm — five bots: Seito
-（星燈）, Kagenui （影縫）, Tsuyu （月結）, Kotonoha （言ノ葉） and
-Tsumugikoto （紡言） — can be written in
-[SabaLang](https://github.com/i-mabu/sabalang) v0.24.0. It follows
-the stage 15–20 language features and the v0.20.1–v0.24.0
-live-connection audit fixes, frame generation and live-connection
-hardening (confirmed 2026-12-24).
+nightcalm — five bots: Seito （星燈）, Kagenui （影縫）, Tsuyu
+（月結）, Kotonoha （言ノ葉） and Tsumugikoto （紡言） — written in
+[SabaLang](https://github.com/i-mabu/sabalang) v0.31.0 and running
+in production for the Yanagi guild only. The pinned core version
+lives in `sabalang-version.txt` and `requirements.lock.txt`.
 
-**This is not a production replacement.** The production nightcalm
-has not been touched, and no live Discord connection has been made.
-No tokens are used, and no secrets or real guild IDs are written —
-only placeholders and environment-variable names (never values).
+No secrets or real guild IDs are written in code — only
+environment-variable names (never values). Bots leave guilds that
+are not allow-listed or are blacklisted.
 
 The Japanese README ([README.ja.md](README.ja.md)) carries the full
 detail, including per-bot coverage and the migration notes.
@@ -147,14 +144,29 @@ form, check with `--dry-run`, then import (existing values are
 skipped unless `--overwrite`; shared items need `--shared-store`).
 See [README.ja.md](README.ja.md) for details.
 
+## Following v0.31.0 (embed details and five-bot polish)
+
+- Core updated from v0.24.0 to v0.31.0. Kagenui's delete / edit /
+  bulk-delete logs now show embed fields (name and value excerpts),
+  footer, color, image/thumbnail presence, author and timestamp.
+  Long text and many items are truncated, and secret-looking URL
+  queries and webhook URLs are masked. Embed-only edits are logged
+  even when the message text is unchanged.
+- All five bots throttle heartbeat success logs (on recovery and
+  every 60th) and warn about missing configuration only once.
+  Startup logs and header comments no longer call this a prototype.
+- Kotonoha/Tsumugikoto `/guild-config set` replies now show the
+  read-aloud target channel, and Kagenui log colors are unified
+  per event kind.
+
 ## Verification
 
 CI (GitHub Actions) runs `saba check` on every `.saba` file and
-`saba test .` on push and PR, pinned to SabaLang core v0.24.0,
+`saba test .` on push and PR, pinned to SabaLang core v0.31.0,
 without connecting to real Discord.
 
-Verified against the fake-Discord environment with SabaLang v0.24.0
-(2026-12-24); this prototype has never connected to real Discord.
+Verified against the fake-Discord environment with SabaLang
+v0.31.0, and running in production (Yanagi guild).
 Cross-bot behavior was also checked with a shared in-memory store:
 leaving non-allow-listed guilds, env-override list changes, shared
 game history visibility, invite tracking, role panels, recruitment,

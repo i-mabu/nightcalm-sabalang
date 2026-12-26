@@ -1,4 +1,4 @@
-# 📌 月結（tsuyu）試作：サイト連携通知Bot（SabaLang v0.24.0追随）
+# 📌 月結（tsuyu）：サイト連携通知Bot（SabaLang v0.31.0追随）
 # 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
 # 💡 許可・ブラックリストはenv overrideで星燈の/ownerから初期リストも変更できます
 # 💡 コマンドは持たず、サイトAPIポーリング通知とheartbeatだけを行います
@@ -36,12 +36,16 @@ store guild {
   application_cursor: number default -1
   contact_cursor: number default -1
   poll_failures: number default 0
+  # 💡 未設定警告を毎分出さないための印です
+  poll_warned: boolean default false
 }
 
 # 💡 Bot全体のheartbeat記録（許可・ブラックリストはenv overrideで5体に効きます）
 store global {
   heartbeat_count: number default 0
   heartbeat_failures: number default 0
+  # 💡 未設定警告を毎分出さないための印です
+  heartbeat_warned: boolean default false
 }
 
 # 📌 起動ログ（未設定項目があれば無効である旨を案内します）
@@ -56,7 +60,7 @@ on ready {
   if notify_channel != "" {
     notify_state = "設定済み"
   }
-  log "月結が起動しました（試作）。サイト連携: {site_state} / 通知先: {notify_state}（シークレットはbearer_env経由）"
+  log "月結が起動しました。サイト連携: {site_state} / 通知先: {notify_state}（シークレットはbearer_env経由）"
 }
 
 # 💡 許可判定: env overrideで上書きされた許可リストにあり、
@@ -96,7 +100,10 @@ schedule site_poll {
   every 1 minutes
   let site_base = env("YANAGI_API_BASE_URL")
   if site_base == "" {
-    log warn "月結: YANAGI_API_BASE_URL未設定のためサイト通知は無効です"
+    if not guild_store.poll_warned {
+      guild_store.poll_warned = true
+      log warn "月結: YANAGI_API_BASE_URL未設定のためサイト通知は無効です（この警告は1回だけ出します）"
+    }
     stop
   }
   # 💡 通知先は環境変数を優先し、未設定時はguild storeの投入値を予備に使います
@@ -105,12 +112,21 @@ schedule site_poll {
     notify_channel_id = guild_store.notify_channel_id
   }
   if notify_channel_id == "" {
-    log warn "月結: 通知先チャンネル未設定のためサイト通知は無効です（NIGHTCALM_TSUYU_NOTIFY_CHANNEL_IDを設定してください）"
+    if not guild_store.poll_warned {
+      guild_store.poll_warned = true
+      log warn "月結: 通知先チャンネル未設定のためサイト通知は無効です（NIGHTCALM_TSUYU_NOTIFY_CHANNEL_IDを設定してください）（この警告は1回だけ出します）"
+    }
     stop
   }
   let target = find_channel(guild, notify_channel_id)
+  if target exists and guild_store.poll_warned {
+    guild_store.poll_warned = false
+  }
   if target == none {
-    log warn "月結: 通知先チャンネルが見つからないためサイト通知を送れません"
+    if not guild_store.poll_warned {
+      guild_store.poll_warned = true
+      log warn "月結: 通知先チャンネルが見つからないためサイト通知を送れません（この警告は1回だけ出します）"
+    }
     stop
   }
   try {
@@ -221,15 +237,24 @@ schedule heartbeat {
   global
   let site_base = env("YANAGI_API_BASE_URL")
   if site_base == "" {
-    log warn "月結: YANAGI_API_BASE_URL未設定のためheartbeatは無効です"
+    if not global_store.heartbeat_warned {
+      global_store.heartbeat_warned = true
+      log warn "月結: YANAGI_API_BASE_URL未設定のためheartbeatは無効です（この警告は1回だけ出します）"
+    }
     stop
+  }
+  if global_store.heartbeat_warned {
+    global_store.heartbeat_warned = false
   }
   try {
     let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "tsuyu"}})
     if response.ok {
       global_store.heartbeat_count += 1
+      let recovered = global_store.heartbeat_failures > 0
       global_store.heartbeat_failures = 0
-      log "月結: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+      if recovered or global_store.heartbeat_count % 60 == 0 {
+        log "月結: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+      }
     } else {
       global_store.heartbeat_failures += 1
       log warn "月結: heartbeatに失敗しました（status {response.status}、連続{global_store.heartbeat_failures}回）"

@@ -1,6 +1,6 @@
-# 📌 紡言（read_aloud_b）のSabaLang版試作（v0.24.0追随）
+# 📌 紡言（read_aloud_b）のSabaLang版（v0.31.0追随）
 # 💡 言ノ葉（read_aloud_a）と同じ機能の読み上げBot 2台のうちの1台で、差分はbot名・表示名だけです
-# 💡 本番nightcalmとは無関係の試作です。トークンや実ギルドIDは書かず、接続先は環境変数で渡します
+# 💡 本番nightcalmの紡言です。トークンや実ギルドIDは書かず、接続先は環境変数で渡します
 # 💡 読み上げには SABA_TTS_URL（VOICEVOX互換API）か SABA_TTS_COMMAND の設定が必要です
 # 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、許可・
 # 💡 ブラックリストはenv override、辞書はstore辞書型＋replace_dict、話者は
@@ -51,6 +51,8 @@ store member {
 store global {
   heartbeat_count: number default 0
   heartbeat_failures: number default 0
+  # 💡 未設定警告を毎分出さないための印です
+  heartbeat_warned: boolean default false
 }
 
 # 💡 サーバー設定と文字起こしの状態。transcribe_channelは投稿先チャンネルIDです
@@ -669,10 +671,14 @@ command_group guild-config {
       stop
     }
     let settings = guild_settings()
+    let channel_text = "未設定（VC参加者の発言を全チャンネルで読みます）"
+    if guild_store.ra_channel != "" {
+      channel_text = "<#{guild_store.ra_channel}> のみ"
+    }
     reply ephemeral {
       embed {
         title "サーバーの読み上げ設定を更新しました。"
-        description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+        description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}\n読み上げ対象チャンネル：{channel_text}"
         color "#57F287"
         timestamp now
       }
@@ -1128,15 +1134,24 @@ schedule heartbeat {
   global
   let site_base = env("YANAGI_API_BASE_URL")
   if site_base == "" {
-    log warn "紡言: YANAGI_API_BASE_URL未設定のためheartbeatは無効です"
+    if not global_store.heartbeat_warned {
+      global_store.heartbeat_warned = true
+      log warn "紡言: YANAGI_API_BASE_URL未設定のためheartbeatは無効です（この警告は1回だけ出します）"
+    }
     stop
+  }
+  if global_store.heartbeat_warned {
+    global_store.heartbeat_warned = false
   }
   try {
     let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "read_aloud_b"}})
     if response.ok {
       global_store.heartbeat_count += 1
+      let recovered = global_store.heartbeat_failures > 0
       global_store.heartbeat_failures = 0
-      log "紡言: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+      if recovered or global_store.heartbeat_count % 60 == 0 {
+        log "紡言: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+      }
     } else {
       global_store.heartbeat_failures += 1
       log warn "紡言: heartbeatに失敗しました（status {response.status}、連続{global_store.heartbeat_failures}回）"

@@ -1,5 +1,5 @@
-# 📌 影縫（backstage）試作：管理・裏方Bot（SabaLang v0.24.0追随）
-# 💡 本番nightcalm・実Discord・トークン・実ギルドIDには触れない試作です
+# 📌 影縫（backstage）：管理・裏方Bot（SabaLang v0.31.0追随）
+# 💡 本番nightcalmの影縫です。トークン・実ギルドIDは書かず環境変数で渡します
 # 💡 設定はguild storeへ保存し、イベント側で実際に参照します
 # 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
 # 💡 許可・ブラックリストはenv override、ゲーム履歴は共有履歴で星燈と共有し、
@@ -78,6 +78,8 @@ store member {
 store global {
   heartbeat_count: number default 0
   heartbeat_failures: number default 0
+  # 💡 未設定警告を毎分出さないための印です
+  heartbeat_warned: boolean default false
 }
 
 history shared game_logs {
@@ -260,14 +262,17 @@ fn log_color(kind: string) {
   if kind == "member_join" or kind == "invite_join" or kind == "voice_join" {
     return "#57F287"
   }
-  if kind == "member_leave" or kind == "message_delete" {
+  if kind == "member_leave" or kind == "message_delete" or kind == "blacklist_add" {
     return "#ED4245"
   }
-  if kind == "invite_leave" or kind == "voice_leave" or kind == "message_edit" or kind == "role_update" {
+  if kind == "invite_leave" or kind == "voice_leave" or kind == "voice_move" or kind == "message_edit" or kind == "role_update" {
     return "#E67E22"
   }
   if kind == "autorole_refused" {
     return "#FEE75C"
+  }
+  if kind == "blacklist_remove" or kind == "sticky_set" or kind == "sticky_remove" {
+    return "#57F287"
   }
   return "#5865F2"
 }
@@ -373,7 +378,30 @@ fn attachment_summary(msg: message) {
   return join(lines, "\n")
 }
 
-# 💡 埋め込みの一覧表示です（題名・説明・リンクの要点だけを出します）
+# 💡 URLに秘匿らしいクエリがあれば、クエリ部分を伏せて表示します
+# 💡 Webhook URLはそのものが秘密のため、全体を伏せます
+fn mask_url(link: string) {
+  if link == "" {
+    return ""
+  }
+  let lowered = lower(link)
+  if index_of(lowered, "discord.com/api/webhooks/") >= 0 or index_of(lowered, "discordapp.com/api/webhooks/") >= 0 {
+    return "（Webhook URLのため省略）"
+  }
+  for key in ["token=", "secret=", "password=", "passwd=", "api_key=", "apikey=", "access_key=", "auth=", "signature=", "sig="] {
+    if index_of(lowered, key) >= 0 {
+      let query_at = index_of(link, "?")
+      if query_at >= 0 {
+        return "{substring(link, 0, query_at)}?…（秘匿のため省略）"
+      }
+      return "（秘匿のため省略）"
+    }
+  }
+  return link
+}
+
+# 💡 埋め込みの一覧表示です（フィールド・フッター・色・画像の有無・
+# 💡 著者・時刻まで出し、長文と多数項目は切り詰めます）
 fn embed_summary(msg: message) {
   if msg.embed_count == 0 {
     return ""
@@ -385,18 +413,76 @@ fn embed_summary(msg: message) {
       shown += 1
       let emb_title = truncate_text(dict_get(emb, "title", ""), 120)
       let emb_body = truncate_text(dict_get(emb, "description", ""), 300)
-      let emb_url = truncate_text(dict_get(emb, "url", ""), 200)
-      if emb_title == "" and emb_body == "" and emb_url == "" {
+      let emb_url = truncate_text(mask_url(dict_get(emb, "url", "")), 200)
+      let emb_color = dict_get(emb, "color", "")
+      let emb_footer = truncate_text(dict_get(emb, "footer", ""), 200)
+      let emb_author = truncate_text(dict_get(emb, "author", ""), 100)
+      let emb_timestamp = dict_get(emb, "timestamp", "")
+      let emb_fields = dict_get(emb, "fields", [])
+      let emb_field_count = dict_get(emb, "field_count", 0)
+      let has_image = dict_get(emb, "image", "") != ""
+      let has_thumbnail = dict_get(emb, "thumbnail", "") != ""
+      let has_video = dict_get(emb, "video", "") != ""
+      if emb_title == "" and emb_body == "" and emb_url == "" and emb_field_count == 0 and emb_footer == "" and emb_author == "" and has_image == false and has_thumbnail == false {
         append(lines, "・{shown}. （題名・説明なし）")
       } else {
         if emb_title != "" {
           append(lines, "・{shown}. {emb_title}")
+        } else {
+          append(lines, "・{shown}. （題名なし）")
         }
         if emb_body != "" {
           append(lines, "　{emb_body}")
         }
         if emb_url != "" {
           append(lines, "　{emb_url}")
+        }
+        if emb_field_count > 0 {
+          append(lines, "　フィールド {emb_field_count}件:")
+          let field_shown = 0
+          for item in emb_fields {
+            if field_shown < 5 {
+              field_shown += 1
+              let field_name = truncate_text(dict_get(item, "name", ""), 60)
+              let field_value = truncate_text(dict_get(item, "value", ""), 160)
+              append(lines, "　・{field_name}: {field_value}")
+            }
+          }
+          if emb_field_count > field_shown {
+            let field_rest = emb_field_count - field_shown
+            append(lines, "　・…ほか{field_rest}件")
+          }
+        }
+        let meta = []
+        if emb_color != "" {
+          append(meta, "色 {emb_color}")
+        }
+        if emb_author != "" {
+          append(meta, "著者 {emb_author}")
+        }
+        if emb_timestamp != "" {
+          append(meta, "時刻 {emb_timestamp}")
+        }
+        if has_image {
+          let image_w = dict_get(emb, "image_width", 0)
+          let image_h = dict_get(emb, "image_height", 0)
+          if image_w > 0 and image_h > 0 {
+            append(meta, "画像あり（{image_w}×{image_h}）")
+          } else {
+            append(meta, "画像あり")
+          }
+        }
+        if has_thumbnail {
+          append(meta, "サムネイルあり")
+        }
+        if has_video {
+          append(meta, "動画あり")
+        }
+        if count(meta) > 0 {
+          append(lines, "　{join(meta, \"／\")}")
+        }
+        if emb_footer != "" {
+          append(lines, "　フッター: {emb_footer}")
         }
       }
     }
@@ -679,7 +765,7 @@ fn repost_sticky(target_channel: channel) {
 # 📌 起動ログ
 on ready {
   let allowed_count = count(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"))
-  log "影縫が起動しました（試作、環境変数の許可サーバー {allowed_count} 件）"
+  log "影縫が起動しました（環境変数の許可サーバー {allowed_count} 件）"
 }
 
 # 💡 許可判定: env overrideで上書きされた許可リストにあり、
@@ -838,8 +924,14 @@ on message {
 # 📝 メッセージ編集ログ（長文でも前後どちらも見えるよう各1200文字で切ります）
 # 💡 添付・埋め込み・スタンプがある場合は、その内訳も付けます
 on message_edit {
-  if before.content != after.content and not after.author.bot {
-    let lines = ["✏️ メッセージ編集: {after.author.mention}（{after.author.name}）", "チャンネル: {channel.mention}", "メッセージID: {after.id}", "変更前: {truncate_text(before.content, 1200)}", "変更後: {truncate_text(after.content, 1200)}"]
+  if not after.author.bot and (before.content != after.content or before.embed_count != after.embed_count or before.attachment_count != after.attachment_count) {
+    let lines = ["✏️ メッセージ編集: {after.author.mention}（{after.author.name}）", "チャンネル: {channel.mention}", "メッセージID: {after.id}"]
+    if before.content != after.content {
+      append(lines, "変更前: {truncate_text(before.content, 1200)}")
+      append(lines, "変更後: {truncate_text(after.content, 1200)}")
+    } else {
+      append(lines, "本文は変わっていません（埋め込み・添付の変更です）")
+    }
     let attachments = attachment_summary(after)
     if attachments != "" {
       append(lines, attachments)
@@ -901,13 +993,21 @@ on message_delete {
 on message_bulk_delete {
   let attachment_total = 0
   let embed_total = 0
+  let embed_field_total = 0
+  let embed_image_total = 0
   let sticker_total = 0
   for msg in messages {
     attachment_total += msg.attachment_count
     embed_total += msg.embed_count
     sticker_total += msg.sticker_count
+    for emb in msg.embeds {
+      embed_field_total += dict_get(emb, "field_count", 0)
+      if dict_get(emb, "image", "") != "" or dict_get(emb, "thumbnail", "") != "" {
+        embed_image_total += 1
+      }
+    }
   }
-  send_log("message_delete", "🗑️ メッセージ一括削除: {channel.mention} で {message_count} 件\n添付: {attachment_total}件／埋め込み: {embed_total}件／スタンプ: {sticker_total}件")
+  send_log("message_delete", "🗑️ メッセージ一括削除: {channel.mention} で {message_count} 件\n添付: {attachment_total}件／埋め込み: {embed_total}件（フィールド {embed_field_total}件・画像／サムネイル {embed_image_total}件）／スタンプ: {sticker_total}件")
 }
 
 # 🎙️ VC入退室ログと一時VC自動作成
@@ -1754,15 +1854,24 @@ schedule heartbeat {
   global
   let site_base = env("YANAGI_API_BASE_URL")
   if site_base == "" {
-    log warn "影縫: YANAGI_API_BASE_URL未設定のためheartbeatは無効です"
+    if not global_store.heartbeat_warned {
+      global_store.heartbeat_warned = true
+      log warn "影縫: YANAGI_API_BASE_URL未設定のためheartbeatは無効です（この警告は1回だけ出します）"
+    }
     stop
+  }
+  if global_store.heartbeat_warned {
+    global_store.heartbeat_warned = false
   }
   try {
     let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "backstage"}})
     if response.ok {
       global_store.heartbeat_count += 1
+      let recovered = global_store.heartbeat_failures > 0
       global_store.heartbeat_failures = 0
-      log "影縫: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+      if recovered or global_store.heartbeat_count % 60 == 0 {
+        log "影縫: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+      }
     } else {
       global_store.heartbeat_failures += 1
       log warn "影縫: heartbeatに失敗しました（status {response.status}、連続{global_store.heartbeat_failures}回）"

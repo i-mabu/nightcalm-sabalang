@@ -183,6 +183,72 @@ def main() -> None:
         assert "再添付します" in found[0], (
             f"再添付の案内がありません: {found[0][:600]}")
 
+        # 💡 埋め込み詳細（フィールド・フッター・色・画像・著者・時刻）
+        detail = FakeMessage(
+            content="", author=author, channel=channel, guild=guild,
+            deleted=True,
+            embeds=[{
+                "title": "詳細つき",
+                "description": "説明です",
+                "url": "https://example.com/page?token=secret-value",
+                "color": 0x5865F2,
+                "timestamp": "2026-12-27T01:00:00+00:00",
+                "footer": "フッター文",
+                "author": "著者名",
+                "thumbnail": "https://example.com/thumb.png",
+                "image": "https://example.com/image.png",
+                "image_width": 640, "image_height": 480,
+                "fields": [
+                    {"name": "項目1", "value": "値1", "inline": True},
+                    {"name": "項目2", "value": "値2"},
+                ],
+            }])
+        result = delete(detail)
+        found = descriptions(result)
+        assert len(found) == 1, f"削除ログが出ていません: {found}"
+        text = found[0]
+        for expected in (
+                "詳細つき", "フィールド 2件:", "項目1: 値1",
+                "項目2: 値2", "色 #5865F2", "著者 著者名",
+                "時刻 2026-12-27T01:00:00+00:00",
+                "画像あり（640×480）", "サムネイルあり",
+                "フッター: フッター文",
+                "https://example.com/page?…（秘匿のため省略）"):
+            assert expected in text, (
+                f"「{expected}」がありません: {text[:900]}")
+        assert "secret-value" not in text, (
+            f"秘匿クエリがそのまま出ています: {text[:900]}")
+        assert "example.com/image.png" not in text, (
+            "画像URLは有無だけを出す想定です")
+
+        # 💡 本文が同じでも埋め込みだけの編集は記録する
+        fake.run_command(
+            "logs set",
+            {"event": "message_edit", "channel": log_channel},
+            member=operator, guild=guild)
+        before_msg = FakeMessage(
+            content="同じ本文", author=author, channel=channel,
+            guild=guild)
+        after_msg = FakeMessage(
+            content="同じ本文", author=author, channel=channel,
+            guild=guild,
+            embeds=[{"title": "後から付いた埋め込み",
+                     "footer": "編集フッター"}])
+        result = fake.dispatch_event(
+            "message_edit",
+            {"message": after_msg, "before": before_msg,
+             "after": after_msg, "author": author, "member": author,
+             "channel": channel, "guild": guild},
+            member=author, guild=guild)
+        found = descriptions(result)
+        assert len(found) == 1, f"編集ログが出ていません: {found}"
+        text = found[0]
+        for expected in ("本文は変わっていません",
+                         "後から付いた埋め込み",
+                         "フッター: 編集フッター"):
+            assert expected in text, (
+                f"「{expected}」がありません: {text[:900]}")
+
         print("delete log excerpt ok")
     finally:
         fake.close()
