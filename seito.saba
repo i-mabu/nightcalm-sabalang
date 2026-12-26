@@ -149,32 +149,33 @@ fn list_contains(values: list, target: string) {
   return false
 }
 
-# 💡 登録済み運営役職ロール名の一覧（未登録分は除きます）
+# 💡 登録済み運営役職ロールを本人が持つか（同名ロールの漏れを避けるため、
+# 💡 ロール名ではなく登録ロールIDで引いたロール自体で判定します。
 # 💡 登録は共有storeのstaff_roles（役職名→ロールID）で、影縫・言ノ葉・
-# 💡 紡言の運営判定にも同じ登録が効きます
-fn staff_role_names() {
-  let names = []
-  for role_id in values(guild_store.staff_roles) {
-    if role_id != "" {
-      let role = find_role(guild, role_id)
-      if role exists {
-        append(names, role.name)
-      }
-    }
+# 💡 紡言の運営判定にも同じ登録が効きます。引けない登録は無視します）
+fn has_registered_role(key: string) {
+  let role_id = dict_get(guild_store.staff_roles, key, "")
+  if role_id == "" {
+    return false
   }
-  return names
+  let role = find_role(guild, role_id)
+  if role exists {
+    return author.has_role(role)
+  }
+  return false
 }
 
-# 💡 日常対応（夜衛以上相当）: サーバー管理権限か、登録済み運営役職のいずれか
+# 💡 日常対応（夜衛以上相当）: サーバー管理権限か、既知の運営役職のいずれか
 fn is_staff() {
   if has_permission(author, "manage_guild") {
     return true
   }
-  let names = staff_role_names()
-  if count(names) == 0 {
-    return false
+  for key in ["yaei", "yaji", "yoimori", "tsukiji", "kinji", "tsukishu"] {
+    if has_registered_role(key) {
+      return true
+    }
   }
-  return has_any_role(author, names)
+  return false
 }
 
 # 💡 設定変更（近侍・月主相当）: サーバー管理権限か、近侍・月主ロール
@@ -182,20 +183,12 @@ fn is_admin_staff() {
   if has_permission(author, "manage_guild") {
     return true
   }
-  let names = []
   for key in ["tsukishu", "kinji"] {
-    let role_id = dict_get(guild_store.staff_roles, key, "")
-    if role_id != "" {
-      let role = find_role(guild, role_id)
-      if role exists {
-        append(names, role.name)
-      }
+    if has_registered_role(key) {
+      return true
     }
   }
-  if count(names) == 0 {
-    return false
-  }
-  return has_any_role(author, names)
+  return false
 }
 
 # 💡 運営ランク: 夜衛1・夜司2・宵守/月司3・近侍/月主4。サーバー管理権限は4相当
@@ -205,12 +198,8 @@ fn staff_rank() {
   }
   let rank = 0
   for key, value in {yaei: 1, yaji: 2, yoimori: 3, tsukiji: 3, kinji: 4, tsukishu: 4} {
-    let role_id = dict_get(guild_store.staff_roles, key, "")
-    if role_id != "" {
-      let role = find_role(guild, role_id)
-      if role exists and has_any_role(author, [role.name]) and value > rank {
-        rank = value
-      }
+    if has_registered_role(key) and value > rank {
+      rank = value
     }
   }
   return rank
@@ -273,18 +262,14 @@ fn save_panel(message_id: string, state: dict) {
 }
 
 # 💡 ロールパネルの状態を引きます。セッションに無ければ辞書から復元します。
-# 💡 メッセージIDで引けず保持が1件だけの場合は、その1件を使います
+# 💡 メッセージIDで引けなければ空を返し、呼び出し側のエラー案内へ倒します
+# 💡 （保持1件を無条件に使うと、古いパネルが別件を操作してしまいます）
 fn load_panel(message_id: string) {
   prune_old_states()
   if session_exists("role_panel:" + message_id) {
     return session_get("role_panel:" + message_id, {})
   }
   let state = dict_get(guild_store.role_panels, message_id, {})
-  if count(state) == 0 and count(guild_store.role_panels) == 1 {
-    for panel_id, panel_state in guild_store.role_panels {
-      state = panel_state
-    }
-  }
   if count(state) > 0 {
     session_set("role_panel:" + message_id, state, {ttl_seconds: 2592000})
   }
@@ -303,7 +288,8 @@ fn save_recruit(message_id: string, state: dict) {
 }
 
 # 💡 募集の状態を引きます。セッションに無ければ辞書から復元します。
-# 💡 メッセージIDで引けず保持が1件だけの場合は、その1件を使います。
+# 💡 メッセージIDで引けなければ空を返し、呼び出し側のエラー案内へ倒します
+# 💡 （保持1件を無条件に使うと、古い募集ボタンが別件を操作してしまいます）。
 # 💡 保存先IDはstateの_message_idに入れて返します
 fn load_recruit(message_id: string) {
   prune_old_states()
@@ -313,16 +299,9 @@ fn load_recruit(message_id: string) {
     return state
   }
   let state = dict_get(guild_store.recruits, message_id, {})
-  let found_id = message_id
-  if count(state) == 0 and count(guild_store.recruits) == 1 {
-    for recruit_id, recruit_state in guild_store.recruits {
-      state = recruit_state
-      found_id = recruit_id
-    }
-  }
   if count(state) > 0 {
-    session_set("recruit:" + found_id, state, {ttl_seconds: 604800})
-    dict_set(state, "_message_id", found_id)
+    session_set("recruit:" + message_id, state, {ttl_seconds: 604800})
+    dict_set(state, "_message_id", message_id)
   }
   return state
 }
@@ -971,13 +950,28 @@ on button ticket_open {
   let tickets = guild_store.ticket_channels
   tickets[created.id] = {owner_id: author.id, owner_name: author.display_name, opened_at: now_text()}
   guild_store.ticket_channels = tickets
-  send created {
-    content "{author.mention} さん、チケットを開きました。"
-    embed {
-      title "🎫 チケット受付"
-      description "相談内容を書いてください。閉じるときは /ticket close を実行してください。"
-      color "#57F287"
-      timestamp now
+  # 💡 担当ロールへ通知します（ロールメンションは既定で無効のため、
+  # 💡 allow_mentionで担当ロールだけを許可します）
+  if staff_role exists {
+    send created {
+      content "{author.mention} さん、チケットを開きました。（担当: <@&{staff_role.id}>）"
+      allow_mention staff_role
+      embed {
+        title "🎫 チケット受付"
+        description "相談内容を書いてください。閉じるときは /ticket close を実行してください。"
+        color "#57F287"
+        timestamp now
+      }
+    }
+  } else {
+    send created {
+      content "{author.mention} さん、チケットを開きました。"
+      embed {
+        title "🎫 チケット受付"
+        description "相談内容を書いてください。閉じるときは /ticket close を実行してください。"
+        color "#57F287"
+        timestamp now
+      }
     }
   }
   reply ephemeral "チケット {created.mention} を開きました。"
@@ -1096,7 +1090,17 @@ command_group tsukigakure {
       stop
     }
     let created = make_channel("月隠れVC-{member.display_name}", "voice", guild_store.tsuki_category, "")
+    let everyone = find_role(guild, guild.id)
+    if everyone exists {
+      set_channel_overwrite created everyone deny connect reason "月隠れ専用VCの非公開化"
+    }
     set_channel_overwrite created member allow connect, speak reason "相談者の接続許可"
+    if guild_store.tsuki_staff_role != "" {
+      let staff_role = find_role(guild, guild_store.tsuki_staff_role)
+      if staff_role exists {
+        set_channel_overwrite created staff_role allow connect, speak reason "月隠れ担当の接続許可"
+      }
+    }
     set_channel_overwrite created block deny connect reason "指定相手の接続拒否"
     reply ephemeral "専用VC「{created.name}」を作成しました。（{block.display_name} さんは接続できません）"
   }
@@ -1133,6 +1137,18 @@ on button tsuki_open {
     }
   }
   reply ephemeral "月隠れ相談の部屋 {created.mention} を開きました。"
+}
+
+# 💡 手動で削除されたチケット・月隠れ相談の部屋は、記録が残ると
+# 💡 「すでに開いている」判定などに残り続けるため、記録から除去します
+# 💡 （月隠れ部屋の記録も同じticket_channelsにkind付きで入っています）
+on channel_delete {
+  if dict_has(guild_store.ticket_channels, channel.id) {
+    let tickets = guild_store.ticket_channels
+    dict_remove(tickets, channel.id)
+    guild_store.ticket_channels = tickets
+    log "削除されたチケット／月隠れ相談の記録を除去しました（{channel.name}）"
+  }
 }
 
 # 📌 /game ミニゲーム（ボタンで遊ぶ近似実装）
@@ -1560,13 +1576,13 @@ fn play_highlow(high: boolean) {
   let next = random_int(1, 13)
   member_store.hl_current = 0
   if next == current {
-    let total = award_points("highlow", -5, false)
+    let total = award_points("highlow", 0, false)
     reply ephemeral "🎯 HIGH & LOW: {current} → {next}。同じ数字で引き分けです。 ±0pt（残高 {total}pt）"
   } else { if (high and next > current) or (not high and next < current) {
     total = award_points("highlow", 20, true)
     reply ephemeral "🎯 HIGH & LOW: {current} → {next}。当たりました！ +20pt（残高 {total}pt）"
   } else {
-    total = award_points("highlow", 0, false)
+    total = award_points("highlow", -5, false)
     reply ephemeral "🎯 HIGH & LOW: {current} → {next}。外れました。 -5pt（残高 {total}pt）"
   } }
 }
@@ -1725,7 +1741,7 @@ command ai {
       followup ephemeral {
         embed {
           title "🤖 ローカルAI"
-          description "{answer}"
+          description truncate_text(answer, 3500)
           color "#5865F2"
           timestamp now
         }
@@ -1745,7 +1761,7 @@ command ai {
     followup ephemeral {
       embed {
         title "🤖 ローカルAI"
-        description "ローカルAIは現在保留中です。接続できませんでした。llamaが起動しているか確認してください。（{error.message}）"
+        description truncate_text("ローカルAIは現在保留中です。接続できませんでした。llamaが起動しているか確認してください。（{error.message}）", 3500)
         color "#ED4245"
         timestamp now
       }
@@ -2395,7 +2411,7 @@ command_group owner {
     reply ephemeral {
       embed {
         title "🛠️ 許可・ブラックリスト"
-        description "許可サーバー（env override適用後）: {allowed}\nブラックリスト（env override適用後）: {blacklisted}\n現在のサーバー: {guild.name}（{guild.id}）"
+        description truncate_text("許可サーバー（env override適用後）: {allowed}\nブラックリスト（env override適用後）: {blacklisted}\n現在のサーバー: {guild.name}（{guild.id}）", 3500)
         color "#5865F2"
         timestamp now
       }
@@ -2491,23 +2507,36 @@ schedule site_contact_poll {
         if contact_member exists {
           set_channel_overwrite created contact_member allow view_channel, send_messages reason "問い合わせ本人の閲覧許可"
         }
-        if guild_store.ticket_staff_role != "" {
-          let staff_role = find_role(guild, guild_store.ticket_staff_role)
-          if staff_role exists {
-            set_channel_overwrite created staff_role allow view_channel, send_messages reason "チケット運営の閲覧許可"
-          }
+        let staff_role = find_role(guild, guild_store.ticket_staff_role)
+        if staff_role exists {
+          set_channel_overwrite created staff_role allow view_channel, send_messages reason "チケット運営の閲覧許可"
         }
         let wants = "希望しない"
         if item.wantsReply {
           wants = "希望する"
         }
-        send created {
-          content "<@{item.discordId}> さん"
-          embed {
-            title "📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）"
-            description "呼び名：{item.displayName}\n分類：{item.category}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{item.createdAt}\n\n{item.body}"
-            color "#5865F2"
-            timestamp now
+        # 💡 担当ロールへ通知します（ロールメンションは既定で無効のため、
+        # 💡 allow_mentionで担当ロールだけを許可します。未設定時は従来どおり）
+        if staff_role exists {
+          send created {
+            content "<@{item.discordId}> さん（担当: <@&{staff_role.id}>）"
+            allow_mention staff_role
+            embed {
+              title truncate_text("📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）", 200)
+              description "呼び名：{item.displayName}\n分類：{item.category}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{item.createdAt}\n\n{truncate_text(item.body, 3500)}"
+              color "#5865F2"
+              timestamp now
+            }
+          }
+        } else {
+          send created {
+            content "<@{item.discordId}> さん"
+            embed {
+              title truncate_text("📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）", 200)
+              description "呼び名：{item.displayName}\n分類：{item.category}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{item.createdAt}\n\n{truncate_text(item.body, 3500)}"
+              color "#5865F2"
+              timestamp now
+            }
           }
         }
         let writeback = http_post("{site_base}/api/integration/contacts/{item.id}/ticket", {bearer_env: "YANAGI_INTEGRATION_SECRET", json: {channelId: created.id}})

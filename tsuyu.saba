@@ -131,9 +131,9 @@ schedule site_poll {
                 title "📮 新しい参加申請が届きました"
                 description clip("概要: {item.summary}", 3500)
                 color "#5865F2"
-                field "申請番号" "{item.number}" inline
+                field "申請番号" truncate_text("{item.number}", 1000) inline
                 field "申請者" clip("{item.displayName}", 1000) inline
-                field "受付日時" "{item.createdAt}"
+                field "受付日時" truncate_text("{item.createdAt}", 1000)
                 footer "月結 | 夜凪"
                 timestamp now
               }
@@ -170,9 +170,9 @@ schedule site_poll {
                   title "📩 新しいお問い合わせが届きました"
                   description clip("概要: {item.summary}", 3500)
                   color "#E67E22"
-                  field "問い合わせ番号" "{item.number}" inline
+                  field "問い合わせ番号" truncate_text("{item.number}", 1000) inline
                   field "送信者" clip("{item.displayName}", 1000) inline
-                  field "受付日時" "{item.createdAt}"
+                  field "受付日時" truncate_text("{item.createdAt}", 1000)
                   footer "月結 | 夜凪"
                   timestamp now
                 }
