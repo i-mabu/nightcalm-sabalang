@@ -334,7 +334,7 @@ fn attachment_kind(att: attachment) {
 
 # 💡 添付1件の詳細行です（名前・形式・大きさ・解像度・長さ・説明）
 fn attachment_line(att: attachment) {
-  let name = truncate_text(att.filename, 80)
+  let name = truncate_text(mask_secrets(att.filename), 80)
   let size = format_bytes(att.size)
   let line = "・{attachment_kind(att)} {name}（{size}"
   if att.content_type != "" {
@@ -352,7 +352,7 @@ fn attachment_line(att: attachment) {
   }
   line = "{line}）"
   if att.description != "" {
-    let note = truncate_text(att.description, 120)
+    let note = truncate_text(mask_secrets(att.description), 120)
     line = "{line} 説明: {note}"
   }
   return line
@@ -400,6 +400,182 @@ fn mask_url(link: string) {
   return link
 }
 
+# 🔐 抜粋中の秘匿らしい文字列を伏せます（通常文はそのまま残します）
+# 💡 Webhook URL・Botトークン・JWT・既知のAPIキー接頭辞・
+# 💡 token=等の代入・Bearer等の直後・長く混在した英数字列が対象です
+fn secret_char_kind(ch: string) {
+  if index_of("0123456789", ch) >= 0 {
+    return "digit"
+  }
+  if index_of("abcdefghijklmnopqrstuvwxyz", ch) >= 0 {
+    return "lower"
+  }
+  if index_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ", ch) >= 0 {
+    return "upper"
+  }
+  return "other"
+}
+
+# 🔐 文字列が英数字と記号だけのトークンらしい形か調べます
+fn token_charset_only(word: string) {
+  let i = 0
+  while i < word.length {
+    let ch = substring(word, i, i + 1)
+    if secret_char_kind(ch) == "other" and index_of("-._~+/=", ch) < 0 {
+      return false
+    }
+    i += 1
+  }
+  return true
+}
+
+# 🔐 長く、数字・大文字・小文字が混ざる英数字列か調べます
+# 💡 通常の英単語・日本語・短いID・URLのホスト名は対象にしません
+fn looks_like_long_secret(word: string) {
+  if word.length < 32 or not token_charset_only(word) {
+    return false
+  }
+  let has_digit = false
+  let has_lower = false
+  let has_upper = false
+  let i = 0
+  while i < word.length {
+    let kind = secret_char_kind(substring(word, i, i + 1))
+    if kind == "digit" {
+      has_digit = true
+    }
+    if kind == "lower" {
+      has_lower = true
+    }
+    if kind == "upper" {
+      has_upper = true
+    }
+    i += 1
+  }
+  if not (has_digit and has_lower and has_upper) {
+    return false
+  }
+  if word.length >= 40 {
+    return true
+  }
+  return index_of(word, "_") >= 0 or index_of(word, "-") >= 0 or index_of(word, "+") >= 0 or index_of(word, "/") >= 0
+}
+
+# 🔐 秘匿の見出し語か調べます（直後の値を伏せる判定に使います）
+fn is_secret_label(word: string) {
+  let label_text = lower(word)
+  label_text = replace(label_text, ":", "")
+  label_text = replace(label_text, "=", "")
+  label_text = replace(label_text, "-", "_")
+  for known in ["token", "access_token", "refresh_token", "bot_token", "api_key", "apikey", "secret", "client_secret", "password", "passwd", "private_key", "authorization", "bearer", "webhook", "credential", "credentials"] {
+    if label_text == known {
+      return true
+    }
+  }
+  return false
+}
+
+# 🔐 単語1件を調べ、秘匿らしい場合だけ伏せた形を返します
+fn mask_secret_word(word: string, after_label: boolean) {
+  let lowered = lower(word)
+  if index_of(lowered, "api/webhooks/") >= 0 and index_of(lowered, "discord") >= 0 {
+    return "（Webhook URLのため省略）"
+  }
+  if starts_with(lowered, "mfa.") and word.length >= 60 {
+    return "（秘匿のため省略）"
+  }
+  for prefix in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-", "sk_live_", "rk_live_", "pk_live_"] {
+    if starts_with(lowered, prefix) and word.length >= 16 {
+      return "（秘匿のため省略）"
+    }
+  }
+  if starts_with(lowered, "sk-") and word.length >= 20 {
+    return "（秘匿のため省略）"
+  }
+  if starts_with(word, "AKIA") and word.length == 20 {
+    return "（秘匿のため省略）"
+  }
+  if starts_with(word, "AIza") and word.length >= 30 {
+    return "（秘匿のため省略）"
+  }
+  let parts = split(word, ".")
+  if count(parts) == 3 and token_charset_only(word) {
+    let first_len = parts[0].length
+    let second_len = parts[1].length
+    let third_len = parts[2].length
+    if starts_with(parts[0], "eyJ") and first_len >= 10 and second_len >= 10 and third_len >= 10 {
+      return "（秘匿のため省略）"
+    }
+    if first_len >= 20 and second_len >= 5 and third_len >= 20 {
+      return "（秘匿のため省略）"
+    }
+  }
+  let eq_at = index_of(word, "=")
+  if eq_at > 0 and word.length - eq_at - 1 >= 4 {
+    let key = lower(substring(word, 0, eq_at))
+    for known in ["token", "secret", "password", "passwd", "api_key", "apikey", "access_key", "private_key", "client_secret", "auth", "signature", "sig"] {
+      if index_of(key, known) >= 0 {
+        if index_of(word, "://") >= 0 {
+          let query_at = index_of(word, "?")
+          if query_at >= 0 {
+            return "{substring(word, 0, query_at)}?…（秘匿のため省略）"
+          }
+        }
+        return "{substring(word, 0, eq_at + 1)}（秘匿のため省略）"
+      }
+    }
+  }
+  if index_of(word, "://") >= 0 {
+    let masked = word
+    for segment in split(word, "/") {
+      if looks_like_long_secret(segment) {
+        masked = replace(masked, segment, "（秘匿のため省略）")
+      }
+    }
+    return masked
+  }
+  if after_label and word.length >= 8 and token_charset_only(word) {
+    return "（秘匿のため省略）"
+  }
+  if looks_like_long_secret(word) {
+    return "（秘匿のため省略）"
+  }
+  return word
+}
+
+# 🔐 本文抜粋全体へマスキングを適用します（区切りと改行は保ちます）
+fn mask_secrets(text: string) {
+  let lowered = lower(text)
+  if index_of(lowered, "begin") >= 0 and index_of(lowered, "private key") >= 0 {
+    return "（秘密鍵のため省略）"
+  }
+  let result = ""
+  let word = ""
+  let after_label = false
+  let i = 0
+  while i < text.length {
+    let ch = substring(text, i, i + 1)
+    if secret_char_kind(ch) != "other" or index_of("-._~+/=:%@?&#", ch) >= 0 {
+      word = "{word}{ch}"
+    } else {
+      if word != "" {
+        result = "{result}{mask_secret_word(word, after_label)}"
+        after_label = is_secret_label(word)
+        word = ""
+      }
+      result = "{result}{ch}"
+      if ch != " " and ch != "\n" and ch != "\t" and ch != ":" and ch != "=" {
+        after_label = false
+      }
+    }
+    i += 1
+  }
+  if word != "" {
+    result = "{result}{mask_secret_word(word, after_label)}"
+  }
+  return result
+}
+
 # 💡 埋め込みの一覧表示です（フィールド・フッター・色・画像の有無・
 # 💡 著者・時刻まで出し、長文と多数項目は切り詰めます）
 fn embed_summary(msg: message) {
@@ -411,12 +587,12 @@ fn embed_summary(msg: message) {
   for emb in msg.embeds {
     if shown < 3 {
       shown += 1
-      let emb_title = truncate_text(dict_get(emb, "title", ""), 120)
-      let emb_body = truncate_text(dict_get(emb, "description", ""), 300)
-      let emb_url = truncate_text(mask_url(dict_get(emb, "url", "")), 200)
+      let emb_title = truncate_text(mask_secrets(dict_get(emb, "title", "")), 120)
+      let emb_body = truncate_text(mask_secrets(dict_get(emb, "description", "")), 300)
+      let emb_url = truncate_text(mask_secrets(mask_url(dict_get(emb, "url", ""))), 200)
       let emb_color = dict_get(emb, "color", "")
-      let emb_footer = truncate_text(dict_get(emb, "footer", ""), 200)
-      let emb_author = truncate_text(dict_get(emb, "author", ""), 100)
+      let emb_footer = truncate_text(mask_secrets(dict_get(emb, "footer", "")), 200)
+      let emb_author = truncate_text(mask_secrets(dict_get(emb, "author", "")), 100)
       let emb_timestamp = dict_get(emb, "timestamp", "")
       let emb_fields = dict_get(emb, "fields", [])
       let emb_field_count = dict_get(emb, "field_count", 0)
@@ -443,8 +619,8 @@ fn embed_summary(msg: message) {
           for item in emb_fields {
             if field_shown < 5 {
               field_shown += 1
-              let field_name = truncate_text(dict_get(item, "name", ""), 60)
-              let field_value = truncate_text(dict_get(item, "value", ""), 160)
+              let field_name = truncate_text(mask_secrets(dict_get(item, "name", "")), 60)
+              let field_value = truncate_text(mask_secrets(dict_get(item, "value", "")), 160)
               append(lines, "　・{field_name}: {field_value}")
             }
           }
@@ -508,7 +684,7 @@ fn message_extra_summary(msg: message) {
   }
   if msg.reference_id != "" {
     if msg.reference exists {
-      let ref_excerpt = truncate_text(msg.reference.content, 100)
+      let ref_excerpt = truncate_text(mask_secrets(msg.reference.content), 100)
       append(lines, "返信元: {msg.reference.author.name}「{ref_excerpt}」（ID: {msg.reference_id}）")
     } else {
       append(lines, "返信元メッセージID: {msg.reference_id}")
@@ -927,8 +1103,8 @@ on message_edit {
   if not after.author.bot and (before.content != after.content or before.embed_count != after.embed_count or before.attachment_count != after.attachment_count) {
     let lines = ["✏️ メッセージ編集: {after.author.mention}（{after.author.name}）", "チャンネル: {channel.mention}", "メッセージID: {after.id}"]
     if before.content != after.content {
-      append(lines, "変更前: {truncate_text(before.content, 1200)}")
-      append(lines, "変更後: {truncate_text(after.content, 1200)}")
+      append(lines, "変更前: {truncate_text(mask_secrets(before.content), 1200)}")
+      append(lines, "変更後: {truncate_text(mask_secrets(after.content), 1200)}")
     } else {
       append(lines, "本文は変わっていません（埋め込み・添付の変更です）")
     }
@@ -957,7 +1133,7 @@ on message_delete {
   guild_only
   let excerpt = "（本文なし）"
   if message.content != "" {
-    excerpt = truncate_text(message.content, 500)
+    excerpt = truncate_text(mask_secrets(message.content), 500)
   }
   let place = channel.mention
   if channel.type == "public_thread" or channel.type == "private_thread" or channel.type == "news_thread" {
@@ -1023,7 +1199,16 @@ on voice_state {
     send_log_to(voice_log_target("leave", before.channel.id, before.channel.category_id), "🎙️ VC退出: {member.mention} ← {before.channel.name}", "voice_leave")
   }
   if before.channel exists and after.channel exists and before.channel.id != after.channel.id {
-    send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "🎙️ VC移動: {member.mention} {before.channel.name} → {after.channel.name}", "voice_move")
+    # 💡 移動は入室側・退出側の両ジャンル録へ出し、相手側も分かる形にします
+    # 💡 送信先が同じ場合は重複を避けて1件だけにします
+    let join_target = voice_log_target("join", after.channel.id, after.channel.category_id)
+    let leave_target = voice_log_target("leave", before.channel.id, before.channel.category_id)
+    if join_target != "" and join_target == leave_target {
+      send_log_to(join_target, "🎙️ VC移動: {member.mention} {before.channel.name} → {after.channel.name}", "voice_move")
+    } else {
+      send_log_to(join_target, "🎙️ VC移動（入室）: {member.mention} {before.channel.name} → {after.channel.name}", "voice_move")
+      send_log_to(leave_target, "🎙️ VC移動（退出）: {member.mention} {before.channel.name} → {after.channel.name}", "voice_move")
+    }
   }
   if after.channel exists and dict_has(guild_store.vc_lobbies, after.channel.id) and not member.bot {
     let lobby = dict_get(guild_store.vc_lobbies, after.channel.id, {})
@@ -1502,7 +1687,7 @@ command_group sticky {
       let lines = []
       for channel_id, sticky in guild_store.sticky_messages {
         if count(lines) < 20 {
-          append(lines, "<#{channel_id}>: {truncate_text(dict_get(sticky, \"message\", \"\"), 80)}")
+          append(lines, "<#{channel_id}>: {truncate_text(mask_secrets(dict_get(sticky, \"message\", \"\")), 80)}")
         }
       }
       let omitted = ""
