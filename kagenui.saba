@@ -608,12 +608,17 @@ on voice_state {
 }
 
 # 🧵 スレッド作成ログ（カテゴリー別を全体より優先します）
+# 💡 channelはスレッド自身を指すため、括弧内は親チャンネル名を表示します
 on thread_create {
+  let parent_name = "不明なチャンネル"
+  if thread.parent exists {
+    parent_name = thread.parent.name
+  }
   let category_log = targeted_log_channel_id("thread_category", channel.category_id)
   if category_log != "" {
-    send_log_to(category_log, "🧵 スレッド作成: {thread.name}（{channel.name}）", "thread")
+    send_log_to(category_log, "🧵 スレッド作成: {thread.name}（{parent_name}）", "thread")
   } else {
-    send_log("thread", "🧵 スレッド作成: {thread.name}（{channel.name}）")
+    send_log("thread", "🧵 スレッド作成: {thread.name}（{parent_name}）")
   }
 }
 
