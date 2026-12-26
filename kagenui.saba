@@ -559,10 +559,16 @@ on message_edit {
 }
 
 # 📝 メッセージ削除ログ（固定メッセージが消えたら再投稿します）
+# 💡 長文を全文再投稿せず、内容は先頭500文字までの抜粋にします。
+# 💡 本文が無い削除（埋め込みのみ等）でも投稿者と内訳が分かる形にします
 on message_delete {
   bot_permission manage_messages, read_message_history
   guild_only
-  send_log("message_delete", "🗑️ メッセージ削除: {message.author.name}（{channel.mention}）\n{message.content}")
+  let excerpt = "（本文なし）"
+  if message.content != "" {
+    excerpt = truncate_text(message.content, 500)
+  }
+  send_log("message_delete", "🗑️ メッセージ削除: {message.author.mention}（{message.author.name}）\nチャンネル: {channel.mention}\n投稿時刻: {message.created_at}\n添付: {message.attachment_count}件／埋め込み: {message.embed_count}件\nメッセージID: {message.id}\n内容（先頭500文字まで）:\n{excerpt}")
   let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
   if dict_get(sticky, "message_id", "") == message.id {
     repost_sticky(channel)
