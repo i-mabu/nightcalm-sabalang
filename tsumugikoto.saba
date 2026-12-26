@@ -202,33 +202,8 @@ fn dictionary_lines(dictionary: dict) {
   return lines
 }
 
-# 💡 運営役職判定は星燈の/staff-roles登録（共有storeのstaff_roles）を共有します。
-# 💡 サーバー管理権限保持者も従来どおり許可します
-fn staff_role_names() {
-  let names = []
-  for role_id in values(guild_store.staff_roles) {
-    if role_id != "" {
-      let role = find_role(guild, role_id)
-      if role exists {
-        append(names, role.name)
-      }
-    }
-  }
-  return names
-}
-
-fn is_staff() {
-  if has_permission(author, "manage_guild") {
-    return true
-  }
-  let names = staff_role_names()
-  if count(names) == 0 {
-    return false
-  }
-  return has_any_role(author, names)
-}
-
-# 💡 サーバー設定・辞書の変更は近侍・月主（またはサーバー管理権限）だけです
+# 💡 運営役職判定は星燈の/staff-roles登録（共有storeのstaff_roles）を共有します
+# 💡 サーバー設定・辞書の変更は近侍・月主（またはサーバー管理権限保持者）だけです
 fn is_admin_staff() {
   if has_permission(author, "manage_guild") {
     return true
@@ -866,8 +841,10 @@ command_group transcribe {
         stop_recording keep_recording
         reply ephemeral "文字起こしを停止しました。録音を文字起こしして投稿先へ送信します。"
       } catch error {
-        # 💡 停止に失敗したら開始要求を戻し、再試行できるようにします
-        guild_store.transcribe_requested = true
+        # 💡 録音が続いている場合だけ開始要求を戻し、再試行できるようにします
+        if voice.recording {
+          guild_store.transcribe_requested = true
+        }
         log error "文字起こしの停止に失敗しました: {error.message}"
         reply ephemeral "文字起こしを停止できませんでした。もう一度 /transcribe stop を試してください。（{error.message}）"
       }
@@ -904,6 +881,8 @@ command_group transcribe {
 
 # 🎙️ 録音終了後に文字起こしして投稿先へ送ります
 on recording_end {
+  # 💡 自動停止・手動停止のどちらでも、開始要求はここで下ろします
+  guild_store.transcribe_requested = false
   if guild_store.transcribe_channel == "" {
     log warn "文字起こしの投稿先が未設定のため、結果を送れませんでした"
     delete_kept_recording(recording.path, recording.filename)
@@ -942,7 +921,7 @@ on recording_end {
     send target {
       embed {
         title "🎙️ 文字起こしに失敗しました。"
-        description "SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{error.message}）"
+        description "SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{truncate_text(error.message, 1000)}）"
         color "#ED4245"
         timestamp now
       }

@@ -83,6 +83,7 @@ history shared game_logs {
 }
 
 # 💡 運営ランク: 夜衛1・夜司2・宵守/月司3・近侍/月主4。サーバー管理権限は4相当
+# 💡 同名ロールの漏れを防ぐため、既知の役職キーで引いたロールID自体で判定します
 fn staff_rank() {
   if has_permission(author, "manage_guild") {
     return 4
@@ -92,7 +93,7 @@ fn staff_rank() {
     let role_id = dict_get(guild_store.staff_roles, key, "")
     if role_id != "" {
       let role = find_role(guild, role_id)
-      if role exists and has_any_role(author, [role.name]) and value > rank {
+      if role exists and author.has_role(role) and value > rank {
         rank = value
       }
     }
@@ -320,9 +321,14 @@ fn repost_sticky(target_channel: channel) {
   }
   let old_id = dict_get(sticky, "message_id", "")
   if old_id != "" {
-    let old = fetch_message(target_channel, old_id)
-    if old exists {
-      delete_message old
+    # 💡 旧固定メッセージの削除に失敗しても、再投稿はそのまま続けます
+    try {
+      let old = fetch_message(target_channel, old_id)
+      if old exists {
+        delete_message old
+      }
+    } catch error {
+      log warn "旧固定メッセージを削除できませんでした: {error.message}"
     }
   }
   let sent = send target_channel body
@@ -392,7 +398,8 @@ on member_join {
     if guild_store.welcome_channel_id != "" and guild_store.welcome_message != "" {
       let target = find_channel(guild, guild_store.welcome_channel_id)
       if target exists {
-        send target render_template(guild_store.welcome_message, member.mention, member.id, member.name, guild.name)
+        # 💡 展開後に2000文字を超えないよう、送信前に切り詰めます
+        send target truncate_text(render_template(guild_store.welcome_message, member.mention, member.id, member.name, guild.name), 1900)
       }
     }
   }
@@ -411,7 +418,8 @@ on member_leave {
     if guild_store.goodbye_channel_id != "" and guild_store.goodbye_message != "" {
       let target = find_channel(guild, guild_store.goodbye_channel_id)
       if target exists {
-        send target render_template(guild_store.goodbye_message, member.mention, member.id, member.name, guild.name)
+        # 💡 展開後に2000文字を超えないよう、送信前に切り詰めます
+        send target truncate_text(render_template(guild_store.goodbye_message, member.mention, member.id, member.name, guild.name), 1900)
       }
     }
   }
@@ -852,8 +860,11 @@ command_group sticky {
     if rank_denied(1) {
       stop
     }
+    # 💡 再設定時は旧メッセージIDを保持し、再投稿前に旧固定メッセージを消します
+    let old_sticky = dict_get(guild_store.sticky_messages, channel.id, {})
+    let old_id = dict_get(old_sticky, "message_id", "")
     let stickies = guild_store.sticky_messages
-    stickies[channel.id] = {message: message, message_id: ""}
+    stickies[channel.id] = {message: message, message_id: old_id}
     guild_store.sticky_messages = stickies
     repost_sticky(channel)
     reply ephemeral "固定メッセージを設定しました（対象: {channel.mention}）"
