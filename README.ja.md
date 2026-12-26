@@ -128,9 +128,9 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 
 ### 星燈（seito.saba）
 
-- 実装済み（近似含む）19コマンド全件: `/ping`（ping・稼働時間つき）、`/role-panel`（create/remove＋永続ボタン、複数パネル保持）、`/omikuji`（1日1回判定）、`/points`、`/lottery`、`/shop`（list/add、辞書型）、`/buy`、`/ticket`（panel/close＋ボタンでチャンネル作成、会話要約つき記録）、`/tsukigakure`（panel/room/vc）、`/game`（9種をボタン＋途中状態＋共有履歴で実装。ブラックジャックは手札表示）、`/today`、`/random`、`/profile`、`/ranking`、`/ai`（同一マシンllamaへ `allow_local`＋`http_post`）、`/invite`（create/stats/ranking/recent/panel、招待追跡で実績集計）、`/recruit`（モーダル＋参加/辞退/締切・再開ボタン、複数募集保持）、`/staff-roles`（set/show/clear、他Botの運営判定にも共有）、`/owner`（全6サブコマンド。env override＋退出実効化）。
+- 実装済み（近似含む）19コマンド全件: `/ping`（ping・稼働時間つき）、`/role-panel`（create/remove＋永続ボタン、複数パネル保持）、`/omikuji`（1日1回判定）、`/points`、`/lottery`、`/shop`（list/add/remove、辞書型）、`/buy`、`/ticket`（panel/close＋ボタンでチャンネル作成、会話要約つき記録）、`/tsukigakure`（panel/room/vc）、`/game`（9種をボタン＋途中状態＋共有履歴で実装。ブラックジャックは手札表示）、`/today`、`/random`、`/profile`、`/ranking`、`/ai`（同一マシンllamaへ `allow_local`＋`http_post`）、`/invite`（create/stats/ranking/recent/panel、招待追跡で実績集計）、`/recruit`（モーダル＋参加/辞退/締切・再開ボタン、複数募集保持）、`/staff-roles`（set/show/clear、他Botの運営判定にも共有）、`/owner`（全6サブコマンド。env override＋退出実効化）。
 - schedule 2件: heartbeat（60秒ごと、環境変数の接続先へ送信）とサイト問い合わせ取り込み（カーソル方式でチケット化）。どちらも `YANAGI_API_BASE_URL` 未設定時は無効でログ案内のみです。
-- ポイントは影縫と共有storeで共有し、メッセージ報酬は影縫が付与します（二重付与しません）。ブラックリスト対象はロールパネル・購入を拒否します。
+- ポイントは影縫と共有storeで共有し、メッセージ報酬は影縫が付与します（二重付与しません）。ブラックリスト対象は便益機能全般（ロールパネル・購入・ゲーム・抽選・招待発行・募集）を拒否し、チケット・月隠れ相談は申立て経路として残します。ゲーム獲得は1日100ptまで・プレイ間隔10秒で、招待リンク発行は宵守・月司以上のみ（1回だけ・24時間有効）です。運営役職・担当ロールはパネル・ショップで配布できません。
 
 ### 影縫（kagenui.saba）
 
@@ -147,8 +147,8 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 
 ### 言ノ葉・紡言（kotonoha.saba / tsumugikoto.saba）
 
-- 実装済み: 各8コマンド。`/join`・`/leave`、`/say`（辞書適用後に `speak`、上限1000字・分割）、`/config`・`/guild-config`（show/set/reset、サーバー→個人の順に解決、speakerはinteger型）、`/dictionary`（add/remove/list、target先行、辞書型＋`replace_dict`）、`/speakers`（`tts_speakers` 実取得、未設定時は固定リストへ倒して明記）、`/transcribe`（start/stop/status、投稿先はtext_channel型。告知つき録音→`transcribe_file`→投稿先へ送信、実接続は `SABA_STT_*` 設定時）。メッセージ自動読み上げ（VC参加中かつ有効時のみ）と、VC空室時の自動退出も書いています。
-- サーバー設定変更・サーバー辞書変更・文字起こし開始／停止は、星燈 `/staff-roles` の登録を共有した運営役職判定です。
+- 実装済み: 各8コマンド。`/join`・`/leave`、`/say`（辞書適用後に `speak`、上限1000字・分割）、`/config`・`/guild-config`（show/set/reset、サーバー→個人の順に解決、speakerはinteger型）、`/dictionary`（add/remove/list、target先行、辞書型＋`replace_dict`）、`/speakers`（`tts_speakers` 実取得、未設定時は固定リストへ倒して明記）、`/transcribe`（start/stop/status、投稿先はtext_channel型。告知つき録音→`transcribe_file`→投稿先へ送信、実接続は `SABA_STT_*` 設定時）。メッセージ自動読み上げ（Botと同じVCの参加者の発言のみ、対象チャンネル設定可）と、VC空室時の自動退出も書いています。
+- サーバー設定変更・サーバー辞書変更は、星燈 `/staff-roles` の登録を共有した運営役職判定です。文字起こし開始はBotと同じVCの参加者のみ、停止は開始者・VC参加者・運営役職のみです。
 - 録音ファイルは `keep_recording` で保持し、文字起こし後（成功・失敗とも）に `delete_recording` で削除します。開始・停止失敗時は理由を案内し、開始要求の状態を戻します。
 
 ## 検証

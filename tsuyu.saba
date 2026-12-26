@@ -124,8 +124,14 @@ schedule site_poll {
         guild_store.application_cursor = app_response.json.latestId
         log "月結: 参加申請カーソルを初期化しました（過去分は通知しません）"
       } else {
+        let processed = 0
         for item in app_response.json.items {
+          if processed >= 10 {
+            log "月結: 参加申請通知は1回10件まで送ります。残りは次回に回します"
+            break
+          }
           if item.id > guild_store.application_cursor {
+            processed += 1
             send target {
               embed {
                 title "📮 新しい参加申請が届きました"
@@ -161,8 +167,14 @@ schedule site_poll {
         guild_store.contact_cursor = contact_response.json.latestId
         log "月結: お問い合わせカーソルを初期化しました（過去分は通知しません）"
       } else {
+        let processed = 0
         for item in contact_response.json.items {
+          if processed >= 10 {
+            log "月結: お問い合わせ通知は1回10件まで送ります。残りは次回に回します"
+            break
+          }
           if item.id > guild_store.contact_cursor {
+            processed += 1
             # 💡 Discord IDのある問い合わせは星燈のチケットが通知を兼ねます
             if item.discordId == "" {
               send target {
@@ -190,6 +202,15 @@ schedule site_poll {
   } catch error {
     guild_store.poll_failures += 1
     log warn "月結: サイト連携未設定または取得失敗のためお問い合わせ通知を送れません: {error.message}"
+  }
+}
+
+# ⛔ サーバーがブラックリストへ登録されたら退出します（参加後の登録にも追随）
+schedule guild_blacklist_check {
+  every 1 minutes
+  if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+    log warn "{guild.name} はブラックリスト対象のため退出します"
+    leave_guild guild reason "ブラックリスト対象です"
   }
 }
 
