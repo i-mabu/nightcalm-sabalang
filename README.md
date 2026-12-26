@@ -78,7 +78,9 @@ target.
   The message-delete log shows an excerpt plus attachment details
   (name, type, size, dimensions, duration), embed summaries,
   stickers and reply/mention context, and re-attaches images,
-  videos and audio within limits (8 MB each, 16 MB total, max 4)
+  videos and audio within limits (8 MB each, 16 MB total, max 4;
+  cached at post time under `SABA_AUDIO_DIR/delete-log-cache/`,
+  records expire after 3 days)
 - **Tsuyu**: no commands; site polling and heartbeat schedules
   (1-minute interval). The endpoint host is configured; no live connection has been made
 - **Kotonoha / Tsumugikoto**: 8 commands each — join/leave, `/say`
