@@ -486,12 +486,38 @@ on member_leave {
   send_log("member_leave", "🚪 メンバー退出: {member.name}（{member.id}）")
 }
 
-# 📝 ロール変更ログ（前後のロール名一覧の差分で近似します）
+# 📝 ロール変更ログ（全一覧ではなく付いた・外れたロールだけを差分表示します）
+# 💡 同名ロールを取り違えないよう、差分はロール名ではなくIDで判定します
 on member_update {
-  let before_roles = join(before.role_names, ", ")
-  let after_roles = join(after.role_names, ", ")
-  if before_roles != after_roles {
-    send_log("role_update", "🏷️ ロール変更: {member.mention}\n変更前: {before_roles}\n変更後: {after_roles}")
+  let before_ids = []
+  for role in before.roles {
+    append(before_ids, role.id)
+  }
+  let after_ids = []
+  for role in after.roles {
+    append(after_ids, role.id)
+  }
+  let added = []
+  for role in after.roles {
+    if not (before_ids contains role.id) {
+      append(added, role.name)
+    }
+  }
+  let removed = []
+  for role in before.roles {
+    if not (after_ids contains role.id) {
+      append(removed, role.name)
+    }
+  }
+  if count(added) > 0 or count(removed) > 0 {
+    let lines = ["🏷️ ロール変更: {member.mention}"]
+    if count(added) > 0 {
+      append(lines, "＋ {join(added, \", \")}")
+    }
+    if count(removed) > 0 {
+      append(lines, "－ {join(removed, \", \")}")
+    }
+    send_log("role_update", join(lines, "\n"))
   }
 }
 
@@ -525,10 +551,10 @@ on message {
   }
 }
 
-# 📝 メッセージ編集ログ
+# 📝 メッセージ編集ログ（長文でも前後どちらも見えるよう各1800文字で切ります）
 on message_edit {
   if before.content != after.content and not after.author.bot {
-    send_log("message_edit", "✏️ メッセージ編集: {after.author.mention}（{channel.mention}）\n変更前: {before.content}\n変更後: {after.content}")
+    send_log("message_edit", "✏️ メッセージ編集: {after.author.mention}（{channel.mention}）\n変更前: {truncate_text(before.content, 1800)}\n変更後: {truncate_text(after.content, 1800)}")
   }
 }
 
