@@ -55,6 +55,8 @@ store guild {
   vc_counter: number default 0
   # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
   staff_roles: dict default {} shared
+  # 💡 削除ログ再添付用の一時保存（メッセージID→{cached_at, files}、3日で失効）
+  delete_log_cache: dict default {}
 }
 
 # 💡 メンバーごとの保存領域。ブラックリストとポイント・成績は星燈と共有します
@@ -483,6 +485,68 @@ fn reattach_files(msg: message) {
   return files
 }
 
+# 💡 投稿時にメディアを一時保存します（削除後は元ファイルを取得できないため）
+# 💡 保存は上限内の画像・動画・音声だけ、記録は3日で失効します
+fn cache_delete_media(msg: message) {
+  let selected = reattach_files(msg)
+  if count(selected) == 0 {
+    return
+  }
+  let entries = []
+  let index = 0
+  for att in selected {
+    index += 1
+    let ext = att.extension
+    if ext == "" {
+      ext = "bin"
+    }
+    let path = "delete-log-cache/{msg.id}-{index}.{ext}"
+    try {
+      download_attachment(att, path, {max_size: 8388608, overwrite: true})
+      append(entries, {path: path, filename: att.filename, description: att.description, spoiler: att.spoiler})
+    } catch error {
+      log warn "削除ログ用の一時保存に失敗しました: {error.message}"
+    }
+  }
+  if count(entries) == 0 {
+    return
+  }
+  let cache = guild_store.delete_log_cache
+  let now_epoch = timestamp()
+  let expired = []
+  for key, value in cache {
+    if now_epoch - dict_get(value, "cached_at", 0) > 259200 {
+      append(expired, key)
+    }
+  }
+  for key in expired {
+    dict_remove(cache, key)
+  }
+  cache[msg.id] = {cached_at: now_epoch, files: entries}
+  guild_store.delete_log_cache = cache
+}
+
+# 💡 一時保存したメディアを取り出します（無ければ削除時点の添付で試みます）
+fn cached_delete_files(msg: message) {
+  let cache = guild_store.delete_log_cache
+  let entry = dict_get(cache, msg.id, {})
+  let saved = dict_get(entry, "files", [])
+  if count(saved) > 0 {
+    dict_remove(cache, msg.id)
+    guild_store.delete_log_cache = cache
+    try {
+      let files = []
+      for item in saved {
+        append(files, local_file(dict_get(item, "path", ""), {filename: dict_get(item, "filename", ""), description: dict_get(item, "description", ""), spoiler: dict_get(item, "spoiler", false)}))
+      }
+      return files
+    } catch error {
+      log warn "一時保存したメディアを取り出せませんでした: {error.message}"
+    }
+  }
+  return reattach_files(msg)
+}
+
 # 💡 削除ログを送ります（メディアは再添付し、失敗したら情報のみで送ります）
 fn send_delete_log(text: string, files: list) {
   bot_permission attach_files
@@ -747,6 +811,7 @@ on member_update {
 on message {
   bot_permission manage_messages, read_message_history
   guild_only
+  cache_delete_media(message)
   if not message.author.bot and not member_store.blacklisted {
     let now_epoch = timestamp()
     if today() != member_store.daily_date {
@@ -803,8 +868,10 @@ on message_delete {
     excerpt = truncate_text(message.content, 500)
   }
   let place = channel.mention
-  if channel.parent exists {
-    place = "{channel.mention}（スレッド、親: {channel.parent.name}）"
+  if channel.type == "public_thread" or channel.type == "private_thread" or channel.type == "news_thread" {
+    if channel.parent exists {
+      place = "{channel.mention}（スレッド、親: {channel.parent.name}）"
+    }
   }
   let lines = ["🗑️ メッセージ削除: {message.author.mention}（{message.author.name}）", "チャンネル: {place}", "投稿時刻: {message.created_at}", "メッセージID: {message.id}", "内容（先頭500文字まで）:", excerpt]
   let attachments = attachment_summary(message)
@@ -819,7 +886,7 @@ on message_delete {
   if extra != "" {
     append(lines, extra)
   }
-  let files = reattach_files(message)
+  let files = cached_delete_files(message)
   if count(files) > 0 {
     append(lines, "上記のメディア{count(files)}件をこのログへ再添付します（1件8MB・合計16MB・最大4件まで）")
   }

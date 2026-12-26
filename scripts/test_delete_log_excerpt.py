@@ -161,6 +161,28 @@ def main() -> None:
             assert expected in text, (
                 f"「{expected}」がありません: {text[:800]}")
 
+        # 💡 投稿時に一時保存したメディアは削除後も再添付できる
+        fake.dispatch_message(
+            "一時保存の確認", author=author, channel=channel,
+            guild=guild,
+            attachments=[FakeAttachment(
+                filename="cached.png", size=2048,
+                content_type="image/png", width=64, height=64,
+                data=b"\x89PNG" + b"\x00" * 2044)])
+        cached = FakeMessage(
+            content="一時保存の確認", author=author, channel=channel,
+            guild=guild, deleted=True,
+            attachments=[FakeAttachment(
+                filename="cached.png", size=2048,
+                content_type="image/png", width=64, height=64)])
+        result = delete(cached)
+        names = attachment_names(result)
+        assert names == ["cached.png"], (
+            f"一時保存からの再添付ができていません: {names}")
+        found = descriptions(result)
+        assert "再添付します" in found[0], (
+            f"再添付の案内がありません: {found[0][:600]}")
+
         print("delete log excerpt ok")
     finally:
         fake.close()
