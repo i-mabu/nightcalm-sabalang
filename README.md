@@ -72,6 +72,10 @@ target.
   blacklist, game points/logs/stats — plus event automation (join/
   leave notices, auto-roles, audit-style logs, sticky reposting,
   empty-VC cleanup, posting points credited to the shared store).
+  Numbered temporary VCs are counted per lobby (each lobby starts
+  at 壱 instead of sharing one global counter), and `/vc-auto list`
+  shows the next name each numbered lobby will use; removing a
+  lobby keeps its counter, so re-registering resumes the sequence.
   The message-delete log shows an excerpt plus attachment details
   (name, type, size, dimensions, duration), embed summaries,
   stickers and reply/mention context, and re-attaches images,

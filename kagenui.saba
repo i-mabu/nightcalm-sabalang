@@ -52,6 +52,9 @@ store guild {
   vc_lobbies: dict default {}
   # 💡 生成中の一時VCチャンネルID→true
   vc_temp_channels: dict default {}
+  # 💡 ロビーチャンネルID→最後に使った採番番号（ロビー別カウンター）
+  vc_counters: dict default {}
+  # 💡 旧全体カウンター。互換のため総数として加算だけ続け、命名には使いません
   vc_counter: number default 0
   # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
   staff_roles: dict default {} shared
@@ -911,6 +914,25 @@ fn voice_log_target(kind: string, channel_id: string, category_id: string) {
   return log_channel_id("voice")
 }
 
+# 💡 採番番号の漢数字表記です（拾までは漢数字、それ以降は数字そのまま）
+fn vc_numeral(number: number) {
+  let numerals = ["壱", "弐", "参", "肆", "伍", "陸", "漆", "捌", "玖", "拾"]
+  if number >= 1 and number <= 10 {
+    return numerals[number - 1]
+  }
+  return "{number}"
+}
+
+# 💡 採番方式の一時VC名です（基礎名が空なら「宴」を使います）
+fn vc_numbered_name(base_name: string, number: number) {
+  let base = base_name
+  if base == "" {
+    base = "宴"
+  }
+  let suffix = vc_numeral(number)
+  return "{base}・{suffix}"
+}
+
 # 💡 スティッキーを再投稿し、sendの戻り値で新しいメッセージIDを保持します
 fn repost_sticky(target_channel: channel) {
   bot_permission manage_messages, read_message_history
@@ -1188,7 +1210,8 @@ on message_bulk_delete {
 
 # 🎙️ VC入退室ログと一時VC自動作成
 # 💡 ロビーは辞書で複数保持し、ロビーごとに命名方式を持てます。
-# 💡 空になった一時VCは削除します。採番方式は基礎名＋漢数字です
+# 💡 空になった一時VCは削除します。採番方式は基礎名＋漢数字で、
+# 💡 番号はロビーごとに数えます（ジャンルをまたいで飛び番号にしません）
 on voice_state {
   bot_permission manage_channels, move_members
   guild_only
@@ -1214,18 +1237,14 @@ on voice_state {
     let lobby = dict_get(guild_store.vc_lobbies, after.channel.id, {})
     let temp_name = "{member.display_name}の部屋"
     if dict_get(lobby, "mode", "username") == "numbered" {
+      # 💡 採番はロビーごとに数えます。旧全体カウンターは総数として
+      # 💡 加算だけ続け、命名には使いません
       guild_store.vc_counter += 1
-      let numerals = ["壱", "弐", "参", "肆", "伍", "陸", "漆", "捌", "玖", "拾"]
-      let base_name = dict_get(lobby, "base", "")
-      if base_name == "" {
-        base_name = "宴"
-      }
-      let index = guild_store.vc_counter - 1
-      if index < 10 {
-        temp_name = "{base_name}・{numerals[index]}"
-      } else {
-        temp_name = "{base_name}・{guild_store.vc_counter}"
-      }
+      let counters = guild_store.vc_counters
+      let next_number = dict_get(counters, after.channel.id, 0) + 1
+      counters[after.channel.id] = next_number
+      guild_store.vc_counters = counters
+      temp_name = vc_numbered_name(dict_get(lobby, "base", ""), next_number)
     }
     let created = after.channel
     let category_id = dict_get(lobby, "category_id", "")
@@ -1888,6 +1907,8 @@ command_group vc-auto {
       stop
     }
     if dict_has(guild_store.vc_lobbies, lobby.id) {
+      # 💡 ロビーを解除しても採番カウンターは消しません
+      # 💡 （再登録したときは続きの番号から採番します）
       let lobbies = guild_store.vc_lobbies
       dict_remove(lobbies, lobby.id)
       guild_store.vc_lobbies = lobbies
@@ -1916,7 +1937,14 @@ command_group vc-auto {
       let lines = []
       for lobby_id, lobby in guild_store.vc_lobbies {
         if count(lines) < 20 {
-          append(lines, "ロビー {lobby_id}（方式: {dict_get(lobby, \"mode\", \"username\")}）")
+          if dict_get(lobby, "mode", "username") == "numbered" {
+            # 💡 採番方式は次に付く名前も出します（未採番のロビーは壱から）
+            let next_number = dict_get(guild_store.vc_counters, lobby_id, 0) + 1
+            let next_name = vc_numbered_name(dict_get(lobby, "base", ""), next_number)
+            append(lines, "ロビー {lobby_id}（方式: numbered、次は「{next_name}」）")
+          } else {
+            append(lines, "ロビー {lobby_id}（方式: {dict_get(lobby, \"mode\", \"username\")}）")
+          }
         }
       }
       if count(guild_store.vc_lobbies) > 20 {
