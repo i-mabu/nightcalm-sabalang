@@ -77,7 +77,7 @@ def main() -> None:
         assert "…" in text, f"省略表示がありません: {text[:120]}"
         assert "<@100000000000000002>" in text, (
             f"投稿者が分かりません: {text[:200]}")
-        assert "<#200000000000000010>" in text, (
+        assert "[#chat](https://discord.com/channels/" in text and "<#200000000000000010>" not in text, (
             f"チャンネルが分かりません: {text[:200]}")
         assert "メッセージID" not in text, (
             f"メッセージIDが出ています: {text[:300]}")

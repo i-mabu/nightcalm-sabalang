@@ -186,6 +186,24 @@ fn speaker_choices(current: string) {
   return choices
 }
 
+# 🔗 チャンネル名を平文＋リンクで出します（見れない人にも「不明」にならない形）
+fn channel_link(channel_name: string, channel_id: string) {
+  let safe_name = replace(replace(channel_name, "[", "［"), "]", "］")
+  if channel_id == "" {
+    return "#{safe_name}"
+  }
+  return "[#{safe_name}](https://discord.com/channels/{guild.id}/{channel_id})"
+}
+
+# 🔗 IDだけ分かっているチャンネルの平文名＋リンクです（見つからなければIDで出します）
+fn channel_link_by_id(channel_id: string) {
+  let found = find_channel(guild, channel_id)
+  if found exists {
+    return channel_link(found.name, channel_id)
+  }
+  return "[#チャンネル {channel_id}](https://discord.com/channels/{guild.id}/{channel_id})"
+}
+
 fn format_settings(enabled: boolean, speaker: number, speed: number, volume: number) {
   let enabled_label = "無効"
   if enabled {
@@ -206,7 +224,7 @@ fn spoken_text(text: string) {
 fn dictionary_omitted(total: number, page_number: number) {
   let page_count = dictionary_page_count(total)
   if page_count > 1 {
-    return "\n（{page_number}/{page_count}ページ。続きは page オプションで指定してください）"
+    return "\n（{page_number}/{page_count}ページ。続きはページ番号オプションで指定してください）"
   }
   return ""
 }
@@ -595,7 +613,7 @@ command_group guild-config {
     let settings = guild_settings()
     let channel_text = "未設定（VC参加者の発言を全チャンネルで読みます）"
     if guild_store.ra_channel != "" {
-      channel_text = "<#{guild_store.ra_channel}> のみ"
+      channel_text = "{channel_link_by_id(guild_store.ra_channel)} のみ"
     }
     reply ephemeral {
       embed {
@@ -673,7 +691,7 @@ command_group guild-config {
     let settings = guild_settings()
     let channel_text = "未設定（VC参加者の発言を全チャンネルで読みます）"
     if guild_store.ra_channel != "" {
-      channel_text = "<#{guild_store.ra_channel}> のみ"
+      channel_text = "{channel_link_by_id(guild_store.ra_channel)} のみ"
     }
     reply ephemeral {
       embed {
@@ -978,8 +996,8 @@ command_group transcribe {
       # 💡 告知先はオプション名channelの上書きを避けるためinteractionから明示します
       join_voice voice.channel listen
       let notice = interaction.channel
-      start_recording consent_notice "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先 <#{guild_store.transcribe_channel}> へ送信されます。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。" notice_channel notice max_seconds 600 language "ja" keep_recording
-      reply ephemeral "文字起こしを開始しました。投稿先は <#{guild_store.transcribe_channel}> です。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
+      start_recording consent_notice "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先 {channel_link_by_id(guild_store.transcribe_channel)} へ送信されます。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。" notice_channel notice max_seconds 600 language "ja" keep_recording
+      reply ephemeral "文字起こしを開始しました。投稿先は {channel_link_by_id(guild_store.transcribe_channel)} です。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
     } catch error {
       # 💡 録音フォルダ作成等の失敗も日本語で捕捉できます（v0.20.4）
       guild_store.transcribe_requested = false
@@ -1029,7 +1047,7 @@ command_group transcribe {
     }
     let destination = "未設定"
     if guild_store.transcribe_channel != "" {
-      destination = "<#{guild_store.transcribe_channel}>"
+      destination = channel_link_by_id(guild_store.transcribe_channel)
     }
     let receiving = "停止しています"
     if voice.recording {
@@ -1037,7 +1055,7 @@ command_group transcribe {
     }
     reply ephemeral {
       embed {
-        title "文字起こし：whisper実接続（SABA_STT_URL設定時）"
+        title "🎙️ 文字起こしの状態"
         description "開始要求：{requested}\n投稿先：{destination}\n受信状態：{receiving}"
         color "#5865F2"
         timestamp now
@@ -1113,7 +1131,11 @@ on recording_end {
 fn delete_kept_recording(path: string, filename: string) {
   try {
     let deleted = delete_recording(path)
-    log "録音ファイルを削除しました: {filename}（削除: {deleted}）"
+    let deleted_label = "未削除"
+    if deleted {
+      deleted_label = "削除済み"
+    }
+    log "録音ファイルを削除しました: {filename}（{deleted_label}）"
   } catch error {
     log warn "録音ファイルを削除できませんでした: {error.message}"
   }

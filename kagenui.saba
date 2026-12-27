@@ -52,6 +52,9 @@ store guild {
   vc_lobbies: dict default {}
   # 💡 生成中の一時VCチャンネルID→true
   vc_temp_channels: dict default {}
+  # 💡 ロビーチャンネルID→最後に使った採番番号（ロビー別カウンター）
+  vc_counters: dict default {}
+  # 💡 旧全体カウンター。互換のため総数として加算だけ続け、命名には使いません
   vc_counter: number default 0
   # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
   staff_roles: dict default {} shared
@@ -211,6 +214,164 @@ fn jst_text(value: string) {
   } catch error {
     return ""
   }
+}
+
+# 🔗 チャンネル名を平文＋リンクで出します（見れない人にも「不明」にならない形）
+fn channel_link(channel_name: string, channel_id: string) {
+  let safe_name = replace(replace(channel_name, "[", "［"), "]", "］")
+  if channel_id == "" {
+    return "#{safe_name}"
+  }
+  return "[#{safe_name}](https://discord.com/channels/{guild.id}/{channel_id})"
+}
+
+# 🔗 IDだけ分かっているチャンネルの平文名＋リンクです（見つからなければIDで出します）
+fn channel_link_by_id(channel_id: string) {
+  let found = find_channel(guild, channel_id)
+  if found exists {
+    return channel_link(found.name, channel_id)
+  }
+  return "[#チャンネル {channel_id}](https://discord.com/channels/{guild.id}/{channel_id})"
+}
+
+# 💡 本文中のチャンネルメンションを平文リンクへ換えます（削除・編集ログ用）
+fn channel_mentions_to_links(text: string) {
+  let result = text
+  let guard = 0
+  while guard < 20 {
+    guard += 1
+    let start = index_of(result, "<#")
+    if start < 0 {
+      return result
+    }
+    let rest = substring(result, start + 2, count(result))
+    let end = index_of(rest, ">")
+    if end < 0 or end > 20 {
+      return result
+    }
+    let channel_id = substring(rest, 0, end)
+    let digits = true
+    for ch in channel_id {
+      if index_of("0123456789", ch) < 0 {
+        digits = false
+      }
+    }
+    if not digits or channel_id == "" {
+      return result
+    }
+    let link = channel_link_by_id(channel_id)
+    result = substring(result, 0, start) + link + substring(rest, end + 1, count(rest))
+  }
+  return result
+}
+
+# 💡 ログ種別コードの日本語表示です（設定画面の返信で生コードを出さないため）
+fn log_event_label(event: string) {
+  if event == "message_edit" {
+    return "メッセージ編集"
+  }
+  if event == "message_delete" {
+    return "メッセージ削除"
+  }
+  if event == "member_join" {
+    return "メンバー参加"
+  }
+  if event == "member_leave" {
+    return "メンバー退出"
+  }
+  if event == "role_update" {
+    return "ロール変更"
+  }
+  if event == "autorole_refused" {
+    return "自動ロール付与の拒否"
+  }
+  if event == "voice" {
+    return "VCログ（共通）"
+  }
+  if event == "voice_join" {
+    return "VCログ（全体・入室のみ）"
+  }
+  if event == "voice_leave" {
+    return "VCログ（全体・退出のみ）"
+  }
+  if event == "voice_category" {
+    return "VCカテゴリー別"
+  }
+  if event == "voice_category_join" {
+    return "VCカテゴリー別（入室）"
+  }
+  if event == "voice_category_leave" {
+    return "VCカテゴリー別（退出）"
+  }
+  if event == "voice_channel" {
+    return "VCチャンネル別"
+  }
+  if event == "thread" {
+    return "スレッド作成（全体）"
+  }
+  if event == "thread_category" {
+    return "スレッド作成（カテゴリー別）"
+  }
+  if event == "invite_join" {
+    return "招待経由の参加"
+  }
+  if event == "invite_leave" {
+    return "招待経由の退出"
+  }
+  if event == "invite_create" {
+    return "招待リンク作成"
+  }
+  if event == "blacklist_add" {
+    return "ブラックリスト追加"
+  }
+  if event == "blacklist_remove" {
+    return "ブラックリスト解除"
+  }
+  if event == "sticky_set" {
+    return "固定メッセージ設定"
+  }
+  if event == "sticky_remove" {
+    return "固定メッセージ解除"
+  }
+  return event
+}
+
+# 🎮 ゲーム種別コードの日本語表示です（履歴の埋め込みで生コードを出さないため）
+fn game_label(game: string) {
+  if game == "dice" {
+    return "🎲 サイコロ"
+  }
+  if game == "coin" {
+    return "🪙 コイントス"
+  }
+  if game == "rps" {
+    return "✊ じゃんけん"
+  }
+  if game == "highlow" {
+    return "🎯 HIGH & LOW"
+  }
+  if game == "slots" {
+    return "🎰 スロット"
+  }
+  if game == "blackjack" {
+    return "🃏 ブラックジャック"
+  }
+  if game == "roulette" {
+    return "🎯 ルーレット"
+  }
+  if game == "quiz" {
+    return "❓ クイズ"
+  }
+  if game == "numberguess" {
+    return "🔢 数字当て"
+  }
+  if game == "lottery" {
+    return "🎟️ 抽選"
+  }
+  if game == "system" {
+    return "⚙️ システム"
+  }
+  return game
 }
 
 # 💡 ログ種別ごとの埋め込み見出し
@@ -873,6 +1034,10 @@ fn voice_log_target(kind: string, channel_id: string, category_id: string) {
   if category_log != "" {
     return category_log
   }
+  if category_id != "" {
+    # 🔐 見れないカテゴリーの入退室が全体の録へ流れないよう送りません
+    return ""
+  }
   if kind == "join" and log_channel_id("voice_join") != "" {
     return log_channel_id("voice_join")
   }
@@ -880,6 +1045,25 @@ fn voice_log_target(kind: string, channel_id: string, category_id: string) {
     return log_channel_id("voice_leave")
   }
   return log_channel_id("voice")
+}
+
+# 💡 採番番号の漢数字表記です（拾までは漢数字、それ以降は数字そのまま）
+fn vc_numeral(number: number) {
+  let numerals = ["壱", "弐", "参", "肆", "伍", "陸", "漆", "捌", "玖", "拾"]
+  if number >= 1 and number <= 10 {
+    return numerals[number - 1]
+  }
+  return "{number}"
+}
+
+# 💡 採番方式の一時VC名です（基礎名が空なら「宴」を使います）
+fn vc_numbered_name(base_name: string, number: number) {
+  let base = base_name
+  if base == "" {
+    base = "宴"
+  }
+  let suffix = vc_numeral(number)
+  return "{base}・{suffix}"
 }
 
 # 💡 スティッキーを再投稿し、sendの戻り値で新しいメッセージIDを保持します
@@ -979,7 +1163,10 @@ on member_join {
       }
     }
   }
-  send_log("member_join", "{member.mention}（{member.name}）")
+  # 💡 招待経由ログと同じ宛先なら、内容の薄い参加ログは重ねて出しません
+  if not (joined.known and log_channel_id("invite_join") != "" and log_channel_id("invite_join") == log_channel_id("member_join")) {
+    send_log("member_join", "{member.mention}（{member.name}）")
+  }
 }
 
 # 👤 メンバー退出：退出通知・退出ログ・招待経由ログ
@@ -999,7 +1186,10 @@ on member_leave {
       }
     }
   }
-  send_log("member_leave", "{member.name}")
+  # 💡 招待経由ログと同じ宛先なら、内容の薄い退出ログは重ねて出しません
+  if not (left.known and log_channel_id("invite_leave") != "" and log_channel_id("invite_leave") == log_channel_id("member_leave")) {
+    send_log("member_leave", "{member.name}")
+  }
 }
 
 # 📝 ロール変更ログ（全一覧ではなく付いた・外れたロールだけを差分表示します）
@@ -1072,10 +1262,10 @@ on message {
 # 💡 添付・埋め込み・スタンプがある場合は、その内訳も付けます
 on message_edit {
   if not after.author.bot and (before.content != after.content or before.embed_count != after.embed_count or before.attachment_count != after.attachment_count) {
-    let lines = ["{after.author.mention} ・ {channel.mention}"]
+    let lines = ["{after.author.mention} ・ {channel_link(channel.name, channel.id)}"]
     if before.content != after.content {
-      append(lines, "変更前: {truncate_text(mask_secrets(before.content), 800)}")
-      append(lines, "変更後: {truncate_text(mask_secrets(after.content), 800)}")
+      append(lines, "変更前: {channel_mentions_to_links(truncate_text(mask_secrets(before.content), 800))}")
+      append(lines, "変更後: {channel_mentions_to_links(truncate_text(mask_secrets(after.content), 800))}")
     } else {
       append(lines, "本文は変わっていません（埋め込み・添付の変更です）")
     }
@@ -1085,7 +1275,7 @@ on message_edit {
     }
     let embeds = embed_summary(after)
     if embeds != "" {
-      append(lines, embeds)
+      append(lines, channel_mentions_to_links(embeds))
     }
     let extra = message_extra_summary(after)
     if extra != "" {
@@ -1104,18 +1294,18 @@ on message_delete {
   guild_only
   let excerpt = ""
   if message.content != "" {
-    excerpt = truncate_text(mask_secrets(message.content), 500)
+    excerpt = channel_mentions_to_links(truncate_text(mask_secrets(message.content), 500))
   }
-  let place = channel.mention
+  let place = channel_link(channel.name, channel.id)
   if channel.type == "public_thread" or channel.type == "private_thread" or channel.type == "news_thread" {
     if channel.parent exists {
-      place = "{channel.mention}（スレッド、親: {channel.parent.name}）"
+      place = "{channel_link(channel.name, channel.id)}（スレッド、親: {channel_link(channel.parent.name, channel.parent.id)}）"
     }
   }
   let posted = jst_text(message.created_at)
   let head = "{message.author.mention} ・ {place}"
   if posted != "" {
-    head = "{head} ・ {posted}投稿"
+    head = "{head} ・ {posted}投稿（日本時間）"
   }
   let lines = [head]
   if excerpt != "" {
@@ -1127,7 +1317,7 @@ on message_delete {
   }
   let embeds = embed_summary(message)
   if embeds != "" {
-    append(lines, embeds)
+    append(lines, channel_mentions_to_links(embeds))
   }
   let extra = message_extra_summary(message)
   if extra != "" {
@@ -1154,20 +1344,21 @@ on message_bulk_delete {
     embed_total += msg.embed_count
     sticker_total += msg.sticker_count
   }
-  send_log("message_delete", "{channel.mention} で {message_count}件\n添付 {attachment_total}件・埋め込み {embed_total}件・スタンプ {sticker_total}件")
+  send_log("message_delete", "{channel_link(channel.name, channel.id)} で {message_count}件\n添付 {attachment_total}件・埋め込み {embed_total}件・スタンプ {sticker_total}件")
 }
 
 # 🎙️ VC入退室ログと一時VC自動作成
 # 💡 ロビーは辞書で複数保持し、ロビーごとに命名方式を持てます。
-# 💡 空になった一時VCは削除します。採番方式は基礎名＋漢数字です
+# 💡 空になった一時VCは削除します。採番方式は基礎名＋漢数字で、
+# 💡 番号はロビーごとに数えます（ジャンルをまたいで飛び番号にしません）
 on voice_state {
   bot_permission manage_channels, move_members
   guild_only
   if before.channel == none and after.channel exists {
-    send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "{member.mention} → {after.channel.name}", "voice_join")
+    send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "{member.mention} → {channel_link(after.channel.name, after.channel.id)}", "voice_join")
   }
   if before.channel exists and after.channel == none {
-    send_log_to(voice_log_target("leave", before.channel.id, before.channel.category_id), "{member.mention} ← {before.channel.name}", "voice_leave")
+    send_log_to(voice_log_target("leave", before.channel.id, before.channel.category_id), "{member.mention} ← {channel_link(before.channel.name, before.channel.id)}", "voice_leave")
   }
   if before.channel exists and after.channel exists and before.channel.id != after.channel.id {
     # 💡 移動は入室側・退出側の両ジャンル録へ出し、相手側も分かる形にします
@@ -1175,28 +1366,24 @@ on voice_state {
     let join_target = voice_log_target("join", after.channel.id, after.channel.category_id)
     let leave_target = voice_log_target("leave", before.channel.id, before.channel.category_id)
     if join_target != "" and join_target == leave_target {
-      send_log_to(join_target, "{member.mention} {before.channel.name} → {after.channel.name}", "voice_move")
+      send_log_to(join_target, "{member.mention} {channel_link(before.channel.name, before.channel.id)} → {channel_link(after.channel.name, after.channel.id)}", "voice_move")
     } else {
-      send_log_to(join_target, "{member.mention} {before.channel.name} → {after.channel.name}（入室側）", "voice_move")
-      send_log_to(leave_target, "{member.mention} {before.channel.name} → {after.channel.name}（退出側）", "voice_move")
+      send_log_to(join_target, "{member.mention} {channel_link(before.channel.name, before.channel.id)} → {channel_link(after.channel.name, after.channel.id)}（入室側）", "voice_move")
+      send_log_to(leave_target, "{member.mention} {channel_link(before.channel.name, before.channel.id)} → {channel_link(after.channel.name, after.channel.id)}（退出側）", "voice_move")
     }
   }
   if after.channel exists and dict_has(guild_store.vc_lobbies, after.channel.id) and not member.bot {
     let lobby = dict_get(guild_store.vc_lobbies, after.channel.id, {})
     let temp_name = "{member.display_name}の部屋"
     if dict_get(lobby, "mode", "username") == "numbered" {
+      # 💡 採番はロビーごとに数えます。旧全体カウンターは総数として
+      # 💡 加算だけ続け、命名には使いません
       guild_store.vc_counter += 1
-      let numerals = ["壱", "弐", "参", "肆", "伍", "陸", "漆", "捌", "玖", "拾"]
-      let base_name = dict_get(lobby, "base", "")
-      if base_name == "" {
-        base_name = "宴"
-      }
-      let index = guild_store.vc_counter - 1
-      if index < 10 {
-        temp_name = "{base_name}・{numerals[index]}"
-      } else {
-        temp_name = "{base_name}・{guild_store.vc_counter}"
-      }
+      let counters = guild_store.vc_counters
+      let next_number = dict_get(counters, after.channel.id, 0) + 1
+      counters[after.channel.id] = next_number
+      guild_store.vc_counters = counters
+      temp_name = vc_numbered_name(dict_get(lobby, "base", ""), next_number)
     }
     let created = after.channel
     let category_id = dict_get(lobby, "category_id", "")
@@ -1228,21 +1415,25 @@ on voice_state {
 # 🧵 スレッド作成ログ（カテゴリー別を全体より優先します）
 # 💡 channelはスレッド自身を指すため、括弧内は親チャンネル名を表示します
 on thread_create {
-  let parent_name = "不明なチャンネル"
+  let parent_text = "不明なチャンネル"
   if thread.parent exists {
-    parent_name = thread.parent.name
+    parent_text = channel_link(thread.parent.name, thread.parent.id)
   }
+  let thread_text = channel_link(thread.name, thread.id)
   let category_log = targeted_log_channel_id("thread_category", channel.category_id)
   if category_log != "" {
-    send_log_to(category_log, "{thread.name}（{parent_name}）", "thread")
+    send_log_to(category_log, "{thread_text}（親: {parent_text}）", "thread")
   } else {
-    send_log("thread", "{thread.name}（{parent_name}）")
+    if channel.category_id == "" {
+      # 🔐 カテゴリーがあるのに開設録が未設定の分は全体へ流しません（カテゴリー無しだけ全体へ）
+      send_log("thread", "{thread_text}（親: {parent_text}）")
+    }
   }
 }
 
 # ✉️ 招待リンク作成ログ
 on invite_create {
-  send_log("invite_create", "{channel.mention}（コード: {invite.code}）")
+  send_log("invite_create", "{channel_link(channel.name, channel.id)}（コード: {invite.code}）")
 }
 
 # ⚙️ 参加時メッセージ設定
@@ -1266,7 +1457,7 @@ command_group welcome {
     }
     guild_store.welcome_channel_id = channel.id
     guild_store.welcome_message = message
-    reply ephemeral "参加時メッセージを設定しました（送信先: {channel.mention}）"
+    reply ephemeral "参加時メッセージを設定しました（送信先: {channel_link(channel.name, channel.id)}）"
   }
 
   command disable {
@@ -1301,7 +1492,7 @@ command_group goodbye {
     }
     guild_store.goodbye_channel_id = channel.id
     guild_store.goodbye_message = message
-    reply ephemeral "退出時メッセージを設定しました（送信先: {channel.mention}）"
+    reply ephemeral "退出時メッセージを設定しました（送信先: {channel_link(channel.name, channel.id)}）"
   }
 
   command disable {
@@ -1372,7 +1563,14 @@ command_group autorole {
     if target == "all" or target == "bot" {
       guild_store.autorole_bot_role_id = ""
     }
-    reply ephemeral "自動ロールを無効化しました（対象: {target}）"
+    let target_label = "すべて"
+    if target == "user" {
+      target_label = "ユーザー用のみ"
+    }
+    if target == "bot" {
+      target_label = "Bot用のみ"
+    }
+    reply ephemeral "自動ロールを無効化しました（対象: {target_label}）"
   }
 
   command show {
@@ -1581,7 +1779,7 @@ command_group logs {
       stop
     }
     if set_log(event, channel.id, target_id) {
-      reply ephemeral "ログ送信先を設定しました（種別: {event}、送信先: {channel.mention}）"
+      reply ephemeral "ログ送信先を設定しました（種別: {log_event_label(event)}、送信先: {channel_link(channel.name, channel.id)}）"
     } else {
       reply ephemeral "この種別では対象のカテゴリーIDまたはチャンネルID（target_id）が必要です"
     }
@@ -1625,7 +1823,7 @@ command_group logs {
       stop
     }
     if clear_log(event, target_id) {
-      reply ephemeral "ログ送信先を解除しました（種別: {event}）"
+      reply ephemeral "ログ送信先を解除しました（種別: {log_event_label(event)}）"
     } else {
       reply ephemeral "この種別では対象のカテゴリーIDまたはチャンネルID（target_id）が必要です"
     }
@@ -1659,8 +1857,8 @@ command_group sticky {
     stickies[channel.id] = {message: message, message_id: old_id}
     guild_store.sticky_messages = stickies
     repost_sticky(channel)
-    send_log("sticky_set", "{channel.mention}\n実行: {author.mention}")
-    reply ephemeral "固定メッセージを設定しました（対象: {channel.mention}）"
+    send_log("sticky_set", "{channel_link(channel.name, channel.id)}\n実行: {author.mention}")
+    reply ephemeral "固定メッセージを設定しました（対象: {channel_link(channel.name, channel.id)}）"
   }
 
   command remove {
@@ -1689,8 +1887,8 @@ command_group sticky {
       let stickies = guild_store.sticky_messages
       dict_remove(stickies, channel.id)
       guild_store.sticky_messages = stickies
-      send_log("sticky_remove", "{channel.mention}\n実行: {author.mention}")
-      reply ephemeral "固定メッセージを解除しました（対象: {channel.mention}）"
+      send_log("sticky_remove", "{channel_link(channel.name, channel.id)}\n実行: {author.mention}")
+      reply ephemeral "固定メッセージを解除しました（対象: {channel_link(channel.name, channel.id)}）"
     } else {
       reply ephemeral "そのチャンネルには固定メッセージが設定されていません"
     }
@@ -1707,7 +1905,7 @@ command_group sticky {
       let lines = []
       for channel_id, sticky in guild_store.sticky_messages {
         if count(lines) < 20 {
-          append(lines, "<#{channel_id}>: {truncate_text(mask_secrets(dict_get(sticky, \"message\", \"\")), 80)}")
+          append(lines, "{channel_link_by_id(channel_id)}: {channel_mentions_to_links(truncate_text(mask_secrets(dict_get(sticky, \"message\", \"\")), 80))}")
         }
       }
       let omitted = ""
@@ -1846,7 +2044,7 @@ command_group vc-auto {
     let lobbies = guild_store.vc_lobbies
     lobbies[lobby.id] = {category_id: category_id, mode: mode, base: base}
     guild_store.vc_lobbies = lobbies
-    reply ephemeral "ロビー {lobby.mention} を登録しました。ロビーに参加すると専用ボイスチャンネルを作成し、誰もいなくなると削除します。"
+    reply ephemeral "ロビー {channel_link(lobby.name, lobby.id)} を登録しました。ロビーに参加すると専用ボイスチャンネルを作成し、誰もいなくなると削除します。"
   }
 
   command remove {
@@ -1859,10 +2057,12 @@ command_group vc-auto {
       stop
     }
     if dict_has(guild_store.vc_lobbies, lobby.id) {
+      # 💡 ロビーを解除しても採番カウンターは消しません
+      # 💡 （再登録したときは続きの番号から採番します）
       let lobbies = guild_store.vc_lobbies
       dict_remove(lobbies, lobby.id)
       guild_store.vc_lobbies = lobbies
-      reply ephemeral "ロビー {lobby.mention} の登録を解除しました"
+      reply ephemeral "ロビー {channel_link(lobby.name, lobby.id)} の登録を解除しました"
     } else {
       reply ephemeral "そのロビーVCは登録されていません"
     }
@@ -1887,7 +2087,14 @@ command_group vc-auto {
       let lines = []
       for lobby_id, lobby in guild_store.vc_lobbies {
         if count(lines) < 20 {
-          append(lines, "ロビー {lobby_id}（方式: {dict_get(lobby, \"mode\", \"username\")}）")
+          if dict_get(lobby, "mode", "username") == "numbered" {
+            # 💡 採番方式は次に付く名前も出します（未採番のロビーは壱から）
+            let next_number = dict_get(guild_store.vc_counters, lobby_id, 0) + 1
+            let next_name = vc_numbered_name(dict_get(lobby, "base", ""), next_number)
+            append(lines, "ロビー {channel_link_by_id(lobby_id)}（方式: 採番方式、次は「{next_name}」）")
+          } else {
+            append(lines, "ロビー {channel_link_by_id(lobby_id)}（方式: ユーザー名方式）")
+          }
         }
       }
       if count(guild_store.vc_lobbies) > 20 {
@@ -1976,13 +2183,13 @@ command game-logs {
   if user exists {
     for entry in recent_records("game_logs", 100, user) {
       if count(lines) < 20 and (game_filter == "" or entry.game == game_filter) {
-        append(lines, "{entry.game}: {entry.delta}pt（{dict_get(entry, \"reason\", \"\")}）")
+        append(lines, "{game_label(entry.game)}: {entry.delta}pt（{dict_get(entry, \"reason\", \"\")}）")
       }
     }
   } else {
     for entry in recent_records("game_logs", 100) {
       if count(lines) < 20 and (game_filter == "" or entry.game == game_filter) {
-        append(lines, "{entry.game}: {entry.delta}pt（{dict_get(entry, \"reason\", \"\")}）")
+        append(lines, "{game_label(entry.game)}: {entry.delta}pt（{dict_get(entry, \"reason\", \"\")}）")
       }
     }
   }

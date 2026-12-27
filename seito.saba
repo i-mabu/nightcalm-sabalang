@@ -35,8 +35,8 @@ bot "星燈" {
   http {
     # 💡 サイトAPI（プレースホルダ。実ホストへ差し替えてください）
     allow "yanagisaba.pages.dev"
-    # 💡 /aiの同一マシンllama（ポートはプレースホルダ。実ポートへ差し替えてください）
-    allow_local "127.0.0.1:8080"
+    # 💡 /aiの同一マシンllama（llama-server、ポート8083）
+    allow_local "127.0.0.1:8083"
     timeout 30
     max_bytes 262144
   }
@@ -256,6 +256,51 @@ fn game_gate() {
 }
 
 # 💡 付与額の表示（+10pt／-5pt／±0pt）です
+
+# 🔗 チャンネル名を平文＋リンクで出します（見れない人にも「不明」にならない形）
+fn channel_link(channel_name: string, channel_id: string) {
+  let safe_name = replace(replace(channel_name, "[", "［"), "]", "］")
+  if channel_id == "" {
+    return "#{safe_name}"
+  }
+  return "[#{safe_name}](https://discord.com/channels/{guild.id}/{channel_id})"
+}
+
+# 🔗 IDだけ分かっているチャンネルの平文名＋リンクです（見つからなければIDで出します）
+fn channel_link_by_id(channel_id: string) {
+  let found = find_channel(guild, channel_id)
+  if found exists {
+    return channel_link(found.name, channel_id)
+  }
+  return "[#チャンネル {channel_id}](https://discord.com/channels/{guild.id}/{channel_id})"
+}
+
+# 💡 サイト問い合わせの分類コードの日本語表示です（未知の値はそのまま出します）
+fn contact_category_label(category: string) {
+  if category == "general" {
+    return "一般"
+  }
+  if category == "question" {
+    return "質問"
+  }
+  if category == "request" {
+    return "要望"
+  }
+  if category == "report" {
+    return "通報・報告"
+  }
+  if category == "bug" {
+    return "不具合"
+  }
+  if category == "appeal" {
+    return "異議申し立て"
+  }
+  if category == "other" {
+    return "その他"
+  }
+  return category
+}
+
 fn delta_text(delta: number) {
   if delta > 0 {
     return "+{delta}pt"
@@ -639,7 +684,7 @@ command_group role-panel {
       }
     }
     save_panel(sent.id, {title: title, role_ids: role_ids, labels: label_lines, channel_id: channel.id, created_by: author.id})
-    reply ephemeral "ロールパネルを {channel.mention} に投稿しました。"
+    reply ephemeral "ロールパネルを {channel_link(channel.name, channel.id)} に投稿しました。"
   }
 
   command remove {
@@ -1099,7 +1144,7 @@ command_group ticket {
             append(lines, "{entry.author.name}: {truncate_text(entry.content, 100)}")
           }
         }
-        let body = "開いた人: <@{owner_id}>\n開いた時刻: {jst_text(dict_get(ticket, \"opened_at\", \"\"))}\n閉じた人: {author.mention}\n会話要約（新しい順、最大20件）:\n{join(lines, \"\\n\")}"
+        let body = "開いた人: <@{owner_id}>\n開いた時刻: {jst_text(dict_get(ticket, \"opened_at\", \"\"))}（日本時間）\n閉じた人: {author.mention}\n会話要約（新しい順、最大20件）:\n{join(lines, \"\\n\")}"
         if record.type == "forum" {
           # 💡 フォーラム投稿は本文文字列のみのため、見出しを本文へ戻します
           create_forum_post(record, "チケット記録 {channel.name}", truncate_text("🎫 チケット記録: {channel.name}\n{body}", 2000))
@@ -1175,7 +1220,7 @@ on button ticket_open {
       }
     }
   }
-  reply ephemeral "チケット {created.mention} を開きました。"
+  reply ephemeral "チケット {channel_link(created.name, created.id)} を開きました。"
 }
 
 # 📌 /tsukigakure 月隠れ制度（担当のみが扱う非公開相談）
@@ -1278,7 +1323,7 @@ command_group tsukigakure {
         }
       }
     }
-    reply ephemeral "限定チャンネル {created.mention} を作成しました。"
+    reply ephemeral "限定チャンネル {channel_link(created.name, created.id)} を作成しました。"
   }
 
   command vc {
@@ -1341,7 +1386,7 @@ on button tsuki_open {
   # 💡 同じ相談者の月隠れ部屋が開いている間は、重ねて作りません
   for channel_id, ticket in guild_store.ticket_channels {
     if dict_get(ticket, "owner_id", "") == author.id and dict_get(ticket, "kind", "") == "tsukigakure" {
-      reply ephemeral "すでに開いている月隠れ相談があります（<#{channel_id}>）。そちらで相談を続けてください。"
+      reply ephemeral "すでに開いている月隠れ相談があります（{channel_link_by_id(channel_id)}）。そちらで相談を続けてください。"
       stop
     }
   }
@@ -1382,7 +1427,7 @@ on button tsuki_open {
       }
     }
   }
-  reply ephemeral "月隠れ相談の部屋 {created.mention} を開きました。"
+  reply ephemeral "月隠れ相談の部屋 {channel_link(created.name, created.id)} を開きました。"
 }
 
 # 💡 手動で削除されたチケット・月隠れ相談の部屋は、記録が残ると
@@ -2008,11 +2053,11 @@ command ranking {
 }
 
 # 📌 /ai ローカルAI（同一マシンのllamaへallow_localで接続）
-# 💡 接続先はbot宣言のallow_local "127.0.0.1:8080"（プレースホルダのポート）。
-# 💡 実ポートへ差し替え、モデル名は環境変数NIGHTCALM_AI_MODELで渡します。
+# 💡 接続先はbot宣言のallow_local "127.0.0.1:8083"（llama-server）。
+# 💡 モデル名は環境変数NIGHTCALM_AI_MODELで渡します。
 # 💡 dry-run / saba testでは実通信せず、スタブ応答なしとして案内まで通ります
 command ai {
-  description "ローカルAIに質問します（現在は保留中）"
+  description "ローカルAIに質問します"
   guild_only
   cooldown 10 seconds per user
 
@@ -2032,7 +2077,7 @@ command ai {
   defer ephemeral
   try {
     let model = env("NIGHTCALM_AI_MODEL", "local-model")
-    let response = http_post("http://127.0.0.1:8080/v1/chat/completions", {json: {model: model, stream: false, messages: [{role: "user", content: prompt}]}})
+    let response = http_post("http://127.0.0.1:8083/v1/chat/completions", {json: {model: model, stream: false, messages: [{role: "user", content: prompt}]}})
     if response.ok {
       let answer = response.json.choices[0].message.content
       followup ephemeral {
@@ -2047,7 +2092,7 @@ command ai {
       followup ephemeral {
         embed {
           title "🤖 ローカルAI"
-          description "ローカルAIは現在保留中です。応答がありませんでした（status {response.status}）。llamaが起動しているか、allow_localのポートが合っているか確認してください。"
+          description "ローカルAIから応答がありませんでした（状態コード {response.status}）。llamaが起動しているか確認してください。"
           color "#ED4245"
           timestamp now
         }
@@ -2058,7 +2103,7 @@ command ai {
     followup ephemeral {
       embed {
         title "🤖 ローカルAI"
-        description truncate_text("ローカルAIは現在保留中です。接続できませんでした。llamaが起動しているか確認してください。（{error.message}）", 3500)
+        description truncate_text("ローカルAIに接続できませんでした。llamaが起動しているか確認してください。（{error.message}）", 3500)
         color "#ED4245"
         timestamp now
       }
@@ -2191,9 +2236,9 @@ command_group invite {
     let lines = []
     for entry in recent_records("invite_joins", 10) {
       if dict_get(entry, "known", false) {
-        append(lines, "{entry.name}（招待者: <@{dict_get(entry, \"inviter_id\", \"\")}>、{jst_text(entry.created_at)}）")
+        append(lines, "{entry.name}（招待者: <@{dict_get(entry, \"inviter_id\", \"\")}>、{jst_text(entry.created_at)}（日本時間））")
       } else {
-        append(lines, "{entry.name}（招待者不明、{jst_text(entry.created_at)}）")
+        append(lines, "{entry.name}（招待者不明、{jst_text(entry.created_at)}（日本時間））")
       }
     }
     if count(lines) == 0 {
@@ -2275,7 +2320,7 @@ on button invite_issue {
   }
   let invite = create_invite(destination, {max_age: 86400, max_uses: 1, unique: true, reason: "招待リンク発行: {author.id}"})
   member_store.invite_code = invite.code
-  log "招待リンク発行: {author.mention}（{author.id}）→ {destination.mention} コード {invite.code}（1回だけ・24時間有効）"
+  log "招待リンク発行: {author.mention}（{author.id}）→ {channel_link(destination.name, destination.id)} コード {invite.code}（1回だけ・24時間有効）"
   reply ephemeral {
     embed {
       title "🔗 招待リンク"
@@ -3032,7 +3077,7 @@ on modal recruit_form {
       }
     }
     save_recruit(sent.id, state)
-    reply ephemeral "募集を {target.mention} へ投稿しました。"
+    reply ephemeral "募集を {channel_link(target.name, target.id)} へ投稿しました。"
     stop
   }
   let sent = reply {
@@ -3207,7 +3252,7 @@ command_group recruit-route {
     }
     routes[name] = {channel_id: channel.id, channel_name: channel.name}
     guild_store.recruit_routes = routes
-    reply ephemeral "ジャンル「{name}」の募集投稿先を {channel.mention} に設定しました。"
+    reply ephemeral "ジャンル「{name}」の募集投稿先を {channel_link(channel.name, channel.id)} に設定しました。"
   }
 
   command list {
@@ -3227,7 +3272,7 @@ command_group recruit-route {
       let route = dict_get(guild_store.recruit_routes, genre, {})
       let target = find_channel(guild, dict_get(route, "channel_id", ""))
       if target exists {
-        append(lines, "・{genre} → {target.mention}")
+        append(lines, "・{genre} → {channel_link(target.name, target.id)}")
       } else {
         append(lines, "・{genre} → （チャンネルが見つかりません: {dict_get(route, \"channel_name\", \"\")}）")
       }
@@ -3414,7 +3459,7 @@ command_group staff-roles {
 # 💡 許可・ブラックリストの変更はenv overrideとして共有storeへ入り、5体すべてへ
 # 💡 効きます。環境変数の初期リストも削除印で無効化でき、再度追加で戻ります。
 # 💡 現在のサーバーが対象のallow-remove・blacklist-addでは、返信の後に
-# 💡 leave_guildでBot自身が退出します（他サーバーは次回guild_joinで退出します）
+# 💡 leave_guildでBot自身が退出します（他サーバーは次回そのサーバーへ参加したときに退出します）
 command_group owner {
   description "Botオーナー専用です。許可リストとブラックリストを管理します"
   bot_owner_only
@@ -3432,7 +3477,7 @@ command_group owner {
     reply ephemeral {
       embed {
         title "🛠️ 星燈の状態"
-        description "現在のサーバー: {guild.name}（メンバー {guild.member_count}人）\n許可サーバー: {allowed_count} 件（env override適用後）\nブラックリスト: {blacklisted_count} 件（env override適用後）\nサイト連携: {site_state} / heartbeat送信 {global_store.heartbeat_count} 回（失敗 {global_store.heartbeat_failures} 回）\n応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)}"
+        description "現在のサーバー: {guild.name}（メンバー {guild.member_count}人）\n許可サーバー: {allowed_count} 件（環境変数の上書き適用後）\nブラックリスト: {blacklisted_count} 件（環境変数の上書き適用後）\nサイト連携: {site_state} / heartbeat送信 {global_store.heartbeat_count} 回（失敗 {global_store.heartbeat_failures} 回）\n応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)}"
         color "#5865F2"
         timestamp now
       }
@@ -3482,7 +3527,7 @@ command_group owner {
       reply ephemeral "サーバー {guild_id} を許可リストから削除しました（現在 {count(updated)} 件）。このサーバーから退出します。"
       leave_guild guild reason "許可リストから削除されました"
     } else {
-      reply ephemeral "サーバー {guild_id} を許可リストから削除しました（現在 {count(updated)} 件）。参加中の場合は次回guild_joinで退出します。"
+      reply ephemeral "サーバー {guild_id} を許可リストから削除しました（現在 {count(updated)} 件）。参加中の場合は次回そのサーバーへ参加したときに退出します。"
     }
   }
 
@@ -3514,7 +3559,7 @@ command_group owner {
     } else { if already {
       reply ephemeral "サーバー {guild_id} はすでにブラックリストにあります（現在 {count(updated)} 件）。"
     } else {
-      reply ephemeral "サーバー {guild_id} をブラックリストへ登録しました（現在 {count(updated)} 件、5体すべてに反映されます）。参加中の場合は次回guild_joinで退出します。"
+      reply ephemeral "サーバー {guild_id} をブラックリストへ登録しました（現在 {count(updated)} 件、5体すべてに反映されます）。参加中の場合は次回そのサーバーへ参加したときに退出します。"
     } }
   }
 
@@ -3546,7 +3591,7 @@ command_group owner {
     reply ephemeral {
       embed {
         title "🛠️ 許可・ブラックリスト"
-        description truncate_text("許可サーバー（env override適用後）: {allowed}\nブラックリスト（env override適用後）: {blacklisted}\n現在のサーバー: {guild.name}（{guild.id}）", 3500)
+        description truncate_text("許可サーバー（環境変数の上書き適用後）: {allowed}\nブラックリスト（環境変数の上書き適用後）: {blacklisted}\n現在のサーバー: {guild.name}（{guild.id}）", 3500)
         color "#5865F2"
         timestamp now
       }
@@ -3682,7 +3727,7 @@ schedule site_contact_poll {
             allow_mention staff_role
             embed {
               title truncate_text("📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）", 200)
-              description "呼び名：{item.displayName}\n分類：{item.category}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{item.createdAt}\n\n{truncate_text(item.body, 3500)}"
+              description "呼び名：{item.displayName}\n分類：{contact_category_label(item.category)}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{jst_text(item.createdAt)}（日本時間）\n\n{truncate_text(item.body, 3500)}"
               color "#5865F2"
               timestamp now
             }
@@ -3692,7 +3737,7 @@ schedule site_contact_poll {
             content "<@{item.discordId}> さん"
             embed {
               title truncate_text("📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）", 200)
-              description "呼び名：{item.displayName}\n分類：{item.category}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{item.createdAt}\n\n{truncate_text(item.body, 3500)}"
+              description "呼び名：{item.displayName}\n分類：{contact_category_label(item.category)}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{jst_text(item.createdAt)}（日本時間）\n\n{truncate_text(item.body, 3500)}"
               color "#5865F2"
               timestamp now
             }

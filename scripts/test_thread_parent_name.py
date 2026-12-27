@@ -32,9 +32,11 @@ def main() -> None:
             id="200000000000000009", name="log")
         guild = FakeGuild(channels=[parent, log_channel])
         member = FakeMember(permissions={"manage_guild"})
+        # 💡 開設録は親チャンネル別の宛先へ送る（全体へは流さない）
         fake.run_command(
             "logs set",
-            {"event": "thread", "channel": log_channel},
+            {"event": "thread_category", "channel": log_channel,
+             "target_id": parent.id},
             member=member, guild=guild)
         thread = FakeThread(
             name="new-thread", guild=guild, parent=parent)
@@ -44,7 +46,10 @@ def main() -> None:
             for action in result.actions
             for embed in action.embeds
         ]
-        expected = "new-thread（general）"
+        expected = ("[#new-thread](https://discord.com/channels/"
+                    "300000000000000001/200000000000000001)"
+                    "（親: [#general](https://discord.com/channels/"
+                    "300000000000000001/200000000000000002)）")
         assert expected in descriptions, (
             f"親チャンネル名が表示されていません: {descriptions}")
         print("thread parent name ok")
