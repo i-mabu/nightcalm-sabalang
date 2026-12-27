@@ -179,7 +179,8 @@ fn list_contains(values: list, target: string) {
 # 💡 紡言の運営判定にも同じ登録が効きます。引けない登録は無視します）
 fn has_registered_role(key: string) {
   let role_id = dict_get(guild_store.staff_roles, key, "")
-  if role_id == "" {
+  # 🔐 @everyoneが登録されていても全員を運営扱いしないよう判定から外します
+  if role_id == "" or role_id == guild.id {
     return false
   }
   let role = find_role(guild, role_id)
@@ -1097,6 +1098,11 @@ command_group ticket {
       reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
       stop
     }
+    # 🔐 @everyoneを担当にすると全員がチケットを見られるため拒否します
+    if staff_role.id == guild.id {
+      reply ephemeral "チケット受付パネルは設置されませんでした。@everyoneはチケット担当ロールに指定できません。運営専用のロールを指定してください。"
+      stop
+    }
     guild_store.ticket_category = category.id
     guild_store.ticket_staff_role = staff_role.id
     if record_channel exists {
@@ -1248,6 +1254,11 @@ command_group tsukigakure {
 
     if not is_admin_staff() {
       reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    # 🔐 @everyoneを担当にすると全員が相談を見られるため拒否します
+    if staff_role.id == guild.id {
+      reply ephemeral "月隠れ相談の受付パネルは設置されませんでした。@everyoneは月隠れ担当ロールに指定できません。担当専用のロールを指定してください。"
       stop
     }
     guild_store.tsuki_category = category.id
@@ -3347,6 +3358,31 @@ command_group staff-roles {
 
     if not is_admin_staff() {
       reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    # 🔐 @everyoneを役職に登録すると全員が運営扱いになるため、1つでも
+    # 🔐 指定されていたら部分更新せず全体を拒否します
+    let everyone_specified = false
+    if tsukishu exists and tsukishu.id == guild.id {
+      everyone_specified = true
+    }
+    if kinji exists and kinji.id == guild.id {
+      everyone_specified = true
+    }
+    if tsukiji exists and tsukiji.id == guild.id {
+      everyone_specified = true
+    }
+    if yoimori exists and yoimori.id == guild.id {
+      everyone_specified = true
+    }
+    if yaji exists and yaji.id == guild.id {
+      everyone_specified = true
+    }
+    if yaei exists and yaei.id == guild.id {
+      everyone_specified = true
+    }
+    if everyone_specified {
+      reply ephemeral "役職ロールは登録されませんでした。@everyoneは役職ロールに指定できません。役職専用のロールを指定してください。"
       stop
     }
     let roles = guild_store.staff_roles

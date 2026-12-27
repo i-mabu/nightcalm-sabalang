@@ -53,6 +53,8 @@ store global {
   heartbeat_failures: number default 0
   # 💡 未設定警告を毎分出さないための印です
   heartbeat_warned: boolean default false
+  # 💡 自動読み上げ失敗の案内を間引くための前回案内時刻です
+  voice_warned_at: number default 0
 }
 
 # 💡 サーバー設定と文字起こしの状態。transcribe_channelは投稿先チャンネルIDです
@@ -259,14 +261,19 @@ fn is_admin_staff() {
 
 # 💡 運営ランク: 夜衛1・夜司2・宵守/月司3・近侍/月主4。サーバー管理権限は4相当
 # 💡 同名ロールの漏れを防ぐため、登録ロールIDで引いたロール自体で判定します
+# 💡 ブラックリスト対象者は、役職ロールを持っていても運営操作を止めます
 fn staff_rank() {
+  if member_store.blacklisted {
+    return 0
+  }
   if has_permission(author, "manage_guild") {
     return 4
   }
   let rank = 0
   for key, value in {yaei: 1, yaji: 2, yoimori: 3, tsukiji: 3, kinji: 4, tsukishu: 4} {
     let role_id = dict_get(guild_store.staff_roles, key, "")
-    if role_id != "" {
+    # 🔐 @everyoneが登録されていても全員を運営扱いしないよう判定から外します
+    if role_id != "" and role_id != guild.id {
       let role = find_role(guild, role_id)
       if role exists and author.has_role(role) and value > rank {
         rank = value
@@ -351,7 +358,20 @@ on message {
   if is_blank(message.content) {
     stop
   }
-  speak spoken_text(message.content) speaker settings.speaker rate settings.speed volume settings.volume
+  try {
+    speak spoken_text(message.content) speaker settings.speaker rate settings.speed volume settings.volume
+  } catch error {
+    # 💡 失敗のたびに案内すると会話を埋めるため、案内は10分に1回へ間引きます
+    log warn "自動読み上げに失敗しました: {error.message}"
+    if timestamp() - global_store.voice_warned_at >= 600 {
+      global_store.voice_warned_at = timestamp()
+      try {
+        send channel "🔊 読み上げに失敗しました。読み上げエンジン（VOICEVOX）の起動とBotの発言権限を確認してください。（この案内は10分に1回だけ出します）"
+      } catch send_error {
+        log warn "読み上げ失敗の案内を送信できませんでした: {send_error.message}"
+      }
+    }
+  }
 }
 
 # 💡 人間がBotのいるVCからいなくなったら自動で退出します
@@ -426,12 +446,22 @@ command join {
         stop
       }
     }
-    join_voice channel
-    reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+    try {
+      join_voice channel
+      reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+    } catch error {
+      log error "ボイスチャンネルへの接続に失敗しました: {error.message}"
+      reply ephemeral "ボイスチャンネルに接続できませんでした。Botの接続権限とVCの状態を確認してください。（{error.message}）"
+    }
   } else {
     if author.voice_channel exists {
-      join_voice author.voice_channel
-      reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+      try {
+        join_voice author.voice_channel
+        reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+      } catch error {
+        log error "ボイスチャンネルへの接続に失敗しました: {error.message}"
+        reply ephemeral "ボイスチャンネルに接続できませんでした。Botの接続権限とVCの状態を確認してください。（{error.message}）"
+      }
     } else {
       reply ephemeral "ボイスチャンネルに接続できませんでした。先にVCへ入るか、接続先のボイスチャンネルを指定してください。"
     }
@@ -492,8 +522,13 @@ command say {
     stop
   }
   let settings = effective_settings()
-  speak spoken_text(text) speaker settings.speaker rate settings.speed volume settings.volume
-  reply ephemeral "読み上げキューに追加しました。"
+  try {
+    speak spoken_text(text) speaker settings.speaker rate settings.speed volume settings.volume
+    reply ephemeral "読み上げキューに追加しました。"
+  } catch error {
+    log error "読み上げに失敗しました: {error.message}"
+    reply ephemeral "読み上げできませんでした。読み上げエンジン（VOICEVOX）の起動とBotの発言権限を確認してください。（{error.message}）"
+  }
 }
 
 # ⚙️ 自分の読み上げ設定を管理します
@@ -1112,13 +1147,18 @@ on recording_end {
     }
   } catch error {
     log error "文字起こしに失敗しました: {error.message}"
-    send target {
-      embed {
-        title "🎙️ 文字起こしに失敗しました"
-        description "SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{truncate_text(error.message, 1000)}）"
-        color "#ED4245"
-        timestamp now
+    # 💡 失敗案内の送信自体が失敗しても、後段の録音削除へ必ず到達させます
+    try {
+      send target {
+        embed {
+          title "🎙️ 文字起こしに失敗しました"
+          description "SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{truncate_text(error.message, 1000)}）"
+          color "#ED4245"
+          timestamp now
+        }
       }
+    } catch send_error {
+      log warn "文字起こし失敗の案内を送信できませんでした: {send_error.message}"
     }
   }
   # 💡 成功・失敗のどちらでも、保持した録音は残さず削除します（再試行の経路は
