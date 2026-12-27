@@ -37,7 +37,8 @@ def main() -> None:
             {"event": "thread", "channel": log_channel},
             member=member, guild=guild)
         thread = FakeThread(
-            name="new-thread", guild=guild, parent=parent)
+            name="new-thread", guild=guild, parent=parent,
+            category=FakeChannel(id="", name="", type="category"))
         result = fake.dispatch_thread_create(thread, guild=guild)
         descriptions = [
             embed.get("description", "")
@@ -47,6 +48,27 @@ def main() -> None:
         expected = "🧵 スレッド作成: new-thread（general）"
         assert expected in descriptions, (
             f"親チャンネル名が表示されていません: {descriptions}")
+        # 🔐 カテゴリー別が未設定なら全体の録へ流さない
+        category = FakeChannel(
+            id="200000000000000003", name="secret-category",
+            type="category")
+        secret_parent = FakeChannel(
+            id="200000000000000004", name="secret",
+            category=category)
+        guild.channels.extend([category, secret_parent])
+        secret_thread = FakeThread(
+            name="secret-thread", guild=guild,
+            parent=secret_parent, category=category)
+        result = fake.dispatch_thread_create(
+            secret_thread, guild=guild)
+        descriptions = [
+            embed.get("description", "")
+            for action in result.actions
+            for embed in action.embeds
+        ]
+        assert not any(
+            "secret-thread" in text for text in descriptions), (
+            f"未設定カテゴリーのログが全体へ流れています: {descriptions}")
         print("thread parent name ok")
     finally:
         fake.close()

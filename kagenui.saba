@@ -880,7 +880,8 @@ fn clear_log(event: string, target_id: string) {
   return true
 }
 
-# 💡 VCログ送信先の優先解決（チャンネル別→カテゴリー別→全体）
+# 💡 VCログ送信先の優先解決（チャンネル別→カテゴリー別。全体はカテゴリー無しの場合だけ）
+# 🔐 見れないカテゴリーの入退室が全体の録へ流れないよう、未設定カテゴリーでは送りません
 fn voice_log_target(kind: string, channel_id: string, category_id: string) {
   let channel_log = targeted_log_channel_id("voice_channel", channel_id)
   if channel_log != "" {
@@ -901,6 +902,9 @@ fn voice_log_target(kind: string, channel_id: string, category_id: string) {
   let category_log = targeted_log_channel_id("voice_category", category_id)
   if category_log != "" {
     return category_log
+  }
+  if category_id != "" {
+    return ""
   }
   if kind == "join" and log_channel_id("voice_join") != "" {
     return log_channel_id("voice_join")
@@ -1265,7 +1269,10 @@ on thread_create {
   if category_log != "" {
     send_log_to(category_log, "🧵 スレッド作成: {thread.name}（{parent_name}）", "thread")
   } else {
-    send_log("thread", "🧵 スレッド作成: {thread.name}（{parent_name}）")
+    if channel.category_id == "" {
+      # 🔐 カテゴリー未設定の分は全体へ流さず、そのカテゴリーの開設録設定を待ちます
+      send_log("thread", "🧵 スレッド作成: {thread.name}（{parent_name}）")
+    }
   }
 }
 
