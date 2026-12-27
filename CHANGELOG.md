@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+- Docker移行用の個体イメージ定義を追加した。共通runtime
+  `mabu/sabalang-runtime:0.31.1` の上に個体の `.saba` だけを焼く
+  `Dockerfile`（`--build-arg BOT=<個体>`）、`compose.example.yaml`、
+  store/shared.dbの660維持と星燈 `/ai` の橋渡しを行う
+  `docker/entrypoint.sh`・`docker/ai_forward.py`、`.dockerignore`。
+  星燈の `/ai` は `allow_local "127.0.0.1:8083"` 前提で、SabaLangの
+  allow_localはループバックしか書けないため、コンテナ内だけで
+  127.0.0.1:8083をllamaサービスへ転送する形にした（`.saba`無変更。
+  言ノ葉・紡言の音声接続先はcomposeのenvironmentでサービス名へ上書き）
+
 - ログの書き方を全種別で見直した。影縫のログは見出しと本文で
   同じことを二度言わず、種別コード（message_delete等）・
   メッセージID・ISO/UTC時刻・埋め込みの色/フッター/フィールド

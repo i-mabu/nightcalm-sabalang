@@ -201,6 +201,32 @@ saba run --dry-run seito.saba --command ai --option prompt=hello
 saba run --dry-run kotonoha.saba --command join
 ```
 
+## Docker
+
+Each bot can run as a thin container image on top of the shared
+SabaLang runtime image (`mabu/sabalang-runtime:0.31.1`); only the
+bot's own `.saba` file is baked in. Secrets are never baked in and
+are passed at runtime via `env_file`, and the data directory
+(including the shared `shared.db`) is bind-mounted at the same
+absolute path as the systemd deployment, so rolling back is just
+stopping the container and starting the old unit.
+
+```bash
+docker build --build-arg BOT=tsuyu \
+  -t mabu/nightcalm-tsuyu:0.31.1-20261227 .
+```
+
+See `compose.example.yaml` for the five-bot layout. The read-aloud
+bots override `SABA_TTS_URL` / `SABA_STT_URL` to the
+`voicevox` / `whisper` service names via compose `environment`
+(the env files themselves are not rewritten). Seito's `/ai` assumes
+`allow_local "127.0.0.1:8083"`, and SabaLang's `allow_local` only
+accepts loopback destinations, so inside the seito container a
+small forwarder (`docker/ai_forward.py`, enabled with
+`NIGHTCALM_AI_FORWARD=llama:8083`) bridges container-local
+127.0.0.1:8083 to the `llama` service. The `.saba` files are
+unchanged, so the systemd deployment keeps working as-is.
+
 ## Remaining gaps
 
 Resolved items are collected in

@@ -1,0 +1,14 @@
+# 📌 ビルドコンテキストから秘密情報と生成物を除外する
+.git/
+.github/
+.env
+.env.*
+*.env
+*.store.db
+*.store.db-wal
+*.store.db-shm
+*.bak*
+*.orig
+__pycache__/
+recordings/
+data/

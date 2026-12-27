@@ -1,0 +1,127 @@
+# 📦 nightcalm 5体のcompose汎用形（本番配置の例。パス・UIDは環境に合わせる）
+# 🔐 秘密値はここへ書かない。envは現行パスを env_file で指す
+# 💡 先に共通runtime mabu/sabalang-runtime:0.31.1 を用意してから使う
+# 💡 データは現行パスを同一絶対パスでバインドマウントし、named volumeは使わない
+# 💡 shared.dbを5体で共有するため、データ全体を全員へマウントする
+# 💡 音声・AI系（voicevox / whisper / llama）は同じ外部ネットワーク
+# 💡 mabu-voice に居る前提。接続先の上書きは environment で行い、
+# 💡 envファイル自体は書き換えない（systemd版へ戻してもそのまま動く）
+name: nightcalm
+
+x-bot: &bot
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+  stop_grace_period: 30s
+  environment:
+    TZ: Asia/Tokyo
+    PYTHONUNBUFFERED: "1"
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+  mem_limit: 256m
+  memswap_limit: 256m
+  pids_limit: 256
+  networks: [voice]
+  # 📌 現行systemdユニットと同じUID:GIDを数値で指定する
+  user: "987:980"
+  volumes:
+    - /var/lib/nightcalm-sabalang/data:/var/lib/nightcalm-sabalang/data
+
+services:
+  nightcalm-tsuyu:
+    <<: *bot
+    image: mabu/nightcalm-tsuyu:0.31.1-20261227
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { BOT: tsuyu }
+    container_name: nightcalm-tsuyu
+    env_file: /etc/nightcalm-sabalang/tsuyu.env
+    labels:
+      com.mabu.service: nightcalm-tsuyu
+      com.mabu.unit: nightcalm-sabalang@tsuyu.service
+      com.mabu.project: nightcalm
+
+  nightcalm-kotonoha:
+    <<: *bot
+    image: mabu/nightcalm-kotonoha:0.31.1-20261227
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { BOT: kotonoha }
+    container_name: nightcalm-kotonoha
+    env_file: /etc/nightcalm-sabalang/kotonoha.env
+    environment:
+      TZ: Asia/Tokyo
+      PYTHONUNBUFFERED: "1"
+      # 🔊 読み上げ・文字起こしの接続先をサービス名へ上書きする
+      SABA_TTS_URL: http://voicevox:50021
+      SABA_STT_URL: http://whisper:8082
+    labels:
+      com.mabu.service: nightcalm-kotonoha
+      com.mabu.unit: nightcalm-sabalang@kotonoha.service
+      com.mabu.project: nightcalm
+
+  nightcalm-tsumugikoto:
+    <<: *bot
+    image: mabu/nightcalm-tsumugikoto:0.31.1-20261227
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { BOT: tsumugikoto }
+    container_name: nightcalm-tsumugikoto
+    env_file: /etc/nightcalm-sabalang/tsumugikoto.env
+    environment:
+      TZ: Asia/Tokyo
+      PYTHONUNBUFFERED: "1"
+      # 🔊 読み上げ・文字起こしの接続先をサービス名へ上書きする
+      SABA_TTS_URL: http://voicevox:50021
+      SABA_STT_URL: http://whisper:8082
+    labels:
+      com.mabu.service: nightcalm-tsumugikoto
+      com.mabu.unit: nightcalm-sabalang@tsumugikoto.service
+      com.mabu.project: nightcalm
+
+  nightcalm-kagenui:
+    <<: *bot
+    image: mabu/nightcalm-kagenui:0.31.1-20261227
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { BOT: kagenui }
+    container_name: nightcalm-kagenui
+    env_file: /etc/nightcalm-sabalang/kagenui.env
+    labels:
+      com.mabu.service: nightcalm-kagenui
+      com.mabu.unit: nightcalm-sabalang@kagenui.service
+      com.mabu.project: nightcalm
+
+  nightcalm-seito:
+    <<: *bot
+    image: mabu/nightcalm-seito:0.31.1-20261227
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args: { BOT: seito }
+    container_name: nightcalm-seito
+    env_file: /etc/nightcalm-sabalang/seito.env
+    environment:
+      TZ: Asia/Tokyo
+      PYTHONUNBUFFERED: "1"
+      # 🤖 /aiは allow_local "127.0.0.1:8083" 前提のため、コンテナ内の
+      # 🤖 127.0.0.1:8083をllamaサービスへ橋渡しする（docker/ai_forward.py）
+      NIGHTCALM_AI_FORWARD: llama:8083
+    labels:
+      com.mabu.service: nightcalm-seito
+      com.mabu.unit: nightcalm-sabalang@seito.service
+      com.mabu.project: nightcalm
+
+networks:
+  voice:
+    # 🌐 音声・AI系スタックが作る共有ネットワークを参照する
+    external: true
+    name: mabu-voice

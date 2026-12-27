@@ -213,6 +213,29 @@ saba run --dry-run seito.saba --command ai --option prompt=hello
 saba run --dry-run kotonoha.saba --command join
 ```
 
+## Docker
+
+各Botは共通SabaLang runtimeイメージ
+（`mabu/sabalang-runtime:0.31.1`）の上に個体の `.saba` だけを焼いた
+薄いコンテナイメージで動かせます。秘密値はイメージへ焼かず実行時に
+`env_file` で渡し、データ（5体共有の `shared.db` 含む）はsystemd版と
+同じ絶対パスへバインドマウントするため、ロールバックはコンテナ停止→
+旧ユニット起動だけで済みます。
+
+```bash
+docker build --build-arg BOT=tsuyu \
+  -t mabu/nightcalm-tsuyu:0.31.1-20261227 .
+```
+
+5体分の配置は `compose.example.yaml` を参照してください。言ノ葉・紡言の
+音声接続先はcomposeの `environment` で `voicevox` / `whisper`
+サービス名へ上書きします（envファイル自体は書き換えません）。星燈の
+`/ai` は `allow_local "127.0.0.1:8083"` 前提で、SabaLangの
+allow_localはループバックしか書けないため、星燈コンテナ内だけで
+127.0.0.1:8083を `llama` サービスへ橋渡しします
+（`docker/ai_forward.py`、`NIGHTCALM_AI_FORWARD=llama:8083` で有効化）。
+`.saba` は無変更なので、systemd版もそのまま動きます。
+
 ## 残る不足
 
 旧P0と第18〜20段階、v0.20.1〜v0.24.0で解消・確認した項目は [MISSING_FEATURES.md](MISSING_FEATURES.md) の解消済みにまとめました。録音ファイル削除操作の不在はv0.24.0の `delete_recording` で解消しました。残る主なものは、サイトAPIの実ホスト差し替えと応答JSONの調整、実接続の未検証です。
