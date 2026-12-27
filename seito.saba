@@ -412,13 +412,15 @@ fn grant_all_staff_voice(target: channel, extra_role_id: string, reason: string)
   }
 }
 
-# 💡 担当表示用の役職メンション一覧です（送信側で@silentを付けます）
+# 💡 担当表示用の役職名一覧です。Bot送信では@silentの文字だけでは
+# 💡 通知が止まらず、SabaLangにもサイレント送信の指定が無いため、
+# 💡 メンション記法ではなく「@役職名」の平文で出して通知を飛ばしません
 fn all_staff_mention_text(extra_role_id: string) {
   let mentions = []
   for role_id in all_staff_role_ids(extra_role_id) {
     let role = find_role(guild, role_id)
     if role exists {
-      append(mentions, "<@&{role.id}>")
+      append(mentions, "@{role.name}")
     }
   }
   if count(mentions) == 0 {
@@ -1255,10 +1257,9 @@ on button ticket_open {
   let tickets = guild_store.ticket_channels
   tickets[created.id] = {owner_id: author.id, owner_name: author.display_name, opened_at: now_text()}
   guild_store.ticket_channels = tickets
-  # 💡 担当の運営役職をサイレントメンションします（通知なしで名前だけ表示）
+  # 💡 担当の運営役職を平文で表示します（メンション通知は飛ばしません）
   send created {
-    content "@silent {author.mention} さん、チケットを開きました。（担当: {all_staff_mention_text(guild_store.ticket_staff_role)}）"
-    allow_mentions roles
+    content "{author.mention} さん、チケットを開きました。（担当: {all_staff_mention_text(guild_store.ticket_staff_role)}）"
     embed {
       title "🎫 チケット受付"
       description "相談内容を書いてください。閉じるときは /ticket close を実行してください。"
@@ -1349,11 +1350,10 @@ command_group tsukigakure {
     let tickets = guild_store.ticket_channels
     tickets[created.id] = {owner_id: member.id, owner_name: member.display_name, opened_at: now_text(), kind: "tsukigakure"}
     guild_store.ticket_channels = tickets
-    # 💡 担当の運営役職をサイレントメンションします（通知なしで名前だけ表示）
+    # 💡 担当の運営役職を平文で表示します（メンション通知は飛ばしません）
     send created {
-      content "@silent {member.mention} さん、月隠れ相談の部屋を開きました。（担当: {all_staff_mention_text(guild_store.tsuki_staff_role)}）"
-      allow_mentions roles
-      embed {
+      content "{member.mention} さん、月隠れ相談の部屋を開きました。（担当: {all_staff_mention_text(guild_store.tsuki_staff_role)}）"
+        embed {
         title "🌙 月隠れ相談"
         description "月隠れ相談の部屋です。ここは相談者と運営メンバー全員だけが見られます。閉じるときは /ticket close を実行してください（記録は残しません）。"
         color "#5865F2"
@@ -1432,10 +1432,9 @@ on button tsuki_open {
   let tickets = guild_store.ticket_channels
   tickets[created.id] = {owner_id: author.id, owner_name: author.display_name, opened_at: now_text(), kind: "tsukigakure"}
   guild_store.ticket_channels = tickets
-  # 💡 担当の運営役職をサイレントメンションします（通知なしで名前だけ表示）
+  # 💡 担当の運営役職を平文で表示します（メンション通知は飛ばしません）
   send created {
-    content "@silent {author.mention} さん、月隠れ相談の部屋を開きました。（担当: {all_staff_mention_text(guild_store.tsuki_staff_role)}）"
-    allow_mentions roles
+    content "{author.mention} さん、月隠れ相談の部屋を開きました。（担当: {all_staff_mention_text(guild_store.tsuki_staff_role)}）"
     embed {
       title "🌙 月隠れ相談"
       description "ここはあなたと運営メンバー全員だけが見られます。記録は残しません。閉じるときは /ticket close を実行してください。"
@@ -3757,11 +3756,10 @@ schedule site_contact_poll {
         if item.wantsReply {
           wants = "希望する"
         }
-        # 💡 担当の運営役職をサイレントメンションします（通知なしで名前だけ表示）
+        # 💡 担当の運営役職を平文で表示します（メンション通知は飛ばしません）
         send created {
-          content "@silent <@{item.discordId}> さん（担当: {all_staff_mention_text(guild_store.ticket_staff_role)}）"
-          allow_mentions roles
-          embed {
+          content "<@{item.discordId}> さん（担当: {all_staff_mention_text(guild_store.ticket_staff_role)}）"
+                embed {
             title truncate_text("📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）", 200)
             description "呼び名：{item.displayName}\n分類：{contact_category_label(item.category)}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{jst_text(item.createdAt)}（日本時間）\n\n{truncate_text(item.body, 3500)}"
             color "#5865F2"
