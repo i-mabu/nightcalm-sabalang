@@ -79,17 +79,19 @@ def main() -> None:
             f"投稿者が分かりません: {text[:200]}")
         assert "<#200000000000000010>" in text, (
             f"チャンネルが分かりません: {text[:200]}")
-        assert "メッセージID:" in text, (
-            f"メッセージIDがありません: {text[:300]}")
+        assert "メッセージID" not in text, (
+            f"メッセージIDが出ています: {text[:300]}")
+        assert "投稿" in text and "T" not in text.splitlines()[0], (
+            f"投稿時刻が日本時間表記ではありません: {text[:300]}")
 
-        # 💡 本文なし（埋め込みのみ等）でも項目が分かる
+        # 💡 本文なし（埋め込みのみ等）でも見出し行だけで済む
         result = fake.dispatch_message_delete(
             "", author=author, channel=channel, guild=guild)
         found = descriptions(result)
         assert len(found) == 1, f"削除ログが出ていません: {found}"
         text = found[0]
-        assert "（本文なし）" in text, (
-            f"本文なし表示がありません: {text[:300]}")
+        assert "（本文なし）" not in text, (
+            f"本文なし表示が出ています: {text[:300]}")
         assert "<@100000000000000002>" in text, (
             f"投稿者が分かりません: {text[:200]}")
 
@@ -121,11 +123,11 @@ def main() -> None:
         assert len(found) == 1, f"削除ログが出ていません: {found}"
         text = found[0]
         for expected in (
-                "添付 5件:", "🖼️ 画像 photo.png", "1.5 MB",
-                "image/png", "800×600", "説明: テスト画像",
+                "添付:", "🖼️ 画像 photo.png", "1.5 MB",
+                "800×600", "説明: テスト画像",
                 "🎬 動画 movie.mp4", "1280×720", "12.5秒",
                 "🎵 音声 voice.ogg", "📎 ファイル data.zip",
-                "再添付します"):
+                "再添付"):
             assert expected in text, (
                 f"「{expected}」がありません: {text[:600]}")
         # 💡 上限内のメディアだけ再添付し、その他と巨大動画は除く
@@ -153,10 +155,10 @@ def main() -> None:
         assert len(found) == 1, f"削除ログが出ていません: {found}"
         text = found[0]
         for expected in (
-                "（本文なし）", "埋め込み 1件:", "📣 募集",
+                "埋め込み: 📣 募集",
                 "募集の説明文です", "https://example.com/recruit",
-                "スタンプ 1件: saba（png）", "返信元:",
-                "元の投稿です", "メンション 1人:",
+                "スタンプ: saba", "返信元:",
+                "元の投稿です", "メンション:",
                 "👍×3", "ピン留め"):
             assert expected in text, (
                 f"「{expected}」がありません: {text[:800]}")
@@ -180,10 +182,10 @@ def main() -> None:
         assert names == ["cached.png"], (
             f"一時保存からの再添付ができていません: {names}")
         found = descriptions(result)
-        assert "再添付します" in found[0], (
+        assert "再添付" in found[0], (
             f"再添付の案内がありません: {found[0][:600]}")
 
-        # 💡 埋め込み詳細（フィールド・フッター・色・画像・著者・時刻）
+        # 💡 埋め込みは要点だけ（種別・色・フッター・時刻は出さない）
         detail = FakeMessage(
             content="", author=author, channel=channel, guild=guild,
             deleted=True,
@@ -208,11 +210,8 @@ def main() -> None:
         assert len(found) == 1, f"削除ログが出ていません: {found}"
         text = found[0]
         for expected in (
-                "詳細つき", "フィールド 2件:", "項目1: 値1",
-                "項目2: 値2", "色 #5865F2", "著者 著者名",
-                "時刻 2026-12-27T01:00:00+00:00",
-                "画像あり（640×480）", "サムネイルあり",
-                "フッター: フッター文",
+                "詳細つき", "項目1: 値1",
+                "項目2: 値2", "画像あり",
                 "https://example.com/page?…（秘匿のため省略）"):
             assert expected in text, (
                 f"「{expected}」がありません: {text[:900]}")
@@ -220,6 +219,9 @@ def main() -> None:
             f"秘匿クエリがそのまま出ています: {text[:900]}")
         assert "example.com/image.png" not in text, (
             "画像URLは有無だけを出す想定です")
+        for absent in ("色 #", "フッター", "2026-12-27T", "著者名"):
+            assert absent not in text, (
+                f"生データ「{absent}」が出ています: {text[:900]}")
 
         # 💡 本文が同じでも埋め込みだけの編集は記録する
         fake.run_command(
@@ -244,8 +246,7 @@ def main() -> None:
         assert len(found) == 1, f"編集ログが出ていません: {found}"
         text = found[0]
         for expected in ("本文は変わっていません",
-                         "後から付いた埋め込み",
-                         "フッター: 編集フッター"):
+                         "後から付いた埋め込み"):
             assert expected in text, (
                 f"「{expected}」がありません: {text[:900]}")
 

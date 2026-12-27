@@ -1,0 +1,109 @@
+# 📌 ログ文面の見やすさの回帰検査
+"""影縫のログが種別コード・ISO時刻・埋め込み全ダンプを
+出さず、一目で分かる短い形か確かめる。
+
+使い方:
+    python scripts/test_log_readability.py
+"""
+
+from __future__ import annotations
+
+import pathlib
+
+from sabalang.fake import (
+    FakeChannel,
+    FakeDiscord,
+    FakeGuild,
+    FakeMember,
+    FakeMessage,
+)
+from sabalang.loader import load_program
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+
+def embeds(result) -> list[dict]:
+    """💡 送信された埋め込みを集める。"""
+    return [
+        embed
+        for action in result.actions
+        for embed in action.embeds
+    ]
+
+
+def main() -> None:
+    """💡 VC入室埋め込みの削除など、実画面で見にくかった形を流す。"""
+    program = load_program(ROOT / "kagenui.saba")
+    fake = FakeDiscord(program)
+    try:
+        log_channel = FakeChannel(
+            id="200000000000000009", name="log")
+        channel = FakeChannel(
+            id="200000000000000010", name="join-log")
+        guild = FakeGuild(channels=[log_channel, channel])
+        operator = FakeMember(permissions={"manage_guild"})
+        fake.run_command(
+            "logs set",
+            {"event": "message_delete", "channel": log_channel},
+            member=operator, guild=guild)
+        bot = FakeMember(
+            id="100000000000000005", name="影縫", bot=True)
+
+        # 💡 スクリーンショット再現: VC入室ログ埋め込みが消えた場合
+        message = FakeMessage(
+            content="", author=bot, channel=channel, guild=guild,
+            deleted=True,
+            embeds=[{
+                "title": "🎙️ VC入室",
+                "description": "<@100000000000000006> → 評議の座",
+                "color": 0x57F287,
+                "timestamp": "2026-12-27T03:41:19+00:00",
+                "footer": "影縫 | 夜凪",
+                "fields": [
+                    {"name": "種別", "value": "voice_join",
+                     "inline": True},
+                ],
+            }])
+        result = fake.dispatch_event(
+            "message_delete",
+            {"message": message, "author": bot, "member": bot,
+             "channel": channel, "guild": guild},
+            member=bot, guild=guild)
+        found = embeds(result)
+        assert len(found) == 1, f"削除ログが出ていません: {found}"
+        embed = found[0]
+        text = embed.get("description", "")
+        assert embed.get("title") == "🗑️ メッセージ削除", embed
+        assert not embed.get("fields"), (
+            f"種別フィールドが残っています: {embed}")
+        assert "埋め込み: 🎙️ VC入室" in text, text
+        assert "評議の座" in text, text
+        for absent in (
+                "voice_join", "message_delete", "種別", "#57F287",
+                "フッター", "2026-12-27T", "（本文なし）",
+                "メッセージID", "フィールド"):
+            assert absent not in text, (
+                f"生データ「{absent}」が出ています: {text}")
+        assert len(text.splitlines()) <= 3, (
+            f"削除ログが長すぎます: {text}")
+
+        # 💡 通常メッセージ削除も見出し行＋本文だけ
+        author = FakeMember(
+            id="100000000000000002", name="poster")
+        result = fake.dispatch_message_delete(
+            "こんにちは", author=author, channel=channel,
+            guild=guild)
+        found = embeds(result)
+        assert len(found) == 1, found
+        text = found[0].get("description", "")
+        assert text.splitlines()[-1] == "こんにちは", text
+        assert "内容（先頭" not in text, text
+        assert not found[0].get("fields"), found[0]
+
+        print("log readability ok")
+    finally:
+        fake.close()
+
+
+if __name__ == "__main__":
+    main()

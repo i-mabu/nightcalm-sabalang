@@ -124,6 +124,18 @@ on ready {
 
 # 💡 許可判定: env overrideで上書きされた許可リストにあり、
 # 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
+# 💡 ISO時刻を日本時間の短い表記にします（読めなければ空を返します）
+fn jst_text(value: string) {
+  if value == "" {
+    return ""
+  }
+  try {
+    return format_datetime(value, "%Y-%m-%d %H:%M", "Asia/Tokyo")
+  } catch error {
+    return ""
+  }
+}
+
 fn guild_join_allowed() {
   if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
     return false
@@ -1087,7 +1099,7 @@ command_group ticket {
             append(lines, "{entry.author.name}: {truncate_text(entry.content, 100)}")
           }
         }
-        let body = "開いた人: <@{owner_id}>（{dict_get(ticket, \"owner_name\", \"\")}）\n開いた時刻: {dict_get(ticket, \"opened_at\", \"\")}\n閉じた人: {author.mention}\n会話要約（新しい順、最大20件）:\n{join(lines, \"\\n\")}"
+        let body = "開いた人: <@{owner_id}>\n開いた時刻: {jst_text(dict_get(ticket, \"opened_at\", \"\"))}\n閉じた人: {author.mention}\n会話要約（新しい順、最大20件）:\n{join(lines, \"\\n\")}"
         if record.type == "forum" {
           # 💡 フォーラム投稿は本文文字列のみのため、見出しを本文へ戻します
           create_forum_post(record, "チケット記録 {channel.name}", truncate_text("🎫 チケット記録: {channel.name}\n{body}", 2000))
@@ -2179,9 +2191,9 @@ command_group invite {
     let lines = []
     for entry in recent_records("invite_joins", 10) {
       if dict_get(entry, "known", false) {
-        append(lines, "{entry.name}（招待者: <@{dict_get(entry, \"inviter_id\", \"\")}>、{entry.created_at}）")
+        append(lines, "{entry.name}（招待者: <@{dict_get(entry, \"inviter_id\", \"\")}>、{jst_text(entry.created_at)}）")
       } else {
-        append(lines, "{entry.name}（招待者不明、{entry.created_at}）")
+        append(lines, "{entry.name}（招待者不明、{jst_text(entry.created_at)}）")
       }
     }
     if count(lines) == 0 {
