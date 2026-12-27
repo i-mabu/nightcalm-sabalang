@@ -153,6 +153,18 @@ def check_kagenui_cache_and_sticky() -> None:
         result = fake.dispatch_message(
             "間引き後の投稿", author=human, channel=chat, guild=guild)
         assert sticky_sends(result) == 1, texts(result)
+        # 💡 every_post指定では投稿のたびに最下部へ再投稿する
+        result = fake.run_command(
+            "sticky set",
+            {"channel": chat, "message": "固定のお知らせです",
+             "every_post": True},
+            member=operator, guild=guild)
+        assert any("設定しました" in text for text in texts(result))
+        for index in range(2):
+            result = fake.dispatch_message(
+                f"名乗り{index}", author=human, channel=chat, guild=guild)
+            assert sticky_sends(result) == 1, (
+                "every_postで再投稿していません", texts(result))
     finally:
         fake.close()
 

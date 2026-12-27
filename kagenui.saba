@@ -1108,7 +1108,7 @@ fn repost_sticky(target_channel: channel) {
   let sent = send target_channel body
   let stickies = guild_store.sticky_messages
   # 💡 再投稿の間引き判定用に、時刻と再投稿後の投稿件数を保持します
-  stickies[target_channel.id] = {message: body, message_id: sent.id, reposted_at: timestamp(), since_count: 0}
+  stickies[target_channel.id] = {message: body, message_id: sent.id, reposted_at: timestamp(), since_count: 0, min_count: dict_get(sticky, "min_count", 5), min_interval: dict_get(sticky, "min_interval", 30)}
   guild_store.sticky_messages = stickies
 }
 
@@ -1273,15 +1273,16 @@ on message {
     }
   }
   if dict_has(guild_store.sticky_messages, channel.id) and not message.author.bot {
-    # 💡 再投稿の間引きです（inner-bots方式に合わせ、前回の再投稿から
-    # 💡 30秒以上経ち、かつ5件以上投稿されたときだけ最下部へ移します）
+    # 💡 再投稿の間引きです（既定はinner-bots方式に合わせ、前回の再投稿から
+    # 💡 30秒以上経ち、かつ5件以上投稿されたときだけ最下部へ移します。
+    # 💡 名乗りのように毎回追随させる固定は min_count 1・min_interval 0 です）
     let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
     let since_count = dict_get(sticky, "since_count", 0) + 1
-    if since_count >= 5 and timestamp() - dict_get(sticky, "reposted_at", 0) >= 30 {
+    if since_count >= dict_get(sticky, "min_count", 5) and timestamp() - dict_get(sticky, "reposted_at", 0) >= dict_get(sticky, "min_interval", 30) {
       repost_sticky(channel)
     } else {
       let stickies = guild_store.sticky_messages
-      stickies[channel.id] = {message: dict_get(sticky, "message", ""), message_id: dict_get(sticky, "message_id", ""), reposted_at: dict_get(sticky, "reposted_at", 0), since_count: since_count}
+      stickies[channel.id] = {message: dict_get(sticky, "message", ""), message_id: dict_get(sticky, "message_id", ""), reposted_at: dict_get(sticky, "reposted_at", 0), since_count: since_count, min_count: dict_get(sticky, "min_count", 5), min_interval: dict_get(sticky, "min_interval", 30)}
       guild_store.sticky_messages = stickies
     }
   }
@@ -1876,6 +1877,9 @@ command_group sticky {
       required
       max_length 2000
     }
+    option every_post: boolean {
+      description "投稿のたびに最下部へ移動する（既定は5件・30秒で間引き）"
+    }
     if rank_denied(2) {
       stop
     }
@@ -1883,7 +1887,11 @@ command_group sticky {
     let old_sticky = dict_get(guild_store.sticky_messages, channel.id, {})
     let old_id = dict_get(old_sticky, "message_id", "")
     let stickies = guild_store.sticky_messages
-    stickies[channel.id] = {message: message, message_id: old_id}
+    if every_post exists and every_post {
+      stickies[channel.id] = {message: message, message_id: old_id, min_count: 1, min_interval: 0}
+    } else {
+      stickies[channel.id] = {message: message, message_id: old_id, min_count: 5, min_interval: 30}
+    }
     guild_store.sticky_messages = stickies
     repost_sticky(channel)
     send_log("sticky_set", "{channel_link(channel.name, channel.id)}\n実行: {author.mention}")
