@@ -1,7 +1,7 @@
 # 📌 チケット・月隠れ担当を運営全員にする回帰検査
 """登録済み6役職すべてがチケット／月隠れ部屋と専用VCを
-閲覧・対応でき、作成時通知がメンション通知なしの
-平文表示になることを
+閲覧・対応でき、作成時通知がサイレントメンション
+（役職メンション表示・通知なし）になることを
 偽Discordで確かめる。一般ロールには許可を出さない。
 
 使い方:
@@ -42,17 +42,18 @@ def check_room(channel, roles, everyone, general, author) -> None:
 
 
 def check_silent_notice(result, roles) -> None:
-    """💡 作成時通知が通知なしで全役職名を表示するか確かめる。"""
+    """💡 作成時通知がサイレントメンションで全役職を表示するか確かめる。"""
     notices = [action for action in result.actions
                if "担当:" in (action.text or "")]
     assert len(notices) == 1, [action.text for action in result.actions]
     notice = notices[0]
     for role in roles:
-        assert f"@{role.name}" in notice.text, notice.text
-        assert f"<@&{role.id}>" not in notice.text, notice.text
+        assert f"<@&{role.id}>" in notice.text, notice.text
     assert "@silent" not in notice.text, notice.text
+    assert notice.payload.get("silent") is True, notice.payload
+    assert notice.silent is True, notice
     allowed = notice.payload.get("allowed_mentions", {})
-    assert allowed.get("roles") is False, allowed
+    assert allowed.get("roles") is True, allowed
     assert allowed.get("everyone") is False, allowed
 
 
