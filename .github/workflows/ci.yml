@@ -110,6 +110,8 @@ jobs:
         run: python scripts/test_prelaunch_fixes.py
       - name: Test temp VC counter per lobby
         run: python scripts/test_temp_vc_counter.py
+      - name: Test log readability
+        run: python scripts/test_log_readability.py
 
   # 📌 既知の脆弱性がある依存で失敗させる
   audit:

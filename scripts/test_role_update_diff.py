@@ -59,7 +59,7 @@ def main() -> None:
             before, after, guild=guild)
         found = descriptions(result)
         expected = (
-            "🏷️ ロール変更: <@100000000000000002>\n"
+            "<@100000000000000002>\n"
             "＋ 藤 Purple\n"
             "－ 夜 Black")
         assert expected in found, (

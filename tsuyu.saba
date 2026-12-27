@@ -91,6 +91,18 @@ fn clip(text: string, max_len: number) {
   return truncate_text(text, max_len)
 }
 
+# 💡 ISO時刻を日本時間の短い表記にします（読めなければ元の値を返します）
+fn jst_text(value: string) {
+  if value == "" {
+    return "—"
+  }
+  try {
+    return format_datetime(value, "%Y-%m-%d %H:%M", "Asia/Tokyo")
+  } catch error {
+    return value
+  }
+}
+
 # 📨 サイト通知ポーリング（application＝参加申請、contact＝お問い合わせ）
 # 💡 contactはDiscord IDの無い問い合わせだけが対象で、IDのあるものは星燈のチケット取り込みが担います
 # 💡 その振り分けはサイトAPI側の応答に含まれる前提で、ここでは種別ごとに取得して通知します
@@ -151,11 +163,11 @@ schedule site_poll {
             send target {
               embed {
                 title "📮 新しい参加申請が届きました"
-                description clip("概要: {item.summary}", 3500)
+                description clip("{item.summary}", 3500)
                 color "#5865F2"
                 field "申請番号" truncate_text("{item.number}", 1000) inline
                 field "申請者" clip("{item.displayName}", 1000) inline
-                field "受付日時" truncate_text("{item.createdAt}", 1000)
+                field "受付日時" jst_text("{item.createdAt}")
                 footer "月結 | 夜凪"
                 timestamp now
               }
@@ -196,11 +208,11 @@ schedule site_poll {
               send target {
                 embed {
                   title "📩 新しいお問い合わせが届きました"
-                  description clip("概要: {item.summary}", 3500)
+                  description clip("{item.summary}", 3500)
                   color "#E67E22"
                   field "問い合わせ番号" truncate_text("{item.number}", 1000) inline
                   field "送信者" clip("{item.displayName}", 1000) inline
-                  field "受付日時" truncate_text("{item.createdAt}", 1000)
+                  field "受付日時" jst_text("{item.createdAt}")
                   footer "月結 | 夜凪"
                   timestamp now
                 }

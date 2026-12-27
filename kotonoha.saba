@@ -1076,7 +1076,7 @@ on recording_end {
       send target {
         embed {
           title "🎙️ 文字起こし"
-          description "🎙️ 文字起こし結果は空でした（発言が聞き取れなかった可能性があります）。"
+          description "結果は空でした（発言が聞き取れなかった可能性があります）。"
           color "#FEE75C"
           timestamp now
         }
@@ -1096,7 +1096,7 @@ on recording_end {
     log error "文字起こしに失敗しました: {error.message}"
     send target {
       embed {
-        title "🎙️ 文字起こしに失敗しました。"
+        title "🎙️ 文字起こしに失敗しました"
         description "SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{truncate_text(error.message, 1000)}）"
         color "#ED4245"
         timestamp now
