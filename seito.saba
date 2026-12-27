@@ -371,6 +371,62 @@ fn missing_staff_roles_text() {
   return "\n未登録の役職: " + join(missing, "、") + "（未登録の役職は判定に使われません。近侍・月主が /staff-roles set で登録してください）"
 }
 
+# 💡 担当は運営メンバー全員です。登録済み6役職（月主・近侍・月司・
+# 💡 宵守・夜司・夜衛）と、パネル設定時の担当ロールを重複なく集めます
+# 🔐 @everyoneは全員に見えてしまうため担当から外します
+fn all_staff_role_ids(extra_role_id: string) {
+  let role_ids = []
+  for key in ["tsukishu", "kinji", "tsukiji", "yoimori", "yaji", "yaei"] {
+    let role_id = dict_get(guild_store.staff_roles, key, "")
+    if role_id != "" and role_id != guild.id and not list_contains(role_ids, role_id) {
+      append(role_ids, role_id)
+    }
+  }
+  if extra_role_id != "" and extra_role_id != guild.id and not list_contains(role_ids, extra_role_id) {
+    append(role_ids, extra_role_id)
+  }
+  return role_ids
+}
+
+# 💡 作成した部屋を運営メンバー全員が閲覧・送信できるようにします
+fn grant_all_staff_text(target: channel, extra_role_id: string, reason: string) {
+  bot_permission manage_roles
+  guild_only
+  for role_id in all_staff_role_ids(extra_role_id) {
+    let role = find_role(guild, role_id)
+    if role exists {
+      set_channel_overwrite target role allow view_channel, send_messages reason reason
+    }
+  }
+}
+
+# 💡 専用VCを運営メンバー全員が閲覧・接続できるようにします
+fn grant_all_staff_voice(target: channel, extra_role_id: string, reason: string) {
+  bot_permission manage_roles
+  guild_only
+  for role_id in all_staff_role_ids(extra_role_id) {
+    let role = find_role(guild, role_id)
+    if role exists {
+      set_channel_overwrite target role allow view_channel, connect, speak reason reason
+    }
+  }
+}
+
+# 💡 担当表示用の役職メンション一覧です（送信側で@silentを付けます）
+fn all_staff_mention_text(extra_role_id: string) {
+  let mentions = []
+  for role_id in all_staff_role_ids(extra_role_id) {
+    let role = find_role(guild, role_id)
+    if role exists {
+      append(mentions, "<@&{role.id}>")
+    }
+  }
+  if count(mentions) == 0 {
+    return "運営メンバー全員"
+  }
+  return join(mentions, " ")
+}
+
 # 💡 ショップ商品を商品IDで探します。無ければ空のレコードを返します
 fn find_shop_item(item_id: string) {
   let item = dict_get(guild_store.shop_items, item_id, {})
@@ -1189,41 +1245,25 @@ on button ticket_open {
       stop
     }
   }
-  let staff_role = find_role(guild, guild_store.ticket_staff_role)
   let created = make_channel("ticket-{lower(author.name)}", "text", guild_store.ticket_category, "チケット（{author.display_name}）")
   let everyone = find_role(guild, guild.id)
   if everyone exists {
     set_channel_overwrite created everyone deny view_channel reason "チケットの非公開化"
   }
   set_channel_overwrite created member allow view_channel, send_messages reason "チケット本人の閲覧許可"
-  if staff_role exists {
-    set_channel_overwrite created staff_role allow view_channel, send_messages reason "チケット運営の閲覧許可"
-  }
+  grant_all_staff_text(created, guild_store.ticket_staff_role, "チケット運営全員の閲覧許可")
   let tickets = guild_store.ticket_channels
   tickets[created.id] = {owner_id: author.id, owner_name: author.display_name, opened_at: now_text()}
   guild_store.ticket_channels = tickets
-  # 💡 担当ロールへ通知します（ロールメンションは既定で無効のため、
-  # 💡 allow_mentionで担当ロールだけを許可します）
-  if staff_role exists {
-    send created {
-      content "{author.mention} さん、チケットを開きました。（担当: <@&{staff_role.id}>）"
-      allow_mention staff_role
-      embed {
-        title "🎫 チケット受付"
-        description "相談内容を書いてください。閉じるときは /ticket close を実行してください。"
-        color "#57F287"
-        timestamp now
-      }
-    }
-  } else {
-    send created {
-      content "{author.mention} さん、チケットを開きました。"
-      embed {
-        title "🎫 チケット受付"
-        description "相談内容を書いてください。閉じるときは /ticket close を実行してください。"
-        color "#57F287"
-        timestamp now
-      }
+  # 💡 担当の運営役職をサイレントメンションします（通知なしで名前だけ表示）
+  send created {
+    content "@silent {author.mention} さん、チケットを開きました。（担当: {all_staff_mention_text(guild_store.ticket_staff_role)}）"
+    allow_mentions roles
+    embed {
+      title "🎫 チケット受付"
+      description "相談内容を書いてください。閉じるときは /ticket close を実行してください。"
+      color "#57F287"
+      timestamp now
     }
   }
   reply ephemeral "チケット {channel_link(created.name, created.id)} を開きました。"
@@ -1248,7 +1288,7 @@ command_group tsukigakure {
     }
 
     option staff_role: role {
-      description "月隠れ担当ロール（このロールだけが相談を閲覧できます）"
+      description "月隠れ担当ロール（運営メンバー全員が相談を閲覧できます）"
       required
     }
 
@@ -1266,7 +1306,7 @@ command_group tsukigakure {
     send channel {
       embed {
         title "🌙 月隠れ相談受付"
-        description "特定のメンバーとの相性や人間関係で浮上しづらい方は、下のボタンから非公開で相談できます。相談内容は月隠れ担当だけが閲覧し、通常の対応記録には残しません。苦手という理由だけで相手が処罰されることはありません。"
+        description "特定のメンバーとの相性や人間関係で浮上しづらい方は、下のボタンから非公開で相談できます。相談内容は運営メンバー全員が閲覧し、通常の対応記録には残しません。苦手という理由だけで相手が処罰されることはありません。"
         color "#5865F2"
         timestamp now
       }
@@ -1278,7 +1318,7 @@ command_group tsukigakure {
   }
 
   command room {
-    description "相談者と担当だけが見える限定チャンネルを作成します（夜司以上）"
+    description "相談者と運営メンバー全員が見える限定チャンネルを作成します（夜司以上）"
     bot_permission manage_channels, manage_roles
     guild_only
 
@@ -1299,39 +1339,25 @@ command_group tsukigakure {
       reply ephemeral "実行できませんでした。月隠れ相談の設定がまだ完了していません。先に /tsukigakure panel で担当ロールとカテゴリーを設定してください。"
       stop
     }
-    let staff_role = find_role(guild, guild_store.tsuki_staff_role)
     let created = make_channel("tsukigakure-{lower(member.name)}", "text", guild_store.tsuki_category, "月隠れ相談（{member.display_name}）")
     let everyone = find_role(guild, guild.id)
     if everyone exists {
       set_channel_overwrite created everyone deny view_channel reason "月隠れ相談の非公開化"
     }
     set_channel_overwrite created member allow view_channel, send_messages reason "相談者の閲覧許可"
-    if staff_role exists {
-      set_channel_overwrite created staff_role allow view_channel, send_messages reason "月隠れ担当の閲覧許可"
-    }
+    grant_all_staff_text(created, guild_store.tsuki_staff_role, "月隠れ担当（運営全員）の閲覧許可")
     let tickets = guild_store.ticket_channels
     tickets[created.id] = {owner_id: member.id, owner_name: member.display_name, opened_at: now_text(), kind: "tsukigakure"}
     guild_store.ticket_channels = tickets
-    if staff_role exists {
-      send created {
-        content "{member.mention} さん、月隠れ相談の部屋を開きました。（担当: <@&{staff_role.id}>）"
-        allow_mention staff_role
-        embed {
-          title "🌙 月隠れ相談"
-          description "月隠れ相談の部屋です。ここは相談者と月隠れ担当だけが見られます。閉じるときは /ticket close を実行してください（記録は残しません）。"
-          color "#5865F2"
-          timestamp now
-        }
-      }
-    } else {
-      send created {
-        content "{member.mention} さん、月隠れ相談の部屋を開きました。"
-        embed {
-          title "🌙 月隠れ相談"
-          description "月隠れ相談の部屋です。ここは相談者と月隠れ担当だけが見られます。閉じるときは /ticket close を実行してください（記録は残しません）。"
-          color "#5865F2"
-          timestamp now
-        }
+    # 💡 担当の運営役職をサイレントメンションします（通知なしで名前だけ表示）
+    send created {
+      content "@silent {member.mention} さん、月隠れ相談の部屋を開きました。（担当: {all_staff_mention_text(guild_store.tsuki_staff_role)}）"
+      allow_mentions roles
+      embed {
+        title "🌙 月隠れ相談"
+        description "月隠れ相談の部屋です。ここは相談者と運営メンバー全員だけが見られます。閉じるときは /ticket close を実行してください（記録は残しません）。"
+        color "#5865F2"
+        timestamp now
       }
     }
     reply ephemeral "限定チャンネル {channel_link(created.name, created.id)} を作成しました。"
@@ -1375,18 +1401,13 @@ command_group tsukigakure {
       set_channel_overwrite created everyone deny view_channel, connect reason "月隠れ専用VCの非公開化"
     }
     set_channel_overwrite created member allow view_channel, connect, speak reason "相談者の接続許可"
-    if guild_store.tsuki_staff_role != "" {
-      let staff_role = find_role(guild, guild_store.tsuki_staff_role)
-      if staff_role exists {
-        set_channel_overwrite created staff_role allow view_channel, connect, speak reason "月隠れ担当の接続許可"
-      }
-    }
+    grant_all_staff_voice(created, guild_store.tsuki_staff_role, "月隠れ担当（運営全員）の接続許可")
     set_channel_overwrite created block deny view_channel, connect reason "指定相手の接続拒否"
     reply ephemeral "専用VC「{created.name}」を作成しました。（{block.display_name} さんは接続できません）"
   }
 }
 
-# 💡 月隠れ相談を開くボタン（担当ロールだけが見える部屋を作ります）
+# 💡 月隠れ相談を開くボタン（運営メンバー全員が見える部屋を作ります）
 on button tsuki_open {
   bot_permission manage_channels, manage_roles
   guild_only
@@ -1401,41 +1422,25 @@ on button tsuki_open {
       stop
     }
   }
-  let staff_role = find_role(guild, guild_store.tsuki_staff_role)
   let created = make_channel("tsukigakure-{lower(author.name)}", "text", guild_store.tsuki_category, "月隠れ相談")
   let everyone = find_role(guild, guild.id)
   if everyone exists {
     set_channel_overwrite created everyone deny view_channel reason "月隠れ相談の非公開化"
   }
   set_channel_overwrite created member allow view_channel, send_messages reason "相談者の閲覧許可"
-  if staff_role exists {
-    set_channel_overwrite created staff_role allow view_channel, send_messages reason "月隠れ担当の閲覧許可"
-  }
+  grant_all_staff_text(created, guild_store.tsuki_staff_role, "月隠れ担当（運営全員）の閲覧許可")
   let tickets = guild_store.ticket_channels
   tickets[created.id] = {owner_id: author.id, owner_name: author.display_name, opened_at: now_text(), kind: "tsukigakure"}
   guild_store.ticket_channels = tickets
-  # 💡 担当ロールへ通知します（ロールメンションは既定で無効のため、
-  # 💡 allow_mentionで担当ロールだけを許可します）
-  if staff_role exists {
-    send created {
-      content "{author.mention} さん、月隠れ相談の部屋を開きました。（担当: <@&{staff_role.id}>）"
-      allow_mention staff_role
-      embed {
-        title "🌙 月隠れ相談"
-        description "ここはあなたと月隠れ担当だけが見られます。記録は残しません。閉じるときは /ticket close を実行してください。"
-        color "#5865F2"
-        timestamp now
-      }
-    }
-  } else {
-    send created {
-      content "{author.mention} さん、月隠れ相談の部屋を開きました。"
-      embed {
-        title "🌙 月隠れ相談"
-        description "ここはあなたと月隠れ担当だけが見られます。記録は残しません。閉じるときは /ticket close を実行してください。"
-        color "#5865F2"
-        timestamp now
-      }
+  # 💡 担当の運営役職をサイレントメンションします（通知なしで名前だけ表示）
+  send created {
+    content "@silent {author.mention} さん、月隠れ相談の部屋を開きました。（担当: {all_staff_mention_text(guild_store.tsuki_staff_role)}）"
+    allow_mentions roles
+    embed {
+      title "🌙 月隠れ相談"
+      description "ここはあなたと運営メンバー全員だけが見られます。記録は残しません。閉じるときは /ticket close を実行してください。"
+      color "#5865F2"
+      timestamp now
     }
   }
   reply ephemeral "月隠れ相談の部屋 {channel_link(created.name, created.id)} を開きました。"
@@ -3747,36 +3752,20 @@ schedule site_contact_poll {
         if contact_member exists {
           set_channel_overwrite created contact_member allow view_channel, send_messages reason "問い合わせ本人の閲覧許可"
         }
-        let staff_role = find_role(guild, guild_store.ticket_staff_role)
-        if staff_role exists {
-          set_channel_overwrite created staff_role allow view_channel, send_messages reason "チケット運営の閲覧許可"
-        }
+        grant_all_staff_text(created, guild_store.ticket_staff_role, "チケット運営全員の閲覧許可")
         let wants = "希望しない"
         if item.wantsReply {
           wants = "希望する"
         }
-        # 💡 担当ロールへ通知します（ロールメンションは既定で無効のため、
-        # 💡 allow_mentionで担当ロールだけを許可します。未設定時は従来どおり）
-        if staff_role exists {
-          send created {
-            content "<@{item.discordId}> さん（担当: <@&{staff_role.id}>）"
-            allow_mention staff_role
-            embed {
-              title truncate_text("📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）", 200)
-              description "呼び名：{item.displayName}\n分類：{contact_category_label(item.category)}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{jst_text(item.createdAt)}（日本時間）\n\n{truncate_text(item.body, 3500)}"
-              color "#5865F2"
-              timestamp now
-            }
-          }
-        } else {
-          send created {
-            content "<@{item.discordId}> さん"
-            embed {
-              title truncate_text("📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）", 200)
-              description "呼び名：{item.displayName}\n分類：{contact_category_label(item.category)}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{jst_text(item.createdAt)}（日本時間）\n\n{truncate_text(item.body, 3500)}"
-              color "#5865F2"
-              timestamp now
-            }
+        # 💡 担当の運営役職をサイレントメンションします（通知なしで名前だけ表示）
+        send created {
+          content "@silent <@{item.discordId}> さん（担当: {all_staff_mention_text(guild_store.ticket_staff_role)}）"
+          allow_mentions roles
+          embed {
+            title truncate_text("📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）", 200)
+            description "呼び名：{item.displayName}\n分類：{contact_category_label(item.category)}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{jst_text(item.createdAt)}（日本時間）\n\n{truncate_text(item.body, 3500)}"
+            color "#5865F2"
+            timestamp now
           }
         }
         let writeback = http_post("{site_base}/api/integration/contacts/{item.id}/ticket", {bearer_env: "YANAGI_INTEGRATION_SECRET", json: {channelId: created.id}})

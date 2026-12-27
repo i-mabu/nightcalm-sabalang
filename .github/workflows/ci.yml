@@ -114,6 +114,8 @@ jobs:
         run: python scripts/test_embed_ja_hidden.py
       - name: Test prelaunch small fixes
         run: python scripts/test_prelaunch_small_fixes.py
+      - name: Test ticket all staff
+        run: python scripts/test_ticket_all_staff.py
 
   # 📌 既知の脆弱性がある依存で失敗させる
   audit:
