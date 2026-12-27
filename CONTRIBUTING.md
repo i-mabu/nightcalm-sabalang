@@ -40,10 +40,14 @@
 - Dependency updates are proposed by Dependabot pull requests
   (minor/patch grouped, major separate). Merge only when CI
   (tests, lock consistency, dependency audit) is green.
-- Audit ignores are allowed one at a time, only when no fix exists,
-  with the reason and check date (currently Pillow 13.0.0
-  CVE-2026-137940, checked 2026-12-27: the fixed 13.1.0 is not yet
-  released on PyPI, and this codebase does not use ImageMath.
-  Once 13.1.0 is published, bump the lock and remove the ignore).
+- Audit ignores are allowed one at a time, only when no fix exists
+  (or a dependency cap makes the fix unusable), with the reason
+  and check date (currently Pillow 13.0.0 CVE-2026-137940,
+  checked 2026-12-27: the fixed 13.1.0 is not yet released on
+  PyPI, and this codebase does not use ImageMath. Once 13.1.0 is
+  published, bump the lock and remove the ignore. PyNaCl 1.5.0
+  PYSEC-2026-1448 / PYSEC-2026-3002 are also ignored because
+  their fix 1.6.2 conflicts with discord.py[voice]'s
+  PyNaCl<1.6 cap).
 - To roll back, revert the bump commit so the version file, lock,
   and READMEs return together.

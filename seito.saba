@@ -1,4 +1,4 @@
-# 📌 星燈（general）SabaLang版（v0.31.0追随）
+# 📌 星燈（general）SabaLang版（v0.31.1追随）
 # 💡 nightcalm 5体のうち星燈です（本番稼働中）
 # 💡 トークン・実ギルドIDは書かず環境変数で渡します。秘密情報は書きません
 # 💡 第15〜20段階へ追随済み: bot_permission、env許可リスト＋owner_env＋
@@ -1244,12 +1244,26 @@ command_group tsukigakure {
     let tickets = guild_store.ticket_channels
     tickets[created.id] = {owner_id: member.id, owner_name: member.display_name, opened_at: now_text(), kind: "tsukigakure"}
     guild_store.ticket_channels = tickets
-    send created {
-      embed {
-        title "🌙 月隠れ相談"
-        description "月隠れ相談の部屋です。ここは相談者と月隠れ担当だけが見られます。閉じるときは /ticket close を実行してください（記録は残しません）。"
-        color "#5865F2"
-        timestamp now
+    if staff_role exists {
+      send created {
+        content "{member.mention} さん、月隠れ相談の部屋を開きました。（担当: <@&{staff_role.id}>）"
+        allow_mention staff_role
+        embed {
+          title "🌙 月隠れ相談"
+          description "月隠れ相談の部屋です。ここは相談者と月隠れ担当だけが見られます。閉じるときは /ticket close を実行してください（記録は残しません）。"
+          color "#5865F2"
+          timestamp now
+        }
+      }
+    } else {
+      send created {
+        content "{member.mention} さん、月隠れ相談の部屋を開きました。"
+        embed {
+          title "🌙 月隠れ相談"
+          description "月隠れ相談の部屋です。ここは相談者と月隠れ担当だけが見られます。閉じるときは /ticket close を実行してください（記録は残しません）。"
+          color "#5865F2"
+          timestamp now
+        }
       }
     }
     reply ephemeral "限定チャンネル {created.mention} を作成しました。"
@@ -1289,16 +1303,17 @@ command_group tsukigakure {
     let created = make_channel("月隠れVC-{member.display_name}", "voice", guild_store.tsuki_category, "")
     let everyone = find_role(guild, guild.id)
     if everyone exists {
-      set_channel_overwrite created everyone deny connect reason "月隠れ専用VCの非公開化"
+      # 💡 接続だけでなく閲覧も止め、相談者名が見えないようにします
+      set_channel_overwrite created everyone deny view_channel, connect reason "月隠れ専用VCの非公開化"
     }
-    set_channel_overwrite created member allow connect, speak reason "相談者の接続許可"
+    set_channel_overwrite created member allow view_channel, connect, speak reason "相談者の接続許可"
     if guild_store.tsuki_staff_role != "" {
       let staff_role = find_role(guild, guild_store.tsuki_staff_role)
       if staff_role exists {
-        set_channel_overwrite created staff_role allow connect, speak reason "月隠れ担当の接続許可"
+        set_channel_overwrite created staff_role allow view_channel, connect, speak reason "月隠れ担当の接続許可"
       }
     }
-    set_channel_overwrite created block deny connect reason "指定相手の接続拒否"
+    set_channel_overwrite created block deny view_channel, connect reason "指定相手の接続拒否"
     reply ephemeral "専用VC「{created.name}」を作成しました。（{block.display_name} さんは接続できません）"
   }
 }
@@ -1310,6 +1325,13 @@ on button tsuki_open {
   if guild_store.tsuki_category == "" or guild_store.tsuki_staff_role == "" {
     reply ephemeral "月隠れ相談を開けませんでした。受付の設定がまだ完了していません。運営に連絡してください。"
     stop
+  }
+  # 💡 同じ相談者の月隠れ部屋が開いている間は、重ねて作りません
+  for channel_id, ticket in guild_store.ticket_channels {
+    if dict_get(ticket, "owner_id", "") == author.id and dict_get(ticket, "kind", "") == "tsukigakure" {
+      reply ephemeral "すでに開いている月隠れ相談があります（<#{channel_id}>）。そちらで相談を続けてください。"
+      stop
+    }
   }
   let staff_role = find_role(guild, guild_store.tsuki_staff_role)
   let created = make_channel("tsukigakure-{lower(author.name)}", "text", guild_store.tsuki_category, "月隠れ相談")
@@ -1324,13 +1346,28 @@ on button tsuki_open {
   let tickets = guild_store.ticket_channels
   tickets[created.id] = {owner_id: author.id, owner_name: author.display_name, opened_at: now_text(), kind: "tsukigakure"}
   guild_store.ticket_channels = tickets
-  send created {
-    content "{author.mention} さん、月隠れ相談の部屋を開きました。"
-    embed {
-      title "🌙 月隠れ相談"
-      description "ここはあなたと月隠れ担当だけが見られます。記録は残しません。閉じるときは /ticket close を実行してください。"
-      color "#5865F2"
-      timestamp now
+  # 💡 担当ロールへ通知します（ロールメンションは既定で無効のため、
+  # 💡 allow_mentionで担当ロールだけを許可します）
+  if staff_role exists {
+    send created {
+      content "{author.mention} さん、月隠れ相談の部屋を開きました。（担当: <@&{staff_role.id}>）"
+      allow_mention staff_role
+      embed {
+        title "🌙 月隠れ相談"
+        description "ここはあなたと月隠れ担当だけが見られます。記録は残しません。閉じるときは /ticket close を実行してください。"
+        color "#5865F2"
+        timestamp now
+      }
+    }
+  } else {
+    send created {
+      content "{author.mention} さん、月隠れ相談の部屋を開きました。"
+      embed {
+        title "🌙 月隠れ相談"
+        description "ここはあなたと月隠れ担当だけが見られます。記録は残しません。閉じるときは /ticket close を実行してください。"
+        color "#5865F2"
+        timestamp now
+      }
     }
   }
   reply ephemeral "月隠れ相談の部屋 {created.mention} を開きました。"
