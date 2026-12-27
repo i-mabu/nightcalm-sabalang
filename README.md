@@ -4,7 +4,7 @@
 
 nightcalm — five bots: Seito （星燈）, Kagenui （影縫）, Tsuyu
 （月結）, Kotonoha （言ノ葉） and Tsumugikoto （紡言） — written in
-[SabaLang](https://github.com/i-mabu/sabalang) v0.31.0 and running
+[SabaLang](https://github.com/i-mabu/sabalang) v0.31.1 and running
 in production for the Yanagi guild only. The pinned core version
 lives in `sabalang-version.txt` and `requirements.lock.txt`.
 
@@ -144,6 +144,23 @@ form, check with `--dry-run`, then import (existing values are
 skipped unless `--overwrite`; shared items need `--shared-store`).
 See [README.ja.md](README.ja.md) for details.
 
+## Following v0.31.1 (pre-launch test fixes)
+
+- Core updated to v0.31.1 with voice dependencies davey 0.1.7
+  and discord-ext-voice-recv 0.5.2a179 (discord.py 2.7.1
+  cannot join voice without davey; PyNaCl is aligned to
+  1.5.0). DAVE-encrypted received audio is decrypted by the
+  core compatibility shim.
+- Sticky-message removal now requires Yoimori/Tsukiji rank
+  or above (setting remains Yaji or above).
+- The Tsukigakure button refuses duplicate rooms and notifies
+  the staff role; its dedicated voice channel denies both
+  viewing and connecting to everyone else.
+- The blacklist cannot target the guild owner, Tsukishu,
+  bot owners, or same-or-higher rank (including rank 4 vs 4).
+  `/blacklist show` lists everyone when no member is given
+  and shows one member otherwise.
+
 ## Following v0.31.0 (embed details and five-bot polish)
 
 - Core updated from v0.24.0 to v0.31.0. Kagenui's delete / edit /
@@ -167,11 +184,11 @@ See [README.ja.md](README.ja.md) for details.
 ## Verification
 
 CI (GitHub Actions) runs `saba check` on every `.saba` file and
-`saba test .` on push and PR, pinned to SabaLang core v0.31.0,
+`saba test .` on push and PR, pinned to SabaLang core v0.31.1,
 without connecting to real Discord.
 
 Verified against the fake-Discord environment with SabaLang
-v0.31.0, and running in production (Yanagi guild).
+v0.31.1, and running in production (Yanagi guild).
 Cross-bot behavior was also checked with a shared in-memory store:
 leaving non-allow-listed guilds, env-override list changes, shared
 game history visibility, invite tracking, role panels, recruitment,

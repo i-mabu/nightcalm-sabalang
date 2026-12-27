@@ -1,4 +1,4 @@
-# 📌 言ノ葉（read_aloud_a）のSabaLang版（v0.31.0追随）
+# 📌 言ノ葉（read_aloud_a）のSabaLang版（v0.31.1追随）
 # 💡 紡言（read_aloud_b）と同じ機能の読み上げBot 2台のうちの1台で、差分はbot名・表示名だけです
 # 💡 本番nightcalmの言ノ葉です。トークンや実ギルドIDは書かず、接続先は環境変数で渡します
 # 💡 読み上げには SABA_TTS_URL（VOICEVOX互換API）か SABA_TTS_COMMAND の設定が必要です

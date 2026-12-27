@@ -1,4 +1,4 @@
-# 📌 影縫（backstage）：管理・裏方Bot（SabaLang v0.31.0追随）
+# 📌 影縫（backstage）：管理・裏方Bot（SabaLang v0.31.1追随）
 # 💡 本番nightcalmの影縫です。トークン・実ギルドIDは書かず環境変数で渡します
 # 💡 設定はguild storeへ保存し、イベント側で実際に参照します
 # 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
@@ -1453,7 +1453,25 @@ command_group blacklist {
       reply ephemeral "追加できませんでした。自分自身とBotは対象にできません。"
       stop
     }
-    if member_rank(user) > staff_rank() or (member_rank(user) == staff_rank() and staff_rank() < 4) {
+    # 💡 所有者・月主・Botオーナーは、実行者のランクによらず対象にしません
+    if guild.owner exists and user.id == guild.owner.id {
+      reply ephemeral "追加できませんでした。サーバー所有者は対象にできません。"
+      stop
+    }
+    if bot_owner_ids() contains user.id {
+      reply ephemeral "追加できませんでした。Botオーナーは対象にできません。"
+      stop
+    }
+    let tsukishu_role_id = dict_get(guild_store.staff_roles, "tsukishu", "")
+    if tsukishu_role_id != "" {
+      let tsukishu_role = find_role(guild, tsukishu_role_id)
+      if tsukishu_role exists and user.has_role(tsukishu_role) {
+        reply ephemeral "追加できませんでした。月主は対象にできません。"
+        stop
+      }
+    }
+    # 💡 同格以上は対象にできません（ランク4同士も含みます）
+    if member_rank(user) >= staff_rank() and member_rank(user) > 0 {
       reply ephemeral "追加できませんでした。同格以上の運営役職保持者は対象にできません。上位の運営に相談してください。"
       stop
     }
@@ -1481,12 +1499,43 @@ command_group blacklist {
   }
 
   command show {
-    description "メンバーのブラックリスト状態と理由を表示します（夜司以上）"
+    description "ブラックリストの一覧、または1名の状態と理由を表示します（夜司以上）"
     option user: member {
-      description "対象メンバー"
-      required
+      description "対象メンバー（省略すると一覧を表示します）"
     }
     if rank_denied(2) {
+      stop
+    }
+    # 💡 対象を省略した場合は、現在のメンバーから対象者を一覧表示します
+    if user == none {
+      let lines = []
+      let total = 0
+      for candidate in guild.members {
+        let candidate_store = member_store_for(candidate)
+        if candidate_store.blacklisted {
+          total = total + 1
+          if count(lines) < 20 {
+            append(lines, "{candidate.mention}（理由: {truncate_text(mask_secrets(candidate_store.blacklist_reason), 120)}）")
+          }
+        }
+      }
+      if total == 0 {
+        reply ephemeral "ブラックリスト対象者はいません。"
+      } else {
+        let omitted = ""
+        if total > 20 {
+          omitted = "\n…ほか{total - 20}件は省略しています"
+        }
+        reply ephemeral {
+          embed {
+            title "⛔ ブラックリスト一覧（全{total}件）"
+            description clip(join(lines, "\n") + omitted, 3500)
+            color "#FEE75C"
+            footer "影縫 | 夜凪"
+            timestamp now
+          }
+        }
+      }
       stop
     }
     let target = member_store_for(user)
@@ -1618,7 +1667,7 @@ command_group sticky {
   contexts guild
 
   command set {
-    description "固定メッセージを設定します"
+    description "固定メッセージを設定します（夜司以上）"
     bot_permission manage_messages, read_message_history
     option channel: channel {
       description "対象チャンネル"
@@ -1644,13 +1693,13 @@ command_group sticky {
   }
 
   command remove {
-    description "固定メッセージを解除します"
+    description "固定メッセージを解除します（宵守・月司以上）"
     bot_permission manage_messages, read_message_history
     option channel: channel {
       description "対象チャンネル"
       required
     }
-    if rank_denied(2) {
+    if rank_denied(3) {
       stop
     }
     if dict_has(guild_store.sticky_messages, channel.id) {

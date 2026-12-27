@@ -1,4 +1,4 @@
-# 📌 月結（tsuyu）：サイト連携通知Bot（SabaLang v0.31.0追随）
+# 📌 月結（tsuyu）：サイト連携通知Bot（SabaLang v0.31.1追随）
 # 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
 # 💡 許可・ブラックリストはenv overrideで星燈の/ownerから初期リストも変更できます
 # 💡 コマンドは持たず、サイトAPIポーリング通知とheartbeatだけを行います

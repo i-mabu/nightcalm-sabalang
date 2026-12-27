@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-SabaLang v0.31.0 で書いた nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）です。夜凪ギルドのみ許可で本番稼働しています。固定する本体版は `sabalang-version.txt` と `requirements.lock.txt` が正本です。
+SabaLang v0.31.1 で書いた nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）です。夜凪ギルドのみ許可で本番稼働しています。固定する本体版は `sabalang-version.txt` と `requirements.lock.txt` が正本です。
 
 秘密情報や実ギルドIDはコードへ書かず、環境変数名だけを使っています（値は書きません）。許可サーバーは環境変数で渡し、許可外・ブラックリスト対象のサーバーからはBot自身が退出します。
 
@@ -151,6 +151,22 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 - サーバー設定変更・サーバー辞書変更は、星燈 `/staff-roles` の登録を共有した運営役職判定です。文字起こし開始はBotと同じVCの参加者のみ、停止は開始者・VC参加者・運営役職のみです。
 - 録音ファイルは `keep_recording` で保持し、文字起こし後（成功・失敗とも）に `delete_recording` で削除します。開始・停止失敗時は理由を案内し、開始要求の状態を戻します。
 
+## v0.31.1への追随（公開前テスト指摘の修正）
+
+- 本体を v0.31.1 へ更新し、音声依存へ davey 0.1.7 と
+  discord-ext-voice-recv 0.5.2a179 を追加しました
+  （discord.py 2.7.1 では davey が無いとVCへ参加できず、
+  PyNaClは1.5.0へそろえています）。DAVEで暗号化された
+  受信音声の復号は本体側の互換処理で行います。
+- 固定メッセージ解除は宵守・月司以上へ是正しました
+  （設定は夜司以上のまま）。
+- 月隠れボタンは重複開設を止め、担当ロールへ通知します。
+  専用VCは閲覧・接続とも全体へdenyし、相談者名が
+  見えないようにしました。
+- ブラックリストは所有者・月主・Botオーナー・同格以上
+  （ランク4同士を含む）を対象にできません。
+  `/blacklist show` は対象省略で一覧、指定で1名表示です。
+
 ## v0.31.0への追随（埋め込み詳細と5体の改良）
 
 - 本体を v0.24.0 から v0.31.0 へ更新しました。影縫の削除・編集・
@@ -173,7 +189,7 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 
 ## 検証
 
-GitHub ActionsのCIでも、pushとPRごとに本体v0.31.0（コミット固定）で全`.saba`の`saba check`と`saba test .`、回帰検査スクリプトを回します（実Discordへは接続しません）。
+GitHub ActionsのCIでも、pushとPRごとに本体v0.31.1（コミット固定）で全`.saba`の`saba check`と`saba test .`、回帰検査スクリプトを回します（実Discordへは接続しません）。
 
 偽Discordでの確認に加え、本番（夜凪ギルド）で5体が稼働しています。各コマンド・ボタン・VCの実操作目視は、変更のたびに未確認分を残さないよう確認します。
 
