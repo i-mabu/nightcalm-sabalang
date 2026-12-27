@@ -128,11 +128,13 @@ def check_seito() -> None:
         fake.store._data[("guild", guild.id, "tsuki_staff_role")] = (
             staff.id)
 
-        # 💡 ボタンで開き、担当名が通知なしで表示される
+        # 💡 ボタンで開き、担当がサイレントメンションで表示される
         result = fake.dispatch_button(
             "tsuki_open", member=author, guild=guild)
         texts = [action.text for action in result.actions]
-        assert any("@月隠れ担当" in text for text in texts), texts
+        assert any("<@&600000000000000010>" in text for text in texts), texts
+        notices = [a for a in result.actions if "担当:" in (a.text or "")]
+        assert notices and notices[0].silent is True, notices
         rooms = [channel for channel in guild.channels
                  if channel.name.startswith("tsukigakure-")]
         assert len(rooms) == 1, [c.name for c in guild.channels]

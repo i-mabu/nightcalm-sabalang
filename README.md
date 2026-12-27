@@ -4,7 +4,7 @@
 
 nightcalm — five bots: Seito （星燈）, Kagenui （影縫）, Tsuyu
 （月結）, Kotonoha （言ノ葉） and Tsumugikoto （紡言） — written in
-[SabaLang](https://github.com/i-mabu/sabalang) v0.31.1 and running
+[SabaLang](https://github.com/i-mabu/sabalang) v0.33.0 and running
 in production for the Yanagi guild only. The pinned core version
 lives in `sabalang-version.txt` and `requirements.lock.txt`.
 
@@ -184,7 +184,7 @@ See [README.ja.md](README.ja.md) for details.
 ## Verification
 
 CI (GitHub Actions) runs `saba check` on every `.saba` file and
-`saba test .` on push and PR, pinned to SabaLang core v0.31.1,
+`saba test .` on push and PR, pinned to SabaLang core v0.33.0,
 without connecting to real Discord.
 
 Verified against the fake-Discord environment with SabaLang

@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-SabaLang v0.31.1 で書いた nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）です。夜凪ギルドのみ許可で本番稼働しています。固定する本体版は `sabalang-version.txt` と `requirements.lock.txt` が正本です。
+SabaLang v0.33.0 で書いた nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）です。夜凪ギルドのみ許可で本番稼働しています。固定する本体版は `sabalang-version.txt` と `requirements.lock.txt` が正本です。
 
 秘密情報や実ギルドIDはコードへ書かず、環境変数名だけを使っています（値は書きません）。許可サーバーは環境変数で渡し、許可外・ブラックリスト対象のサーバーからはBot自身が退出します。
 
@@ -189,7 +189,7 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 
 ## 検証
 
-GitHub ActionsのCIでも、pushとPRごとに本体v0.31.1（コミット固定）で全`.saba`の`saba check`と`saba test .`、回帰検査スクリプトを回します（実Discordへは接続しません）。
+GitHub ActionsのCIでも、pushとPRごとに本体v0.33.0（コミット固定）で全`.saba`の`saba check`と`saba test .`、回帰検査スクリプトを回します（実Discordへは接続しません）。
 
 偽Discordでの確認に加え、本番（夜凪ギルド）で5体が稼働しています。各コマンド・ボタン・VCの実操作目視は、変更のたびに未確認分を残さないよう確認します。
 
