@@ -493,10 +493,10 @@ fn warn_log_send(kind: string, message: string) {
   }
 }
 
-# 🕐 ログ共通のフッターです（日本時間の月日・時刻入り）
+# 🕐 ログ共通のフッターです（日本時間の月日のみ。時刻はDiscord標準のタイムスタンプ表示に任せます）
 fn log_footer_dated() {
   try {
-    let dated = format_datetime(now_text(), "%m月%d日 %H:%M", "Asia/Tokyo")
+    let dated = format_datetime(now_text(), "%m月%d日", "Asia/Tokyo")
     return "影縫 | 夜凪 ・ {dated}"
   } catch error {
     return "影縫 | 夜凪"
@@ -557,6 +557,7 @@ fn send_role_log(member_shown: string, added: list, removed: list) {
           field "​" columns.first inline
           field "​" columns.second inline
           footer log_footer_dated()
+          timestamp now
         }
       }
     } else {
@@ -571,6 +572,7 @@ fn send_role_log(member_shown: string, added: list, removed: list) {
           field "​" columns.first inline
           field "​" columns.second inline
           footer log_footer_dated()
+          timestamp now
         }
       }
     } else {
@@ -583,6 +585,7 @@ fn send_role_log(member_shown: string, added: list, removed: list) {
           field "追加（{count(added)}件）" clip(join(added, "\n"), 1000) inline
           field "削除（{count(removed)}件）" clip(join(removed, "\n"), 1000) inline
           footer log_footer_dated()
+          timestamp now
         }
       }
     }
@@ -612,6 +615,7 @@ fn send_thread_log(target_id: string, thread_shown: string, parent_shown: string
         field "場所" clip(parent_shown, 1000) inline
         field "作った人" clip(owner_shown, 1000) inline
         footer log_footer_dated()
+        timestamp now
       }
     }
   } catch error {
