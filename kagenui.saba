@@ -474,7 +474,7 @@ fn send_log_to(target_id: string, text: string, kind: string) {
             title log_title(kind)
             description clip(text, 4000)
             color log_color(kind)
-            footer "影縫 | 夜凪"
+            footer log_footer_dated()
             timestamp now
           }
         }
@@ -493,7 +493,7 @@ fn warn_log_send(kind: string, message: string) {
   }
 }
 
-# 🕐 サンプル形式ログのフッターです（日本時間の日付入り）
+# 🕐 ログ共通のフッターです（日本時間の月日・時刻入り）
 fn log_footer_dated() {
   try {
     let dated = format_datetime(now_text(), "%m月%d日 %H:%M", "Asia/Tokyo")
@@ -1138,7 +1138,7 @@ fn send_delete_log(text: string, files: list) {
               title log_title("message_delete")
               description clip(text, 4000)
               color log_color("message_delete")
-              footer "影縫 | 夜凪"
+              footer log_footer_dated()
               timestamp now
             }
             attach files

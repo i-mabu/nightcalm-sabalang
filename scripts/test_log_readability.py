@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import pathlib
+import re
 
 from sabalang.fake import (
     FakeChannel,
@@ -74,6 +75,9 @@ def main() -> None:
         embed = found[0]
         text = embed.get("description", "")
         assert embed.get("title") == "🗑️ メッセージ削除", embed
+        assert re.fullmatch(
+            r"影縫 \| 夜凪 ・ \d{2}月\d{2}日 \d{2}:\d{2}",
+            embed.get("footer", "")), embed
         assert not embed.get("fields"), (
             f"種別フィールドが残っています: {embed}")
         assert "**埋め込み** 🎙️ VC入室" in text, text
