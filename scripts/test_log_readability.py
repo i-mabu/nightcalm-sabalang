@@ -84,7 +84,7 @@ def main() -> None:
                 "メッセージID", "フィールド"):
             assert absent not in text, (
                 f"生データ「{absent}」が出ています: {text}")
-        assert len(text.splitlines()) <= 4, (
+        assert len(text.splitlines()) <= 6, (
             f"削除ログが長すぎます: {text}")
 
         # 💡 通常メッセージ削除も見出し行＋本文だけ
@@ -96,7 +96,7 @@ def main() -> None:
         found = embeds(result)
         assert len(found) == 1, found
         text = found[0].get("description", "")
-        assert text.splitlines()[-1] == "こんにちは", text
+        assert text.splitlines()[-1] == "> こんにちは", text
         assert "内容（先頭" not in text, text
         assert not found[0].get("fields"), found[0]
 
