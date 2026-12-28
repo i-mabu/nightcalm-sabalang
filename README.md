@@ -59,7 +59,7 @@ target.
   Kotonoha, Tsumugikoto) — and game history is shared, so Kagenui's
   `/game-logs` and `/game-stats` also show Seito's games
 - **Seito**: all 10 commands implemented (approximations included):
-  `/ping`, `/role-panel`, `/omikuji`, `/ticket` (with conversation-summary records),
+  `/ping`, `/role-panel`, `/omikuji` (dedicated channel only, see `NIGHTCALM_OMIKUJI_CHANNEL_IDS`), `/ticket` (with conversation-summary records),
   `/tsukigakure`, `/ai` (local LLM via
   `allow_local`), `/invite` (with invite tracking), `/recruit` (create/panel/route: recruitment creation, panel for channels where members cannot send messages, and genre-to-channel routing),
   `/staff-roles`, `/owner`; plus heartbeat and site-inquiry intake
@@ -131,6 +131,7 @@ saba run --shared-store /var/lib/sabalang/nightcalm-shared.db kagenui.saba
 | `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | Tsuyu | Site-notification channel ID; used only by guilds without a per-guild setting (`/notify channel`) |
 | `NIGHTCALM_SITE_CONTACT_GUILD_IDS` | Seito | Guild IDs where site-contact intake runs (comma/space separated). Other guilds never intake or write back; unset disables intake |
 | `NIGHTCALM_AI_MODEL` | Seito | Model name for `/ai` (default `local-model`) |
+| `NIGHTCALM_OMIKUJI_CHANNEL_IDS` | Seito | Channel IDs where `/omikuji` can be used (comma/space separated). Elsewhere it replies with a pointer to these channels; unset disables `/omikuji` everywhere |
 | `YANAGI_INTEGRATION_SECRET` | Seito, Tsuyu | Site API auth secret (via `bearer_env`; unreadable from code) |
 | `YANAGI_HEARTBEAT_SECRET` | All five bots | Heartbeat auth secret (same as above) |
 | `SABA_SHARED_STORE_PATH` | All five | Shared-store SQLite path (or `--shared-store`) |

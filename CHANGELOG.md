@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+- 星燈の `/omikuji` をおみくじ専用チャンネルでのみ引けるようにした。
+  許可チャンネルはenv `NIGHTCALM_OMIKUJI_CHANNEL_IDS`（カンマ区切り）で
+  設定し、本番では夜凪のおみくじチャンネルを指定する。許可外では
+  専用チャンネルへの案内を本人だけに見える形で返し、その日の分は
+  消費しない。env未設定の間はどこでも引けない。回帰検査
+  `scripts/test_omikuji_channel.py` をCIへ追加した。
+
 - コマンドを統合した。影縫の `/welcome`・`/goodbye` は `/ops` 配下へ移し、
   送信先は `/ops welcome-channel`・`/ops goodbye-channel`、無効化は
   `/ops welcome-disable`・`/ops goodbye-disable`（いずれも近侍・月主のみ、
