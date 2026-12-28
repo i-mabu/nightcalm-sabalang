@@ -71,7 +71,6 @@ class Config:
     guild_id: str = ""
     staff_roles: dict = dc_field(default_factory=dict)
     bot_token_file: str = ""
-    notify_channel_id: str = ""
     secret: str = ""
     # 💡 共有storeのファイル名です（既定は仕様どおりshared.db、配置に合わせ変更可）
     shared_db_name: str = "shared.db"
@@ -100,8 +99,6 @@ class Config:
             guild_id=os.environ.get("PANEL_GUILD_ID", "").strip(),
             staff_roles={str(k): str(v) for k, v in staff_roles.items()},
             bot_token_file=os.environ.get("PANEL_BOT_TOKEN_FILE", "").strip(),
-            notify_channel_id=os.environ.get(
-                "PANEL_NOTIFY_CHANNEL_ID", "").strip(),
             secret=os.environ.get("PANEL_SECRET", ""),
             shared_db_name=os.environ.get(
                 "PANEL_SHARED_DB_NAME", "shared.db").strip() or "shared.db",
@@ -950,7 +947,7 @@ def _append_history(cfg, entry):
         conn.close()
 
 
-# 📌 Discord API（役職確認・通知）
+# 📌 Discord API（役職確認）
 def discord_request(cfg, method, path, token, bot=True, payload=None,
                     form=None):
     # 💡 Discord APIを呼び、JSONを返します。失敗はStoreErrorにします
@@ -993,30 +990,9 @@ def fetch_member_rank(cfg, user_id):
                           is_owner=is_owner)
 
 
-def notify_change(cfg, entry):
-    # 💡 通知チャンネルへメンションなしで投稿します。失敗は監査ログへ残します
-    if not cfg.notify_channel_id or not cfg.bot_token():
-        return
-    before = entry["before"][:400] or "（空）"
-    after = entry["after"][:400] or "（空）"
-    content = (
-        "🛠️ 運営パネルで設定を変更しました\n"
-        "項目: %s\n変更した人: %s\n変更前: %s\n変更後: %s"
-        % (entry["label"], entry["actor_name"], before, after))
-    try:
-        discord_request(
-            cfg, "POST",
-            "/channels/%s/messages" % cfg.notify_channel_id,
-            cfg.bot_token(),
-            payload={"content": content[:1900],
-                     "allowed_mentions": {"parse": []}})
-    except StoreError as exc:
-        log_audit(cfg, entry["actor_id"], "notify_failure", str(exc))
-
-
-# 📌 設定変更の適用（競合チェック＋書き込み＋履歴＋通知）
+# 📌 設定変更の適用（競合チェック＋書き込み＋履歴）
 def apply_change(cfg, item_key, new_display, expected_display,
-                 actor_id, actor_name, undo_of=None, notify=True):
+                 actor_id, actor_name, undo_of=None):
     # 💡 現在値を再読して競合を検出し、トランザクションで書き換えます
     item = find_item(cfg, item_key)
     if item is None:
@@ -1099,8 +1075,7 @@ def apply_change(cfg, item_key, new_display, expected_display,
     log_audit(cfg, actor_id, "undo" if undo_of else "change",
               item_key + ": " + current_display[:200]
               + " -> " + new_display[:200])
-    if notify:
-        notify_change(cfg, entry)
+    # 💡 設定変更の案内はチャンネルへ送りません（履歴と監査ログのみ）
     return entry
 
 
@@ -1155,7 +1130,7 @@ def plan_undo(cfg, entry):
     return (item_key, before, current)
 
 
-def undo_entry(cfg, entry_id, actor_id, actor_name, notify=True):
+def undo_entry(cfg, entry_id, actor_id, actor_name):
     # 💡 履歴1件を取り消し、新しい変更として記録します
     target = None
     for entry in read_history(cfg):
@@ -1166,8 +1141,7 @@ def undo_entry(cfg, entry_id, actor_id, actor_name, notify=True):
         raise ValueError("履歴が見つかりません")
     item_key, new_display, expected = plan_undo(cfg, target)
     return apply_change(cfg, item_key, new_display, expected,
-                        actor_id, actor_name, undo_of=target["id"],
-                        notify=notify)
+                        actor_id, actor_name, undo_of=target["id"])
 
 
 # 📌 HTML描画（月夜・夜桜: 紺地＋桜色アクセント、外部リソースなし）
