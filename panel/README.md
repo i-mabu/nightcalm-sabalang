@@ -12,7 +12,7 @@
 - 変更は差分確認画面を挟む2段階。保存時に現在値を再読し、確認画面で見た値と
   違えば競合として止めます
 - 変更履歴（`shared.db` の `ops_history`、コマンド側と共通、最新200件）と取り消し
-- 変更・取り消し時に通知チャンネルへメンションなしで投稿（失敗しても変更は成功扱い）
+- 変更・取り消し時にチャンネルへ更新案内は送りません（履歴と監査ログのみ）
 - 閲覧・履歴は夜衛（ランク1）以上、変更・取り消しは夜司（ランク2）以上
 
 設定は nightcalm の store（SQLite）へ直接書き込みます。store はBot側で都度
@@ -57,8 +57,7 @@
 | `PANEL_BASE_URL` | 公開URL（例: `https://example.ts.net`）。OAuthリダイレクトは `<PANEL_BASE_URL>/auth/callback` | （なし） |
 | `PANEL_GUILD_ID` | 夜凪ギルドID | （なし） |
 | `PANEL_STAFF_ROLES` | JSON: `{"yaei":"id","yaji":"id","yoimori":"id","tsukiji":"id","kinji":"id","tsukishu":"id"}` | `{}` |
-| `PANEL_BOT_TOKEN_FILE` | Botトークンのenvファイルパス（`DISCORD_TOKEN=` 行を読む。役職確認・通知用） | （なし） |
-| `PANEL_NOTIFY_CHANNEL_ID` | 変更通知の投稿先チャンネルID（空なら通知なし） | （なし） |
+| `PANEL_BOT_TOKEN_FILE` | Botトークンのenvファイルパス（`DISCORD_TOKEN=` 行を読む。役職確認用） | （なし） |
 | `PANEL_SECRET` | セッション署名・TOTP暗号化鍵の元になる秘密文字列 | （なし） |
 | `PANEL_SHARED_DB_NAME` | 共有storeのファイル名（任意。配置が `nightcalm-shared.db` 等の場合に指定） | `shared.db` |
 
@@ -68,8 +67,8 @@
   （全員が再登録になります）。一度決めたら変えないでください。
 - Discord Developer Portal 側で、OAuth2のリダイレクトURIに
   `<PANEL_BASE_URL>/auth/callback` を登録してください。
-- BotトークンのBotは、夜凪ギルドに参加していて、メンバー取得と通知チャンネルへの
-  投稿ができる必要があります。
+- BotトークンのBotは、夜凪ギルドに参加していて、メンバー取得ができる
+  必要があります。
 
 ## 起動（Docker）
 
@@ -86,7 +85,6 @@ docker run -d --name yanagi-ops-panel \
   -e DISCORD_CLIENT_ID=... \
   -e DISCORD_CLIENT_SECRET=... \
   -e PANEL_BOT_TOKEN_FILE=/run/secrets/bot.env \
-  -e PANEL_NOTIFY_CHANNEL_ID=... \
   -e PANEL_SECRET=... \
   yanagi-ops-panel
 ```

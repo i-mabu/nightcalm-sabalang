@@ -147,7 +147,7 @@ class TestStoreChange(PanelTestBase):
         self.assertEqual(panel.item_current(self.cfg, item), "ようこそ {user}")
         entry = panel.apply_change(
             self.cfg, item.key, "いらっしゃい {user}", "ようこそ {user}",
-            "42", "テスト運営", notify=False)
+            "42", "テスト運営")
         self.assertEqual(entry["before"], "ようこそ {user}")
         self.assertEqual(entry["after"], "いらっしゃい {user}")
         self.assertEqual(entry["source"], "panel")
@@ -162,7 +162,7 @@ class TestStoreChange(PanelTestBase):
         with self.assertRaises(panel.ConflictError):
             panel.apply_change(
                 self.cfg, "kagenui:welcome_message", "新しい文",
-                "古い見た目", "42", "テスト運営", notify=False)
+                "古い見た目", "42", "テスト運営")
         value, _ = read_field(
             os.path.join(self.store_dir, "kagenui.store.db"),
             "welcome_message")
@@ -172,7 +172,7 @@ class TestStoreChange(PanelTestBase):
         item = panel.find_item(self.cfg, "sticky:999")
         self.assertEqual(panel.item_current(self.cfg, item), "固定文です")
         panel.apply_change(self.cfg, "sticky:999", "新しい固定文", "固定文です",
-                           "42", "テスト運営", notify=False)
+                           "42", "テスト運営")
         value, _ = read_field(
             os.path.join(self.store_dir, "kagenui.store.db"),
             "sticky_messages")
@@ -182,7 +182,7 @@ class TestStoreChange(PanelTestBase):
 
     def test_recruit_rename_preserves_channel(self):
         panel.apply_change(self.cfg, "recruit:ゲーム", "協力プレイ", "ゲーム",
-                           "42", "テスト運営", notify=False)
+                           "42", "テスト運営")
         value, _ = read_field(
             os.path.join(self.store_dir, "seito.store.db"), "recruit_routes")
         self.assertNotIn("ゲーム", value)
@@ -191,24 +191,24 @@ class TestStoreChange(PanelTestBase):
         # 💡 既存ジャンル名への変更は拒否します
         with self.assertRaises(ValueError):
             panel.apply_change(self.cfg, "recruit:協力プレイ", "雑談",
-                               "協力プレイ", "42", "テスト運営", notify=False)
+                               "協力プレイ", "42", "テスト運営")
 
     def test_ra_values_and_validation(self):
         item = panel.find_item(self.cfg, "tsumugikoto:ra_speed")
         self.assertEqual(panel.item_current(self.cfg, item), "1.2")
         panel.apply_change(self.cfg, "kotonoha:ra_dictionary",
                            "夜凪=よなぎ\n星燈=せいとう", "夜凪=よなぎ",
-                           "42", "テスト運営", notify=False)
+                           "42", "テスト運営")
         value, _ = read_field(
             os.path.join(self.store_dir, "kotonoha.store.db"),
             "ra_dictionary")
         self.assertEqual(value, {"夜凪": "よなぎ", "星燈": "せいとう"})
         with self.assertRaises(ValueError):
             panel.apply_change(self.cfg, "kotonoha:ra_speed", "3.0", "-1",
-                               "42", "テスト運営", notify=False)
+                               "42", "テスト運営")
         with self.assertRaises(ValueError):
             panel.apply_change(self.cfg, "kotonoha:ra_enabled", "2", "-1",
-                               "42", "テスト運営", notify=False)
+                               "42", "テスト運営")
 
     def test_list_items_includes_dynamic(self):
         keys = [item.key for item in panel.list_items(self.cfg)]
@@ -222,12 +222,11 @@ class TestHistoryUndo(PanelTestBase):
     def test_history_append_and_undo(self):
         entry = panel.apply_change(
             self.cfg, "kagenui:goodbye_message", "さようなら", "またね",
-            "42", "テスト運営", notify=False)
+            "42", "テスト運営")
         history = panel.read_history(self.cfg)
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["id"], entry["id"])
-        undo = panel.undo_entry(self.cfg, entry["id"], "43", "別の人",
-                                notify=False)
+        undo = panel.undo_entry(self.cfg, entry["id"], "43", "別の人")
         self.assertEqual(undo["undo_of"], entry["id"])
         self.assertEqual(undo["before"], "さようなら")
         self.assertEqual(undo["after"], "またね")
@@ -237,12 +236,26 @@ class TestHistoryUndo(PanelTestBase):
         self.assertEqual(value, "またね")
         self.assertEqual(len(panel.read_history(self.cfg)), 2)
 
+    def test_change_sends_no_channel_notice(self):
+        # 💡 設定変更・取り消しでDiscordへ投稿しないことを確認します
+        calls = []
+        original = panel.discord_request
+        panel.discord_request = lambda *args, **kwargs: calls.append(args)
+        try:
+            entry = panel.apply_change(
+                self.cfg, "kagenui:goodbye_message", "さようなら", "またね",
+                "42", "テスト運営")
+            panel.undo_entry(self.cfg, entry["id"], "42", "テスト運営")
+        finally:
+            panel.discord_request = original
+        self.assertEqual(calls, [])
+        self.assertEqual(len(panel.read_history(self.cfg)), 2)
+
     def test_undo_recruit_rename(self):
         entry = panel.apply_change(
             self.cfg, "recruit:ゲーム", "協力プレイ", "ゲーム",
-            "42", "テスト運営", notify=False)
-        panel.undo_entry(self.cfg, entry["id"], "42", "テスト運営",
-                         notify=False)
+            "42", "テスト運営")
+        panel.undo_entry(self.cfg, entry["id"], "42", "テスト運営")
         value, _ = read_field(
             os.path.join(self.store_dir, "seito.store.db"), "recruit_routes")
         self.assertIn("ゲーム", value)
@@ -323,11 +336,11 @@ class TestAuditFixes(PanelTestBase):
             with self.assertRaises(ValueError):
                 panel.apply_change(
                     self.cfg, "kagenui:welcome_message", bad,
-                    "ようこそ {user}", "42", "テスト運営", notify=False)
+                    "ようこそ {user}", "42", "テスト運営")
         # 💡 チャンネルメンションは案内用に許可します
         panel.apply_change(
             self.cfg, "kagenui:welcome_message", "雑談は <#123456> へ",
-            "ようこそ {user}", "42", "テスト運営", notify=False)
+            "ようこそ {user}", "42", "テスト運営")
 
     def test_history_failure_rolls_back_change(self):
         # 💡 履歴側が壊れていたら設定変更自体も成立しません
@@ -339,7 +352,7 @@ class TestAuditFixes(PanelTestBase):
         with self.assertRaises(panel.StoreError):
             panel.apply_change(
                 self.cfg, "kagenui:welcome_message", "新しい文",
-                "ようこそ {user}", "42", "テスト運営", notify=False)
+                "ようこそ {user}", "42", "テスト運営")
         value, _ = read_field(
             os.path.join(self.store_dir, "kagenui.store.db"),
             "welcome_message")
