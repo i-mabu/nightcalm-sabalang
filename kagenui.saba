@@ -2025,89 +2025,6 @@ on invite_create {
   send_log("invite_create", join(lines, "\n"))
 }
 
-# ⚙️ 参加時メッセージ設定
-command_group welcome {
-  description "参加時メッセージを設定します"
-  contexts guild
-
-  command set {
-    description "参加時に送るメッセージを設定します"
-    option channel: channel {
-      description "送信先チャンネル"
-      required
-    }
-    option message: string {
-      description "本文（プレースホルダ使用可）"
-      required
-      max_length 1000
-    }
-    if rank_denied(4) {
-      stop
-    }
-    if ops_mention_denied(message) {
-      stop
-    }
-    let before_welcome = guild_store.welcome_message
-    guild_store.welcome_channel_id = channel.id
-    guild_store.welcome_message = message
-    ops_record("kagenui:welcome_message", "新しい人が来たときのあいさつ文", before_welcome, message)
-    reply ephemeral "参加時メッセージを設定しました（送信先: {channel.mention}）"
-  }
-
-  command disable {
-    description "参加時メッセージを無効化します"
-    if rank_denied(4) {
-      stop
-    }
-    let before_welcome_disable = guild_store.welcome_message
-    guild_store.welcome_channel_id = ""
-    guild_store.welcome_message = ""
-    ops_record("kagenui:welcome_message", "新しい人が来たときのあいさつ文", before_welcome_disable, "")
-    reply ephemeral "参加時メッセージを無効化しました"
-  }
-}
-
-# ⚙️ 退出時メッセージ設定
-command_group goodbye {
-  description "退出時メッセージを設定します"
-  contexts guild
-
-  command set {
-    description "退出時に送るメッセージを設定します"
-    option channel: channel {
-      description "送信先チャンネル"
-      required
-    }
-    option message: string {
-      description "本文（プレースホルダ使用可）"
-      required
-      max_length 1000
-    }
-    if rank_denied(4) {
-      stop
-    }
-    if ops_mention_denied(message) {
-      stop
-    }
-    let before_goodbye = guild_store.goodbye_message
-    guild_store.goodbye_channel_id = channel.id
-    guild_store.goodbye_message = message
-    ops_record("kagenui:goodbye_message", "人が抜けたときの文", before_goodbye, message)
-    reply ephemeral "退出時メッセージを設定しました（送信先: {channel.mention}）"
-  }
-
-  command disable {
-    description "退出時メッセージを無効化します"
-    if rank_denied(4) {
-      stop
-    }
-    let before_goodbye_disable = guild_store.goodbye_message
-    guild_store.goodbye_channel_id = ""
-    guild_store.goodbye_message = ""
-    ops_record("kagenui:goodbye_message", "人が抜けたときの文", before_goodbye_disable, "")
-    reply ephemeral "退出時メッセージを無効化しました"
-  }
-}
 
 # ⚙️ 自動ロール設定
 command_group autorole {
@@ -2705,8 +2622,10 @@ schedule heartbeat {
 }
 
 # 📌 式神設定チャンネル用の文面設定コマンド（操作パネルと履歴共通）
+# 💡 送信先設定・無効化（旧 /welcome・/goodbye）は近侍・月主のみで、
+# 💡 旧コマンド同様どのチャンネルからでも実行できます
 command_group ops {
-  description "式神設定: 文面設定の確認・変更・履歴・取り消し"
+  description "式神設定: 文面・送信先・無効化・履歴・取り消し（旧 /welcome・/goodbye 統合）"
   contexts guild
 
   command show {
@@ -2717,7 +2636,15 @@ command_group ops {
     if rank_denied(1) {
       stop
     }
-    let lines = ["**新しい人が来たときのあいさつ文**", clip(guild_store.welcome_message, 500), "", "**人が抜けたときの文**", clip(guild_store.goodbye_message, 500), "", "**固定文**"]
+    let welcome_dest = "（送信先未設定）"
+    if guild_store.welcome_channel_id != "" {
+      welcome_dest = "<#{guild_store.welcome_channel_id}>"
+    }
+    let goodbye_dest = "（送信先未設定）"
+    if guild_store.goodbye_channel_id != "" {
+      goodbye_dest = "<#{guild_store.goodbye_channel_id}>"
+    }
+    let lines = ["**新しい人が来たときのあいさつ文**（送信先: {welcome_dest}）", clip(guild_store.welcome_message, 500), "", "**人が抜けたときの文**（送信先: {goodbye_dest}）", clip(guild_store.goodbye_message, 500), "", "**固定文**"]
     if count(guild_store.sticky_messages) == 0 {
       append(lines, "（設定なし）")
     }
@@ -2932,6 +2859,56 @@ command_group ops {
     } else {
       reply ephemeral "この項目の取り消しは操作パネル、または対象のBotのコマンドから行ってください（項目: {item}）。"
     } } }
+  }
+
+  command welcome-channel {
+    description "あいさつ文の送信先を設定します（近侍・月主、旧 /welcome set の送信先）"
+    option channel: channel {
+      description "送信先チャンネル"
+      required
+    }
+    if rank_denied(4) {
+      stop
+    }
+    guild_store.welcome_channel_id = channel.id
+    reply ephemeral "あいさつ文の送信先を {channel.mention} に設定しました"
+  }
+
+  command welcome-disable {
+    description "あいさつ文を無効化します（近侍・月主、旧 /welcome disable）"
+    if rank_denied(4) {
+      stop
+    }
+    let before_welcome_disable = guild_store.welcome_message
+    guild_store.welcome_channel_id = ""
+    guild_store.welcome_message = ""
+    ops_record("kagenui:welcome_message", "新しい人が来たときのあいさつ文", before_welcome_disable, "")
+    reply ephemeral "あいさつ文を無効化しました"
+  }
+
+  command goodbye-channel {
+    description "退出文の送信先を設定します（近侍・月主、旧 /goodbye set の送信先）"
+    option channel: channel {
+      description "送信先チャンネル"
+      required
+    }
+    if rank_denied(4) {
+      stop
+    }
+    guild_store.goodbye_channel_id = channel.id
+    reply ephemeral "退出文の送信先を {channel.mention} に設定しました"
+  }
+
+  command goodbye-disable {
+    description "退出文を無効化します（近侍・月主、旧 /goodbye disable）"
+    if rank_denied(4) {
+      stop
+    }
+    let before_goodbye_disable = guild_store.goodbye_message
+    guild_store.goodbye_channel_id = ""
+    guild_store.goodbye_message = ""
+    ops_record("kagenui:goodbye_message", "人が抜けたときの文", before_goodbye_disable, "")
+    reply ephemeral "退出文を無効化しました"
   }
 
   command channel {
