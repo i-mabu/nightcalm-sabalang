@@ -474,7 +474,7 @@ fn send_log_to(target_id: string, text: string, kind: string) {
             title log_title(kind)
             description clip(text, 4000)
             color log_color(kind)
-            footer log_footer_dated()
+            footer "影縫 | 夜凪"
             timestamp now
           }
         }
@@ -490,16 +490,6 @@ fn warn_log_send(kind: string, message: string) {
   if timestamp() - global_store.log_send_warned_at >= 600 {
     global_store.log_send_warned_at = timestamp()
     log warn "ログを送信できませんでした（種別: {kind}、送信先の権限やチャンネルの状態を確認してください。この警告は10分に1回だけ出します）: {message}"
-  }
-}
-
-# 🕐 ログ共通のフッターです（日本時間の月日のみ。時刻はDiscord標準のタイムスタンプ表示に任せます）
-fn log_footer_dated() {
-  try {
-    let dated = format_datetime(now_text(), "%m月%d日", "Asia/Tokyo")
-    return "影縫 | 夜凪 ・ {dated}"
-  } catch error {
-    return "影縫 | 夜凪"
   }
 }
 
@@ -556,7 +546,7 @@ fn send_role_log(member_shown: string, added: list, removed: list) {
           color "#ED4245"
           field "​" columns.first inline
           field "​" columns.second inline
-          footer log_footer_dated()
+          footer "影縫 | 夜凪"
           timestamp now
         }
       }
@@ -571,7 +561,7 @@ fn send_role_log(member_shown: string, added: list, removed: list) {
           color "#57F287"
           field "​" columns.first inline
           field "​" columns.second inline
-          footer log_footer_dated()
+          footer "影縫 | 夜凪"
           timestamp now
         }
       }
@@ -584,7 +574,7 @@ fn send_role_log(member_shown: string, added: list, removed: list) {
           color "#E67E22"
           field "追加（{count(added)}件）" clip(join(added, "\n"), 1000) inline
           field "削除（{count(removed)}件）" clip(join(removed, "\n"), 1000) inline
-          footer log_footer_dated()
+          footer "影縫 | 夜凪"
           timestamp now
         }
       }
@@ -614,7 +604,7 @@ fn send_thread_log(target_id: string, thread_shown: string, parent_shown: string
         field "スレッド" clip(thread_shown, 1000)
         field "場所" clip(parent_shown, 1000) inline
         field "作った人" clip(owner_shown, 1000) inline
-        footer log_footer_dated()
+        footer "影縫 | 夜凪"
         timestamp now
       }
     }
@@ -1142,7 +1132,7 @@ fn send_delete_log(text: string, files: list) {
               title log_title("message_delete")
               description clip(text, 4000)
               color log_color("message_delete")
-              footer log_footer_dated()
+              footer "影縫 | 夜凪"
               timestamp now
             }
             attach files
