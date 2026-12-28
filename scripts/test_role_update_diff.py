@@ -26,13 +26,18 @@ def role(number: int, name: str) -> FakeRole:
     return FakeRole(id=f"600000000000000{number:03d}", name=name)
 
 
-def descriptions(result) -> list[str]:
-    """💡 送信された埋め込みの説明を集める。"""
+def embeds(result) -> list[dict]:
+    """💡 送信された埋め込みを集める。"""
     return [
-        embed.get("description", "")
+        embed
         for action in result.actions
         for embed in action.embeds
     ]
+
+
+def descriptions(result) -> list[str]:
+    """💡 送信された埋め込みの説明を集める。"""
+    return [embed.get("description", "") for embed in embeds(result)]
 
 
 def main() -> None:
@@ -57,17 +62,45 @@ def main() -> None:
             roles=common + [role(91, "藤 Purple")])
         result = fake.dispatch_member_update(
             before, after, guild=guild)
-        found = descriptions(result)
-        expected = (
-            "**メンバー** テスター（@tester・<@100000000000000002>）\n"
-            "**追加** 藤 Purple\n"
-            "**削除** 夜 Black")
-        assert expected in found, (
-            f"差分表示になっていません: {found}")
-        assert all("common-" not in text for text in found), (
-            f"変更のないロールが混ざっています: {found}")
-        assert all("変更前" not in text for text in found), (
-            f"全一覧表示が残っています: {found}")
+        found = embeds(result)
+        assert len(found) == 1, f"ログが1件ではありません: {found}"
+        embed = found[0]
+        assert embed.get("title") == (
+            "🏷️ ロールが変更されました（追加1件・削除1件）"), embed
+        assert embed.get("description") == (
+            "<@100000000000000002>（@tester）"), embed
+        fields = {
+            field.get("name"): field.get("value")
+            for field in embed.get("fields", [])}
+        assert fields.get("追加（1件）") == (
+            "<@&600000000000000091>"), embed
+        assert fields.get("削除（1件）") == (
+            "<@&600000000000000090>"), embed
+        assert "common-" not in str(embed), (
+            f"変更のないロールが混ざっています: {embed}")
+        assert "変更前" not in str(embed), (
+            f"全一覧表示が残っています: {embed}")
+        # 💡 追加のみ・削除のみも同じサンプル形式で色と見出しが変わる
+        added_only = fake.dispatch_member_update(
+            before, FakeMember(
+                id="100000000000000002",
+                roles=common + [role(90, "夜 Black"),
+                                role(91, "藤 Purple")]),
+            guild=guild)
+        added_embed = embeds(added_only)[0]
+        assert added_embed.get("title") == (
+            "🏷️ ロールが追加されました（1件）"), added_embed
+        assert str(added_embed.get("color")) in (
+            "#57F287", "5763719"), added_embed
+        removed_only = fake.dispatch_member_update(
+            after, FakeMember(
+                id="100000000000000002", roles=common),
+            guild=guild)
+        removed_embed = embeds(removed_only)[0]
+        assert removed_embed.get("title") == (
+            "🏷️ ロールが外れました（1件）"), removed_embed
+        assert str(removed_embed.get("color")) in (
+            "#ED4245", "15548997"), removed_embed
         unchanged = fake.dispatch_member_update(
             after, after, guild=guild)
         assert descriptions(unchanged) == [], (
