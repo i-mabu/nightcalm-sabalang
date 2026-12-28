@@ -40,7 +40,9 @@ store guild {
   autorole_bot_role_id: string default ""
   # 💡 ログ種別→送信先チャンネルID。対象つき種別は「種別_target」に対象ID
   log_channels: dict default {}
-  # 💡 チャンネルID→{message: 固定文, message_id: 投稿済みメッセージID}
+  # 💡 チャンネルID→{message: 固定文, message_id: 投稿済みID,
+  # 💡 min_count/min_interval: 間引き, reposted_at/since_count: 追随状態,
+  # 💡 posting_at/deleting_id/pending: 再投稿の占有と重複防止の状態}
   sticky_messages: dict default {}
   game_points_per_message: number default 1
   game_cooldown_seconds: number default 60
@@ -970,8 +972,200 @@ fn voice_log_target(kind: string, channel_id: string, category_id: string) {
   return log_channel_id("voice")
 }
 
-# 💡 スティッキーを再投稿し、sendの戻り値で新しいメッセージIDを保持します
+# 💡 固定メッセージの状態を、間引き・占有などの付随項目を落とさず組み立てます
+# 💡 message_idは投稿済み、deleting_idは再投稿で消している最中の旧投稿、
+# 💡 posting_atは再投稿の占有開始時刻（0は空き）、pendingは占有中に
+# 💡 追加の再投稿要求が来た印です
+fn sticky_entry(base: dict, body: string, message_id: string) {
+  return {message: body, message_id: message_id, min_count: dict_get(base, "min_count", 5), min_interval: dict_get(base, "min_interval", 30), reposted_at: dict_get(base, "reposted_at", 0), since_count: dict_get(base, "since_count", 0), posting_at: dict_get(base, "posting_at", 0), deleting_id: dict_get(base, "deleting_id", ""), pending: dict_get(base, "pending", false)}
+}
+
+# 💡 固定メッセージの状態を1チャンネル分だけ保存します
+fn save_sticky(channel_id: string, entry: dict) {
+  let stickies = guild_store.sticky_messages
+  stickies[channel_id] = entry
+  guild_store.sticky_messages = stickies
+}
+
+# 💡 影縫自身が投稿した同文の固定メッセージを直近100件から集めます
+# 💡 記録に無い残留重複（削除失敗・競合・再起動で取り残された分）も拾います
+fn sticky_copies(target_channel: channel, body: string) {
+  bot_permission read_message_history
+  let copies = []
+  for entry in fetch_messages(target_channel, 100) {
+    if entry.author.id == bot.id and entry.content == body {
+      append(copies, entry)
+    }
+  }
+  return copies
+}
+
+# 💡 固定メッセージの写しをkeep_id以外すべて消します
+# 💡 extra_idは本文変更前の旧投稿など、走査で拾えない記録上の旧IDです
+# 💡 1件でも消せなければfalseを返し、呼び出し側は新規投稿を止めます
+# 💡 （消し残したまま投稿すると、記録に無い重複が残留するためです）
+fn delete_sticky_copies(target_channel: channel, body: string, extra_id: string, keep_id: string) {
+  bot_permission manage_messages, read_message_history
+  guild_only
+  let targets = []
+  let seen = []
+  try {
+    for copy in sticky_copies(target_channel, body) {
+      if copy.id != keep_id and not (seen contains copy.id) {
+        append(targets, copy)
+        append(seen, copy.id)
+      }
+    }
+  } catch error {
+    log warn "固定メッセージの残留確認に失敗しました: {error.message}"
+    return false
+  }
+  if extra_id != "" and extra_id != keep_id and not (seen contains extra_id) {
+    try {
+      let extra = fetch_message(target_channel, extra_id)
+      if extra exists {
+        append(targets, extra)
+      }
+    } catch error {
+      log warn "旧固定メッセージを取得できませんでした: {error.message}"
+      return false
+    }
+  }
+  let failed = false
+  for target in targets {
+    try {
+      delete_message target
+    } catch error {
+      # 💡 既に消えていれば問題ありません。残っている場合だけ失敗にします
+      let still = false
+      try {
+        let check = fetch_message(target_channel, target.id)
+        if check exists {
+          still = true
+        }
+      } catch check_error {
+        still = true
+      }
+      if still {
+        failed = true
+        log warn "旧固定メッセージを削除できませんでした: {error.message}"
+      }
+    }
+  }
+  return not failed
+}
+
+# 💡 スティッキーを最下部へ再投稿します。重複を残さないための約束です
+# 💡 1. 占有（posting_at）を同期的に取ってからでないと消去・投稿しません
+# 💡    同時投稿や、旧投稿の削除イベント自体による再入を防ぎます
+# 💡 2. 記録上の旧投稿だけでなく同文の残留重複もすべて消してから投稿し
+# 💡    削除に失敗したら新規投稿を止めて次回の投稿・照合へ回します
+# 💡 3. 占有中に来た再投稿要求はpendingに残し、完了後に1回だけ追随します
+# 💡 占有が120秒を超えたら、再起動等で取り残されたものとして引き継ぎます
 fn repost_sticky(target_channel: channel) {
+  bot_permission manage_messages, read_message_history
+  guild_only
+  let rounds = 0
+  while rounds < 3 {
+    rounds += 1
+    # 💡 ここから保存までは待ちを挟まないため、占有の取得は競合しません
+    let sticky = dict_get(guild_store.sticky_messages, target_channel.id, {})
+    let body = dict_get(sticky, "message", "")
+    if body == "" {
+      return false
+    }
+    let now_epoch = timestamp()
+    let posting_at = dict_get(sticky, "posting_at", 0)
+    if posting_at > 0 and now_epoch - posting_at < 120 {
+      let waiting = sticky_entry(sticky, body, dict_get(sticky, "message_id", ""))
+      dict_set(waiting, "pending", true)
+      save_sticky(target_channel.id, waiting)
+      return false
+    }
+    let old_id = dict_get(sticky, "message_id", "")
+    let base_since = dict_get(sticky, "since_count", 0)
+    let claimed = sticky_entry(sticky, body, old_id)
+    dict_set(claimed, "posting_at", now_epoch)
+    dict_set(claimed, "deleting_id", old_id)
+    dict_set(claimed, "pending", false)
+    save_sticky(target_channel.id, claimed)
+    if not delete_sticky_copies(target_channel, body, old_id, "") {
+      # 💡 消去の間に本文変更されていたら、新しい本文と要求を残します
+      let current = dict_get(guild_store.sticky_messages, target_channel.id, {})
+      if dict_get(current, "message", "") != "" {
+        let released = sticky_entry(current, dict_get(current, "message", body), dict_get(current, "message_id", old_id))
+        dict_set(released, "posting_at", 0)
+        dict_set(released, "deleting_id", "")
+        save_sticky(target_channel.id, released)
+      }
+      log warn "旧固定メッセージを消せなかったため、再投稿を見送りました（対象: {target_channel.name}）"
+      return false
+    }
+    let sent_id = ""
+    try {
+      let sent = send target_channel body
+      sent_id = sent.id
+    } catch error {
+      let current = dict_get(guild_store.sticky_messages, target_channel.id, {})
+      if dict_get(current, "message", "") != "" {
+        let keep_id = ""
+        if dict_get(current, "message", "") != body {
+          keep_id = dict_get(current, "message_id", "")
+        }
+        let released = sticky_entry(current, dict_get(current, "message", body), keep_id)
+        dict_set(released, "posting_at", 0)
+        dict_set(released, "deleting_id", "")
+        save_sticky(target_channel.id, released)
+      }
+      log warn "固定メッセージを投稿できませんでした: {error.message}"
+      return false
+    }
+    # 💡 投稿の間に解除・本文変更されていたら、投稿した分を取り消します
+    let latest = dict_get(guild_store.sticky_messages, target_channel.id, {})
+    if dict_get(latest, "message", "") != body {
+      try {
+        let posted = fetch_message(target_channel, sent_id)
+        if posted exists {
+          delete_message posted
+        }
+      } catch error {
+        log warn "解除・変更後の固定メッセージを取り消せませんでした: {error.message}"
+      }
+      if dict_get(latest, "message", "") == "" {
+        return false
+      }
+      # 💡 本文変更側の再投稿要求を引き継ぎ、新しい本文で投稿し直します
+      let released = sticky_entry(latest, dict_get(latest, "message", ""), dict_get(latest, "message_id", ""))
+      dict_set(released, "posting_at", 0)
+      dict_set(released, "deleting_id", "")
+      save_sticky(target_channel.id, released)
+      if dict_get(latest, "pending", false) and rounds < 3 {
+        continue
+      }
+      return false
+    }
+    let since = dict_get(latest, "since_count", 0) - base_since
+    if since < 0 {
+      since = 0
+    }
+    let finished = sticky_entry(latest, body, sent_id)
+    dict_set(finished, "reposted_at", timestamp())
+    dict_set(finished, "since_count", since)
+    dict_set(finished, "posting_at", 0)
+    dict_set(finished, "deleting_id", "")
+    save_sticky(target_channel.id, finished)
+    if not dict_get(latest, "pending", false) {
+      return true
+    }
+    # 💡 占有中に人の投稿が来ていたら、最下部へもう1回だけ追随します
+  }
+  return true
+}
+
+# 💡 固定メッセージの定期照合です。残留重複を最新1件だけ残して掃除し
+# 💡 記録と実物がずれていたら実物へ合わせ、消えていたら投稿し直します
+# 💡 再起動で取り残された占有も、期限切れならここで解消されます
+fn reconcile_sticky(target_channel: channel) {
   bot_permission manage_messages, read_message_history
   guild_only
   let sticky = dict_get(guild_store.sticky_messages, target_channel.id, {})
@@ -979,22 +1173,42 @@ fn repost_sticky(target_channel: channel) {
   if body == "" {
     return
   }
-  let old_id = dict_get(sticky, "message_id", "")
-  if old_id != "" {
-    # 💡 旧固定メッセージの削除に失敗しても、再投稿はそのまま続けます
-    try {
-      let old = fetch_message(target_channel, old_id)
-      if old exists {
-        delete_message old
-      }
-    } catch error {
-      log warn "旧固定メッセージを削除できませんでした: {error.message}"
-    }
+  let posting_at = dict_get(sticky, "posting_at", 0)
+  if posting_at > 0 and timestamp() - posting_at < 120 {
+    return
   }
-  let sent = send target_channel body
-  let stickies = guild_store.sticky_messages
-  stickies[target_channel.id] = {message: body, message_id: sent.id}
-  guild_store.sticky_messages = stickies
+  # 💡 削除失敗などで見送った再投稿要求が残っていたら、ここで再試行します
+  if dict_get(sticky, "pending", false) {
+    repost_sticky(target_channel)
+    return
+  }
+  let copies = []
+  try {
+    copies = sticky_copies(target_channel, body)
+  } catch error {
+    log warn "固定メッセージの照合に失敗しました: {error.message}"
+    return
+  }
+  if count(copies) == 0 {
+    repost_sticky(target_channel)
+    return
+  }
+  # 💡 fetch_messagesは新しい順のため、先頭が残す1件です
+  let keep = copies[0]
+  if count(copies) > 1 {
+    if not delete_sticky_copies(target_channel, body, dict_get(sticky, "message_id", ""), keep.id) {
+      log warn "固定メッセージの重複を掃除しきれませんでした（対象: {target_channel.name}）"
+      return
+    }
+    log "固定メッセージの重複を掃除しました（対象: {target_channel.name}、{count(copies) - 1}件）"
+  }
+  let latest = dict_get(guild_store.sticky_messages, target_channel.id, {})
+  if dict_get(latest, "message", "") == body {
+    let fixed = sticky_entry(latest, body, keep.id)
+    dict_set(fixed, "posting_at", 0)
+    dict_set(fixed, "deleting_id", "")
+    save_sticky(target_channel.id, fixed)
+  }
 }
 
 # 📌 起動ログ
@@ -1127,8 +1341,8 @@ on member_update {
 
 # 📨 投稿時のポイント付与とスティッキー再投稿
 # 💡 ポイントは共有storeへ入り、星燈の残高・ランキング・購入へそのまま反映されます
-# 💡 スティッキーはチャンネルごとに辞書で複数保持し、sendの戻り値で
-# 💡 保持した旧メッセージIDを消してから再投稿します
+# 💡 スティッキーは既定で5件・30秒間引き、every_post指定（min_count 1・
+# 💡 min_interval 0）の固定だけ投稿のたびに最下部へ追随します
 on message {
   bot_permission manage_messages, read_message_history
   guild_only
@@ -1152,7 +1366,15 @@ on message {
     }
   }
   if dict_has(guild_store.sticky_messages, channel.id) and not message.author.bot {
-    repost_sticky(channel)
+    # 💡 件数の加算と保存は待ちを挟まず行い、占有中の状態を上書きしません
+    let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
+    let since_count = dict_get(sticky, "since_count", 0) + 1
+    let counted = sticky_entry(sticky, dict_get(sticky, "message", ""), dict_get(sticky, "message_id", ""))
+    dict_set(counted, "since_count", since_count)
+    save_sticky(channel.id, counted)
+    if since_count >= dict_get(sticky, "min_count", 5) and timestamp() - dict_get(sticky, "reposted_at", 0) >= dict_get(sticky, "min_interval", 30) {
+      repost_sticky(channel)
+    }
   }
 }
 
@@ -1209,6 +1431,12 @@ on message_edit {
 on message_delete {
   bot_permission manage_messages, read_message_history, attach_files
   guild_only
+  # 💡 再投稿で影縫自身が消した旧固定は、削除ログも再投稿も出しません
+  # 💡 （ここで再投稿すると、進行中の再投稿と重なって重複が残留します）
+  let sticky_before = dict_get(guild_store.sticky_messages, channel.id, {})
+  if message.id != "" and message.id == dict_get(sticky_before, "deleting_id", "") {
+    return
+  }
   let excerpt = ""
   if message.content != "" {
     excerpt = truncate_text(mask_secrets(message.content), 500)
@@ -1255,8 +1483,9 @@ on message_delete {
     }
   }
   send_delete_log(join(lines, "\n"), files)
+  # 💡 ログ送信の間に再投稿が進んでいたら、古いIDでは再投稿しません
   let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
-  if dict_get(sticky, "message_id", "") == message.id {
+  if message.id != "" and dict_get(sticky, "message_id", "") == message.id and dict_get(sticky, "deleting_id", "") != message.id {
     repost_sticky(channel)
   }
 }
@@ -1771,18 +2000,31 @@ command_group sticky {
       required
       max_length 2000
     }
+    option every_post: boolean {
+      description "投稿のたびに最下部へ移動する（既定は5件・30秒で間引き）"
+    }
     if rank_denied(2) {
       stop
     }
-    # 💡 再設定時は旧メッセージIDを保持し、再投稿前に旧固定メッセージを消します
+    # 💡 再設定時は旧メッセージIDと占有状態を保持し、再投稿前に旧固定を消します
     let old_sticky = dict_get(guild_store.sticky_messages, channel.id, {})
-    let old_id = dict_get(old_sticky, "message_id", "")
-    let stickies = guild_store.sticky_messages
-    stickies[channel.id] = {message: message, message_id: old_id}
-    guild_store.sticky_messages = stickies
-    repost_sticky(channel)
+    let entry = sticky_entry(old_sticky, message, dict_get(old_sticky, "message_id", ""))
+    if every_post exists and every_post {
+      dict_set(entry, "min_count", 1)
+      dict_set(entry, "min_interval", 0)
+    } else {
+      dict_set(entry, "min_count", 5)
+      dict_set(entry, "min_interval", 30)
+    }
+    dict_set(entry, "since_count", 0)
+    save_sticky(channel.id, entry)
+    let posted = repost_sticky(channel)
     send_log("sticky_set", "**チャンネル** {channel_label(channel.name, channel.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}")
-    reply ephemeral "固定メッセージを設定しました（対象: {channel.mention}）"
+    if posted {
+      reply ephemeral "固定メッセージを設定しました（対象: {channel.mention}）"
+    } else {
+      reply ephemeral "固定メッセージを設定しましたが、旧固定メッセージを消せなかったため投稿を見送りました。次の投稿か定期照合で最下部へ移ります（対象: {channel.mention}）"
+    }
   }
 
   command remove {
@@ -1797,22 +2039,18 @@ command_group sticky {
     }
     if dict_has(guild_store.sticky_messages, channel.id) {
       let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
-      let old_id = dict_get(sticky, "message_id", "")
-      if old_id != "" {
-        try {
-          let old = fetch_message(channel, old_id)
-          if old exists {
-            delete_message old
-          }
-        } catch error {
-          log warn "旧固定メッセージを取得できませんでした: {error.message}"
-        }
-      }
+      # 💡 先に記録を消します。逆順だと削除イベントが再投稿して復活します
       let stickies = guild_store.sticky_messages
       dict_remove(stickies, channel.id)
       guild_store.sticky_messages = stickies
+      # 💡 記録上の1件だけでなく、残留重複も含めてすべて消します
+      let cleaned = delete_sticky_copies(channel, dict_get(sticky, "message", ""), dict_get(sticky, "message_id", ""), "")
       send_log("sticky_remove", "**チャンネル** {channel_label(channel.name, channel.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}")
-      reply ephemeral "固定メッセージを解除しました（対象: {channel.mention}）"
+      if cleaned {
+        reply ephemeral "固定メッセージを解除しました（対象: {channel.mention}）"
+      } else {
+        reply ephemeral "固定メッセージを解除しましたが、一部の旧投稿を消せませんでした。手動で削除してください（対象: {channel.mention}）"
+      }
     } else {
       reply ephemeral "そのチャンネルには固定メッセージが設定されていません"
     }
@@ -2162,6 +2400,18 @@ command game-stats {
         footer "影縫 | 夜凪"
         timestamp now
       }
+    }
+  }
+}
+
+# 📌 固定メッセージの定期照合（残留重複の掃除と記録のずれ直し）
+schedule sticky_reconcile {
+  every 5 minutes
+  bot_permission manage_messages, read_message_history
+  for channel_id, sticky in guild_store.sticky_messages {
+    let target = find_channel(guild, channel_id)
+    if target exists {
+      reconcile_sticky(target)
     }
   }
 }
