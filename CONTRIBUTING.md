@@ -48,6 +48,8 @@
   published, bump the lock and remove the ignore. PyNaCl 1.5.0
   PYSEC-2026-1448 / PYSEC-2026-3002 are also ignored because
   their fix 1.6.2 conflicts with discord.py[voice]'s
-  PyNaCl<1.6 cap).
+  PyNaCl<1.6 cap; rechecked 2026-12-28, it also conflicts
+  with the SabaLang pin and cannot resolve, so Dependabot
+  ignores pynacl >=1.6 as well).
 - To roll back, revert the bump commit so the version file, lock,
   and READMEs return together.

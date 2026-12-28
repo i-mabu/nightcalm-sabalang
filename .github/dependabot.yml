@@ -12,6 +12,13 @@ updates:
         update-types:
           - minor
           - patch
+    # 💡 PyNaClは本体（sabalang）の固定に合わせて1.5.0。
+    # 💡 修正版1.6.2はdiscord-ext-voice-recv経由の
+    # 💡 discord.py[voice]上限（PyNaCl<1.6）と衝突し解決
+    # 💡 できない（2026-12-28実測）。上限が外れるまで止める
+    ignore:
+      - dependency-name: "pynacl"
+        versions: [">=1.6"]
   # 💡 Actionsも同じくminor/patchをまとめ、majorは分ける
   - package-ecosystem: github-actions
     directory: /
