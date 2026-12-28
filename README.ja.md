@@ -23,7 +23,7 @@ saba test .                  # 偽Discordでテスト（接続しません）
 |---|---|---|
 | `seito.saba` | 星燈（general） | 汎用Bot。21コマンド（サブコマンド込み40件）＋schedule 4件 |
 | `kagenui.saba` | 影縫（backstage） | 管理・裏方Bot。11コマンド（サブコマンド込み22件）＋イベント自動化 |
-| `tsuyu.saba` | 月結（tsuyu） | サイト連携通知Bot。コマンド0件、schedule 3件 |
+| `tsuyu.saba` | 月結（tsuyu） | サイト連携通知Bot。通知先設定コマンド1件（サブコマンド3件）＋schedule 3件 |
 | `kotonoha.saba` | 言ノ葉（read_aloud_a） | 読み上げBot（A）。8コマンド（サブコマンド込み16件） |
 | `tsumugikoto.saba` | 紡言（read_aloud_b） | 読み上げBot（B）。言ノ葉と同一機能で、差分はbot名・表示名のみ |
 | `*.test.json` | 各Bot | `saba test` 用の期待文字列 |
@@ -84,7 +84,8 @@ saba run --shared-store /var/lib/sabalang/nightcalm-shared.db kagenui.saba
 | `NIGHTCALM_ALLOWED_GUILD_IDS` | 全5体 | 許可サーバーの初期リスト（カンマ・空白区切り）。env overrideで `/owner` から追加・削除できます |
 | `NIGHTCALM_BLACKLISTED_GUILD_IDS` | 全5体 | ブラックリストサーバーの初期リスト（同上） |
 | `YANAGI_API_BASE_URL` | 全5体 | サイトAPIのベースURL。未設定時はheartbeat・通知・取り込みが無効です。実ホストは bot 宣言の `http allow` に設定済みです |
-| `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | 月結 | サイト通知の投稿先チャンネルID。未設定時はguild storeの投入値を予備に使います |
+| `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | 月結 | サイト通知の投稿先チャンネルID。サーバー別設定（`/notify channel`）が無いサーバーだけこの値を使います |
+| `NIGHTCALM_SITE_CONTACT_GUILD_IDS` | 星燈 | サイト問い合わせ取り込みの対象サーバーID（カンマ・空白区切り）。指定外のサーバーでは取り込み・書き戻しをしません。未指定時は取り込み無効です |
 | `NIGHTCALM_AI_MODEL` | 星燈 | `/ai` のモデル名（省略時は `local-model`） |
 | `YANAGI_INTEGRATION_SECRET` | 星燈・月結 | サイトAPI認証シークレット（`bearer_env` 経由。コードからは読めません） |
 | `YANAGI_HEARTBEAT_SECRET` | 全5体 | heartbeat認証シークレット（同上） |

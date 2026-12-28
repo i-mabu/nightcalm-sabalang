@@ -35,7 +35,7 @@ write values into code).
 |---|---|---|
 | `seito.saba` | Seito (general) | General-purpose bot. 20 commands (36 with subcommands) + 2 schedules |
 | `kagenui.saba` | Kagenui (backstage) | Admin/backstage bot. 11 commands (20 with subcommands) + event automation |
-| `tsuyu.saba` | Tsuyu | Site-integration notification bot. 0 commands, 2 schedules |
+| `tsuyu.saba` | Tsuyu | Site-integration notification bot. 1 command group (3 subcommands) + 3 schedules |
 | `kotonoha.saba` | Kotonoha (read_aloud_a) | Read-aloud bot (A). 8 commands (16 with subcommands) |
 | `tsumugikoto.saba` | Tsumugikoto (read_aloud_b) | Read-aloud bot (B). Same features as Kotonoha; only the bot/display names differ |
 | `*.test.json` | Each bot | Expected strings for `saba test` |
@@ -83,7 +83,8 @@ target.
   videos and audio within limits (8 MB each, 16 MB total, max 4;
   cached at post time under `SABA_AUDIO_DIR/delete-log-cache/`,
   records expire after 3 days)
-- **Tsuyu**: no commands; site polling and heartbeat schedules
+- **Tsuyu**: `/notify` sets the notification channel per guild;
+  site polling and heartbeat schedules
   (1-minute interval). The endpoint host is configured; no live connection has been made
 - **Kotonoha / Tsumugikoto**: 8 commands each — join/leave, `/say`
   with dictionary substitution, per-guild/per-user config,
@@ -132,7 +133,8 @@ saba run --shared-store /var/lib/sabalang/nightcalm-shared.db kagenui.saba
 | `NIGHTCALM_ALLOWED_GUILD_IDS` | All five | Initial allow-list of guilds; adjustable via `/owner` (env override) |
 | `NIGHTCALM_BLACKLISTED_GUILD_IDS` | All five | Initial blacklist of guilds (same as above) |
 | `YANAGI_API_BASE_URL` | All five bots | Site API base URL. Unset disables heartbeat, notifications and intake. The real host is set in the bot declarations' `http allow` |
-| `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | Tsuyu | Site-notification channel ID; falls back to a guild-store value when unset |
+| `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | Tsuyu | Site-notification channel ID; used only by guilds without a per-guild setting (`/notify channel`) |
+| `NIGHTCALM_SITE_CONTACT_GUILD_IDS` | Seito | Guild IDs where site-contact intake runs (comma/space separated). Other guilds never intake or write back; unset disables intake |
 | `NIGHTCALM_AI_MODEL` | Seito | Model name for `/ai` (default `local-model`) |
 | `YANAGI_INTEGRATION_SECRET` | Seito, Tsuyu | Site API auth secret (via `bearer_env`; unreadable from code) |
 | `YANAGI_HEARTBEAT_SECRET` | All five bots | Heartbeat auth secret (same as above) |

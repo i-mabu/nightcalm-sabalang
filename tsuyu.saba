@@ -1,7 +1,8 @@
 # 📌 月結（tsuyu）：サイト連携通知Bot（SabaLang v0.31.1追随）
 # 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
 # 💡 許可・ブラックリストはenv overrideで星燈の/ownerから初期リストも変更できます
-# 💡 コマンドは持たず、サイトAPIポーリング通知とheartbeatだけを行います
+# 💡 サイトAPIポーリング通知とheartbeatを行い、通知先は/notifyで
+# 💡 サーバーごとに設定できます（未設定のサーバーはenvの通知先を使います）
 # 💡 実URL・シークレット・実チャンネルIDは書かず、環境変数で渡します（値は書きません）
 # 💡 接続先ベースURL（YANAGI_API_BASE_URL）と通知先チャンネルID
 # 💡 （NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID）はenv許可リストで読みます。シークレットは
@@ -32,7 +33,12 @@ bot "tsuyu" {
 # 💡 サーバーごとの通知設定と種別ごとのカーソル
 # 💡 カーソル-1は未初期化を表し、初回は過去分を送らず最新IDへ合わせます
 store guild {
+  # 💡 サーバーごとの通知先（/notify channelで設定。空ならenvの通知先）
   notify_channel_id: string default ""
+  # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
+  staff_roles: dict default {} shared
+  # 💡 操作パネル・式神設定コマンド共通の変更履歴（entriesに最新200件）
+  ops_history: dict default {} shared
   application_cursor: number default -1
   contact_cursor: number default -1
   poll_failures: number default 0
@@ -60,7 +66,7 @@ on ready {
   if notify_channel != "" {
     notify_state = "設定済み"
   }
-  log "月結が起動しました。サイト連携: {site_state} / 通知先: {notify_state}（シークレットはbearer_env経由）"
+  log "月結が起動しました。サイト連携: {site_state} / 通知先env: {notify_state}（サーバー別設定は/notify channel、シークレットはbearer_env経由）"
 }
 
 # 💡 許可判定: env overrideで上書きされた許可リストにあり、
@@ -80,6 +86,129 @@ on guild_join {
   } else {
     log warn "{guild.name} は許可リストに無い、またはブラックリスト対象のため退出します"
     leave_guild guild reason "許可サーバーではありません"
+  }
+}
+
+# 💡 通知先はサーバー別設定（/notify channel）を優先し、未設定の
+# 💡 サーバーだけenvの通知先へ倒します（本番の既存通知は変わりません）
+fn notify_target_id() {
+  if guild_store.notify_channel_id != "" {
+    return guild_store.notify_channel_id
+  }
+  return env("NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID")
+}
+
+# 💡 運営役職判定は星燈の/staff-roles登録（共有storeのstaff_roles）を共有します
+# 💡 通知先の変更は近侍・月主（またはサーバー管理権限保持者）だけです
+fn is_admin_staff() {
+  return staff_rank() >= 4
+}
+
+# 💡 運営ランク: 夜衛1・夜司2・宵守/月司3・近侍/月主4。サーバー管理権限は4相当
+# 💡 同名ロールの漏れを防ぐため、登録ロールIDで引いたロール自体で判定します
+fn staff_rank() {
+  if has_permission(author, "manage_guild") {
+    return 4
+  }
+  let rank = 0
+  for key, value in {yaei: 1, yaji: 2, yoimori: 3, tsukiji: 3, kinji: 4, tsukishu: 4} {
+    let role_id = dict_get(guild_store.staff_roles, key, "")
+    # 🔐 @everyoneが登録されていても全員を運営扱いしないよう判定から外します
+    if role_id != "" and role_id != guild.id {
+      let role = find_role(guild, role_id)
+      if role exists and author.has_role(role) and value > rank {
+        rank = value
+      }
+    }
+  }
+  return rank
+}
+
+# 📌 操作パネル共通の変更履歴へ1件記録します（最新200件保持）
+fn ops_record(item: string, item_label: string, before: string, after: string) {
+  let entries = dict_get(guild_store.ops_history, "entries", [])
+  append(entries, {id: "{timestamp()}-{author.id}", ts: timestamp(), actor_id: author.id, actor_name: author.name, source: "command", item: item, label: item_label, before: before, after: after})
+  let kept = []
+  let start = 0
+  if count(entries) > 200 {
+    start = count(entries) - 200
+  }
+  let i = start
+  while i < count(entries) {
+    append(kept, entries[i])
+    i = i + 1
+  }
+  guild_store.ops_history = {entries: kept}
+}
+
+# 🔔 /notify サイト通知の投稿先をサーバーごとに設定します
+# 💡 設定変更の案内はチャンネルへ送らず、実行者への返信だけにします
+command_group notify {
+  description "月結のサイト通知先を設定します"
+  guild_only
+
+  command channel {
+    description "このサーバーの通知先チャンネルを設定します（近侍・月主のみ）"
+    option channel: channel {
+      description "通知先チャンネル"
+      required
+    }
+    if not guild_join_allowed() {
+      reply ephemeral "実行できませんでした。このサーバーは許可サーバーではありません。"
+      stop
+    }
+    if not is_admin_staff() {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    if channel.type != "text" and channel.type != "news" {
+      reply ephemeral "通知先は設定されませんでした。テキストチャンネルを指定してください。"
+      stop
+    }
+    let before = guild_store.notify_channel_id
+    guild_store.notify_channel_id = channel.id
+    guild_store.poll_warned = false
+    ops_record("tsuyu:notify_channel_id", "月結の通知先チャンネル", before, channel.id)
+    reply ephemeral "このサーバーの通知先を <#{channel.id}> に設定しました。今後のサイト通知はこのサーバーにも届きます（過去分は送りません）。"
+  }
+
+  command show {
+    description "このサーバーの通知先を表示します（近侍・月主のみ）"
+    if not guild_join_allowed() {
+      reply ephemeral "実行できませんでした。このサーバーは許可サーバーではありません。"
+      stop
+    }
+    if not is_admin_staff() {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    let target_id = notify_target_id()
+    if target_id == "" {
+      reply ephemeral "このサーバーの通知先は未設定です。/notify channel で設定してください。"
+      stop
+    }
+    if guild_store.notify_channel_id != "" {
+      reply ephemeral "このサーバーの通知先は <#{target_id}>（サーバー別設定）です。"
+    } else {
+      reply ephemeral "このサーバーの通知先は <#{target_id}>（env設定）です。"
+    }
+  }
+
+  command clear {
+    description "このサーバーの通知先設定を消し、env設定へ戻します（近侍・月主のみ）"
+    if not guild_join_allowed() {
+      reply ephemeral "実行できませんでした。このサーバーは許可サーバーではありません。"
+      stop
+    }
+    if not is_admin_staff() {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    let before = guild_store.notify_channel_id
+    guild_store.notify_channel_id = ""
+    guild_store.poll_warned = false
+    ops_record("tsuyu:notify_channel_id", "月結の通知先チャンネル", before, "")
+    reply ephemeral "このサーバーの通知先設定を消しました。以後はenvの通知先を使います（このサーバーに無ければ送りません）。"
   }
 }
 
@@ -118,15 +247,15 @@ schedule site_poll {
     }
     stop
   }
-  # 💡 通知先は環境変数を優先し、未設定時はguild storeの投入値を予備に使います
-  let notify_channel_id = env("NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID")
-  if notify_channel_id == "" {
-    notify_channel_id = guild_store.notify_channel_id
+  if not guild_join_allowed() {
+    stop
   }
+  # 💡 通知先はサーバー別設定を優先し、未設定のサーバーだけenvへ倒します
+  let notify_channel_id = notify_target_id()
   if notify_channel_id == "" {
     if not guild_store.poll_warned {
       guild_store.poll_warned = true
-      log warn "月結: 通知先チャンネル未設定のためサイト通知は無効です（NIGHTCALM_TSUYU_NOTIFY_CHANNEL_IDを設定してください）（この警告は1回だけ出します）"
+      log warn "月結: 通知先チャンネル未設定のためサイト通知は無効です（/notify channelかNIGHTCALM_TSUYU_NOTIFY_CHANNEL_IDを設定してください）（この警告は1回だけ出します）"
     }
     stop
   }
