@@ -122,6 +122,8 @@ jobs:
         run: python scripts/test_sticky_duplicate.py
       - name: Test ops audit fixes
         run: python scripts/test_ops_audit.py
+      - name: Test temp VC numbering
+        run: python scripts/test_temp_vc_numbering.py
       - name: Test ops panel
         run: python -m unittest discover -s panel
 
