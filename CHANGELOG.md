@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+- PyNaCl 1.6.2（CVE-2025-69277修正）への更新を検証し、
+  現時点では取り込めないことを記録した。ロックだけを
+  1.6.2へ上げると、本体（sabalang v0.31.1）の
+  `discord` extraが固定するPyNaCl==1.5.0と衝突して
+  CIの導入が解決失敗する（test失敗の原因、2026-12-28実測）。
+  本体側でも、discord-ext-voice-recv経由の
+  discord.py[voice]上限（PyNaCl<1.6）により1.6.2と
+  解決できないため、discord.py側の上限が外れるまで
+  PyNaClは1.5.0へ固定し、監査除外を維持する。
+  Dependabotにはpynacl 1.6以上のignoreを追加した
+  （Dependabot PR #26はこの記録をもって閉じる）
+
 - ログの書き方を全種別で見直した。影縫のログは見出しと本文で
   同じことを二度言わず、種別コード（message_delete等）・
   メッセージID・ISO/UTC時刻・埋め込みの色/フッター/フィールド
