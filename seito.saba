@@ -78,6 +78,10 @@ store member {
 store guild {
   shop_items: dict default {}
   staff_roles: dict default {} shared
+  # 💡 操作パネル・式神設定コマンド共通の変更履歴（entriesに最新200件）
+  ops_history: dict default {} shared
+  # 💡 式神設定チャンネルID（空ならチャンネル制限なし）
+  ops_channel_id: string default "" shared
   # 💡 影縫/game-configと共有する抽選設定
   game_lottery_cost: number default 10 shared
   game_lottery_prize: number default 50 shared
@@ -180,6 +184,36 @@ fn list_contains(values: list, target: string) {
     }
   }
   return false
+}
+
+
+# 📌 操作パネル共通の変更履歴へ1件記録します（最新200件保持）
+fn ops_record(item: string, item_label: string, before: string, after: string) {
+  let entries = dict_get(guild_store.ops_history, "entries", [])
+  append(entries, {id: "{timestamp()}-{author.id}", ts: timestamp(), actor_id: author.id, actor_name: author.name, source: "command", item: item, label: item_label, before: before, after: after})
+  let kept = []
+  let start = 0
+  if count(entries) > 200 {
+    start = count(entries) - 200
+  }
+  let i = start
+  while i < count(entries) {
+    append(kept, entries[i])
+    i = i + 1
+  }
+  guild_store.ops_history = {entries: kept}
+}
+
+# 📌 式神設定チャンネル以外なら案内して止めます
+fn ops_channel_denied() {
+  if guild_store.ops_channel_id == "" {
+    return false
+  }
+  if channel.id == guild_store.ops_channel_id {
+    return false
+  }
+  reply ephemeral "このコマンドは式神設定チャンネル（<#{guild_store.ops_channel_id}>）で使ってください。"
+  return true
 }
 
 # 💡 登録済み運営役職ロールを本人が持つか（同名ロールの漏れを避けるため、
@@ -3943,6 +3977,56 @@ command_group recruit-route {
     dict_remove(routes, trim(genre))
     guild_store.recruit_routes = routes
     reply ephemeral "ジャンル「{trim(genre)}」の対応を削除しました。"
+  }
+
+  command rename {
+    description "募集ジャンルの名前を変更します（夜司以上、投稿先はそのまま）"
+
+    option genre: string {
+      description "今のジャンル名"
+      required
+      max_length 100
+      autocomplete recruit_genre_choices
+    }
+
+    option new_name: string {
+      description "新しいジャンル名"
+      required
+      max_length 100
+    }
+
+    option confirm: boolean {
+      description "変更前後を確認済みなら true"
+    }
+
+    if ops_channel_denied() {
+      stop
+    }
+    if staff_rank() < 2 {
+      reply ephemeral "実行できませんでした。この操作は夜司以上の運営役職（またはサーバー管理権限保持者）だけができます。"
+      stop
+    }
+    let old_name = trim(genre)
+    let next_name = trim(new_name)
+    if not dict_has(guild_store.recruit_routes, old_name) {
+      reply ephemeral "そのジャンルは登録されていません。/recruit-route list で確認してください。"
+      stop
+    }
+    if next_name == "" or dict_has(guild_store.recruit_routes, next_name) {
+      reply ephemeral "新しいジャンル名が空か、既に使われています。"
+      stop
+    }
+    if not (confirm exists and confirm) {
+      reply ephemeral "ジャンル名を「{old_name}」から「{next_name}」へ変更します（投稿先チャンネルは変わりません）。よければ、もう一度同じコマンドに confirm: true を付けて実行してください。"
+      stop
+    }
+    let routes = guild_store.recruit_routes
+    let route = dict_get(routes, old_name, {})
+    dict_remove(routes, old_name)
+    routes[next_name] = route
+    guild_store.recruit_routes = routes
+    ops_record("recruit:{old_name}", "募集ジャンル名", old_name, next_name)
+    reply ephemeral "ジャンル名を「{old_name}」から「{next_name}」へ変更しました。"
   }
 }
 

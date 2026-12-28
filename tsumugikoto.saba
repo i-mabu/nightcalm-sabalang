@@ -72,9 +72,52 @@ store guild {
   transcribe_discard: boolean default false
   # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
   staff_roles: dict default {} shared
+  # 💡 操作パネル・式神設定コマンド共通の変更履歴（entriesに最新200件）
+  ops_history: dict default {} shared
+  # 💡 式神設定チャンネルID（空ならチャンネル制限なし）
+  ops_channel_id: string default "" shared
 }
 
 # ⚙️ 既定値（自動読み上げ無効・話者ID 1・話速1.0・音量1.0）へサーバー設定と個人設定を重ねます
+
+# 📌 操作パネル共通の変更履歴へ1件記録します（最新200件保持）
+fn ops_record(item: string, item_label: string, before: string, after: string) {
+  let entries = dict_get(guild_store.ops_history, "entries", [])
+  append(entries, {id: "{timestamp()}-{author.id}", ts: timestamp(), actor_id: author.id, actor_name: author.name, source: "command", item: item, label: item_label, before: before, after: after})
+  let kept = []
+  let start = 0
+  if count(entries) > 200 {
+    start = count(entries) - 200
+  }
+  let i = start
+  while i < count(entries) {
+    append(kept, entries[i])
+    i = i + 1
+  }
+  guild_store.ops_history = {entries: kept}
+}
+
+# 📌 辞書を「単語=読み」の行形式へ直します（履歴・パネル共通）
+fn ops_dict_text(d: dict) {
+  let lines = []
+  for k, v in d {
+    append(lines, "{k}={v}")
+  }
+  return join(lines, "\n")
+}
+
+# 📌 式神設定チャンネル以外なら案内して止めます
+fn ops_channel_denied() {
+  if guild_store.ops_channel_id == "" {
+    return false
+  }
+  if channel.id == guild_store.ops_channel_id {
+    return false
+  }
+  reply ephemeral "このコマンドは式神設定チャンネル（<#{guild_store.ops_channel_id}>）で使ってください。"
+  return true
+}
+
 fn effective_settings() {
   let enabled = false
   if guild_store.ra_enabled == 1 {
@@ -587,7 +630,7 @@ command_group config {
 
 # ⚙️ サーバーの読み上げ設定を管理します（変更は運営役職またはサーバー管理権限）
 command_group guild-config {
-  description "サーバーの読み上げ設定を管理します（変更は近侍・月主のみ）"
+  description "サーバーの読み上げ設定を管理します（変更は夜司以上、対象チャンネルは近侍・月主のみ）"
   guild_only
 
   command show {
@@ -637,29 +680,42 @@ command_group guild-config {
       description "読み上げ対象チャンネル（指定するとそのチャンネルの発言だけ読みます）"
     }
 
-    if not is_admin_staff() {
-      reply ephemeral "近侍・月主（またはサーバー管理権限保持者）だけが変更できます。サーバーの読み上げ設定は変更できませんでした。"
+    # 💡 文面系（有効・話者・話速・音量）は夜司以上、対象チャンネルは近侍・月主のみ
+    if staff_rank() < 2 {
+      reply ephemeral "夜司以上の運営役職（またはサーバー管理権限保持者）だけが変更できます。サーバーの読み上げ設定は変更できませんでした。"
+      stop
+    }
+    if channel exists and not is_admin_staff() {
+      reply ephemeral "読み上げ対象チャンネルの変更は近侍・月主（またはサーバー管理権限保持者）だけができます。"
       stop
     }
     let changed = 0
     if enabled exists {
+      let before_enabled = guild_store.ra_enabled
       if enabled {
         guild_store.ra_enabled = 1
       } else {
         guild_store.ra_enabled = 0
       }
+      ops_record("tsumugikoto:ra_enabled", "自動読み上げの既定", "{before_enabled}", "{guild_store.ra_enabled}")
       changed += 1
     }
     if speaker exists {
+      let before_speaker = guild_store.ra_speaker
       guild_store.ra_speaker = speaker
+      ops_record("tsumugikoto:ra_speaker", "読み上げの話者", "{before_speaker}", "{speaker}")
       changed += 1
     }
     if speed exists {
+      let before_speed = guild_store.ra_speed
       guild_store.ra_speed = speed
+      ops_record("tsumugikoto:ra_speed", "読み上げの話速", "{before_speed}", "{speed}")
       changed += 1
     }
     if volume exists {
+      let before_volume = guild_store.ra_volume
       guild_store.ra_volume = volume
+      ops_record("tsumugikoto:ra_volume", "読み上げの音量", "{before_volume}", "{volume}")
       changed += 1
     }
     if channel exists {
@@ -732,7 +788,7 @@ command_group dictionary {
     description "単語の読みを登録します"
 
     option target: string {
-      description "辞書の対象（サーバー用の変更は近侍・月主のみ）"
+      description "辞書の対象（サーバー用の変更は夜司以上）"
       choices {
         choice "自分用" "user"
         choice "サーバー用" "guild"
@@ -756,13 +812,15 @@ command_group dictionary {
       stop
     }
     if target == "guild" {
-      if not is_admin_staff() {
-        reply ephemeral "近侍・月主（またはサーバー管理権限保持者）だけが変更できます。サーバー用辞書は変更できませんでした。"
+      if staff_rank() < 2 {
+        reply ephemeral "夜司以上の運営役職（またはサーバー管理権限保持者）だけが変更できます。サーバー用辞書は変更できませんでした。"
         stop
       }
+      let before_dict = ops_dict_text(guild_store.ra_dictionary)
       let guild_dictionary = guild_store.ra_dictionary
       guild_dictionary[word] = reading
       guild_store.ra_dictionary = guild_dictionary
+      ops_record("tsumugikoto:ra_dictionary", "読み上げ辞書", before_dict, ops_dict_text(guild_dictionary))
       reply ephemeral "サーバー用辞書に登録しました：「{word}」→「{reading}」"
     } else {
       let member_dictionary = member_store.ra_dictionary
@@ -776,7 +834,7 @@ command_group dictionary {
     description "単語の読みを削除します"
 
     option target: string {
-      description "辞書の対象（サーバー用の変更は近侍・月主のみ）"
+      description "辞書の対象（サーバー用の変更は夜司以上）"
       choices {
         choice "自分用" "user"
         choice "サーバー用" "guild"
@@ -790,14 +848,16 @@ command_group dictionary {
     }
 
     if target == "guild" {
-      if not is_admin_staff() {
-        reply ephemeral "近侍・月主（またはサーバー管理権限保持者）だけが変更できます。サーバー用辞書は変更できませんでした。"
+      if staff_rank() < 2 {
+        reply ephemeral "夜司以上の運営役職（またはサーバー管理権限保持者）だけが変更できます。サーバー用辞書は変更できませんでした。"
         stop
       }
       if dict_has(guild_store.ra_dictionary, word) {
+        let before_dict = ops_dict_text(guild_store.ra_dictionary)
         let guild_dictionary = guild_store.ra_dictionary
         dict_remove(guild_dictionary, word)
         guild_store.ra_dictionary = guild_dictionary
+        ops_record("tsumugikoto:ra_dictionary", "読み上げ辞書", before_dict, ops_dict_text(guild_dictionary))
         reply ephemeral "サーバー用辞書から「{word}」を削除しました。"
       } else {
         reply ephemeral "サーバー用辞書に「{word}」の登録はありませんでした。変更はありません。"
