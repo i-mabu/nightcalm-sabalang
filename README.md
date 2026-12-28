@@ -58,20 +58,17 @@ target.
   (Seito/Kagenui/Kotonoha/Tsumugikoto), staff-role registrations (Seito, Kagenui,
   Kotonoha, Tsumugikoto) — and game history is shared, so Kagenui's
   `/game-logs` and `/game-stats` also show Seito's games
-- **Seito**: all 20 commands implemented (approximations included):
-  `/ping`, `/role-panel`, `/omikuji`, `/points`, `/lottery`, `/shop`,
-  `/buy`, `/ticket` (with conversation-summary records),
-  `/tsukigakure`, `/game` (9 games with buttons and session state),
-  `/today`, `/random`, `/profile`, `/ranking`, `/ai` (local LLM via
+- **Seito**: all 12 commands implemented (approximations included):
+  `/ping`, `/role-panel`, `/omikuji`, `/ticket` (with conversation-summary records),
+  `/tsukigakure`, `/ai` (local LLM via
   `allow_local`), `/invite` (with invite tracking), `/recruit`, `/recruit-panel` (recruitment panel for channels where members cannot send messages; genre selection routes posts to the configured game channel), `/recruit-route` (set/list/remove genre-to-channel routing, admin staff only),
   `/staff-roles`, `/owner`; plus heartbeat and site-inquiry intake
   schedules (both disabled with a log note when
   `YANAGI_API_BASE_URL` is unset)
-- **Kagenui**: all 11 commands — welcome/goodbye/autorole/logs
-  (22 kinds), sticky messages, VC auto-creation, game config,
-  blacklist, game points/logs/stats — plus event automation (join/
-  leave notices, auto-roles, audit-style logs, sticky reposting,
-  empty-VC cleanup, posting points credited to the shared store).
+- **Kagenui**: all 8 commands — welcome/goodbye/autorole/logs,
+  sticky messages, VC auto-creation, blacklist, ops — plus event
+  automation (join/leave notices, auto-roles, audit-style logs,
+  sticky reposting, empty-VC cleanup).
   Stickies repost at most every 5 messages / 30 seconds by default
   (`every_post` follows every message); reposting claims the sticky,
   deletes every earlier copy first, and skips posting if a delete
@@ -97,11 +94,9 @@ target.
   Seito's `/staff-roles`. Transcription can be started only by a
   member in the bot's voice channel and stopped only by the
   starter, a voice-channel participant, or staff
-- **Safe-side defaults**: game winnings are capped at 100pt/day
-  with a 10-second play interval and no re-dealing stateful games;
-  invite links are issued by senior staff only, single-use and
+- **Safe-side defaults**: invite links are issued by senior staff only, single-use and
   valid for 24 hours; staff/assignee roles cannot be distributed
-  through role panels, the shop, or auto-roles (checked both at
+  through role panels or auto-roles (checked both at
   setup and at grant time); the member blacklist blocks benefit
   features in general while keeping ticket/consultation routes
   open as an appeal path; read-aloud only reads messages from
