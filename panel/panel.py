@@ -1079,6 +1079,23 @@ def apply_change(cfg, item_key, new_display, expected_display,
             + str(exc))
     finally:
         conn.close()
+    # 💡 WAL運用のDBでは複数DB間の原子性が保証されないため、
+    # 💡 コミット後に履歴の存在を検証し、無ければ追記を再試行します。
+    # 💡 それでも記録できなければ変更自体を元へ戻して失敗にします
+    if not any(str(e.get("id")) == entry["id"]
+               for e in read_history(cfg)):
+        try:
+            _append_history(cfg, entry)
+        except StoreError:
+            revert = _store_connect(cfg, item.db_file)
+            try:
+                revert.execute("BEGIN IMMEDIATE")
+                _store_write_field(revert, cfg, item.field, current_field)
+                revert.commit()
+            finally:
+                revert.close()
+            raise StoreError(
+                "履歴を記録できなかったため、変更を取り消しました")
     log_audit(cfg, actor_id, "undo" if undo_of else "change",
               item_key + ": " + current_display[:200]
               + " -> " + new_display[:200])
