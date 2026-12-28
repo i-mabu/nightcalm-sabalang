@@ -54,7 +54,17 @@ store guild {
   vc_lobbies: dict default {}
   # 💡 生成中の一時VCチャンネルID→true
   vc_temp_channels: dict default {}
+  # 💡 一時VCの累計生成数（採番には使わず、件数の記録だけに使います）
   vc_counter: number default 0
+  # 💡 生成先カテゴリーID（無ければロビーID）→現在の連番で最後に使った番号
+  # 💡 そのカテゴリーの一時VCが全て無くなったら、次は壱から振り直します
+  vc_counters: dict default {}
+  # 💡 一時VCチャンネルID→{key: 採番キー, number: 番号}。
+  # 💡 生成中は「pending:メンバーID」キーで予約し、二重生成と
+  # 💡 同時生成での番号重複を防ぎます
+  vc_temp_meta: dict default {}
+  # 💡 メンバーID→最後に一時VC生成を始めた時刻（短時間の二重生成防止）
+  vc_create_locks: dict default {}
   # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
   staff_roles: dict default {} shared
   # 💡 操作パネル・式神設定コマンド共通の変更履歴（entriesに最新200件）
@@ -1548,9 +1558,65 @@ on message_bulk_delete {
   send_log("message_delete", "**チャンネル** {channel_label(channel.name, channel.id)}\n**件数** {message_count}件\n**内訳** 添付 {attachment_total}件・埋め込み {embed_total}件・スタンプ {sticker_total}件")
 }
 
+# 🎙️ 一時VCの採番名（壱〜拾、拾の次は数字）を作ります
+fn vc_numbered_name(base_name: string, number: number) {
+  let numerals = ["壱", "弐", "参", "肆", "伍", "陸", "漆", "捌", "玖", "拾"]
+  if number >= 1 and number <= 10 {
+    return "{base_name}・{numerals[number - 1]}"
+  }
+  return "{base_name}・{number}"
+}
+
+# 🎙️ 採番キーに属する生成中・生成予約中の一時VCの件数を数えます
+# 💡 手動削除などで消えたチャンネルの記録と、古い生成予約は掃除します。
+# 💡 旧方式で作られ記録の無い一時VCも、同じカテゴリー・基礎名なら
+# 💡 既存として数えます（入室中のVCは改名しません）
+fn vc_temp_count_for(key: string, category_id: string, base_name: string) {
+  let meta = guild_store.vc_temp_meta
+  let temps = guild_store.vc_temp_channels
+  let changed = false
+  for temp_id, info in meta {
+    let pending_at = dict_get(info, "pending_at", 0)
+    if pending_at > 0 {
+      if timestamp() - pending_at > 120 {
+        dict_remove(meta, temp_id)
+        changed = true
+      }
+    } else {
+      let existing = find_channel(guild, temp_id)
+      if existing == none {
+        dict_remove(meta, temp_id)
+        dict_remove(temps, temp_id)
+        changed = true
+      }
+    }
+  }
+  if changed {
+    guild_store.vc_temp_meta = meta
+    guild_store.vc_temp_channels = temps
+  }
+  let found = 0
+  for temp_id, info in guild_store.vc_temp_meta {
+    if dict_get(info, "key", "") == key {
+      found += 1
+    }
+  }
+  for temp_id, flag in guild_store.vc_temp_channels {
+    if not dict_has(guild_store.vc_temp_meta, temp_id) {
+      let existing = find_channel(guild, temp_id)
+      if existing exists and existing.category_id == category_id and starts_with(existing.name, "{base_name}・") {
+        found += 1
+      }
+    }
+  }
+  return found
+}
+
 # 🎙️ VC入退室ログと一時VC自動作成
 # 💡 ロビーは辞書で複数保持し、ロビーごとに命名方式を持てます。
-# 💡 空になった一時VCは削除します。採番方式は基礎名＋漢数字です
+# 💡 空になった一時VCは削除します。採番は生成先カテゴリーごとの連番で、
+# 💡 そのカテゴリーの一時VCが全て無くなったら壱から振り直します。
+# 💡 途中の番号が空いても再利用せず、連番の続きを使います
 on voice_state {
   bot_permission manage_channels, move_members
   guild_only
@@ -1572,45 +1638,89 @@ on voice_state {
       send_log_to(leave_target, "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**移動元** {channel_label(before.channel.name, before.channel.id)}\n**移動先** {channel_label(after.channel.name, after.channel.id)}\n**記録側** 退出側", "voice_move")
     }
   }
-  if after.channel exists and dict_has(guild_store.vc_lobbies, after.channel.id) and not member.bot {
-    let lobby = dict_get(guild_store.vc_lobbies, after.channel.id, {})
-    let temp_name = "{member.display_name}の部屋"
-    if dict_get(lobby, "mode", "username") == "numbered" {
-      guild_store.vc_counter += 1
-      let numerals = ["壱", "弐", "参", "肆", "伍", "陸", "漆", "捌", "玖", "拾"]
-      let base_name = dict_get(lobby, "base", "")
-      if base_name == "" {
-        base_name = "宴"
-      }
-      let index = guild_store.vc_counter - 1
-      if index < 10 {
-        temp_name = "{base_name}・{numerals[index]}"
-      } else {
-        temp_name = "{base_name}・{guild_store.vc_counter}"
-      }
+  # 💡 生成はロビーへの入室遷移（新規入室・他VCからの移動）のときだけです。
+  # 💡 ロビー内でのミュート等の状態変化では作り直しません
+  if after.channel exists and dict_has(guild_store.vc_lobbies, after.channel.id) and not member.bot and (before.channel == none or before.channel.id != after.channel.id) {
+    # 💡 生成直前に、メンバーがまだそのロビーにいるか再確認します。
+    # 💡 現在地が取れない場合は遷移判定とロックに任せて生成します
+    let still_in_lobby = true
+    if member.voice_channel exists and member.voice_channel.id != after.channel.id {
+      still_in_lobby = false
     }
-    let created = after.channel
-    let category_id = dict_get(lobby, "category_id", "")
-    if category_id != "" {
-      let category = find_channel(guild, category_id)
-      if category exists {
-        created = create_channel(temp_name, "voice", {category: category})
+    # 💡 同じメンバーの短時間の連続生成を止めます（二重生成防止）
+    let locks = guild_store.vc_create_locks
+    let last_created_at = dict_get(locks, member.id, 0)
+    if still_in_lobby and timestamp() - last_created_at >= 5 {
+      locks[member.id] = timestamp()
+      guild_store.vc_create_locks = locks
+      let lobby = dict_get(guild_store.vc_lobbies, after.channel.id, {})
+      let category_id = dict_get(lobby, "category_id", "")
+      # 💡 採番キーは生成先カテゴリー（無ければロビー）です
+      let number_key = category_id
+      if number_key == "" {
+        number_key = after.channel.id
+      }
+      let temp_name = "{member.display_name}の部屋"
+      let temp_number = 0
+      if dict_get(lobby, "mode", "username") == "numbered" {
+        let base_name = dict_get(lobby, "base", "")
+        if base_name == "" {
+          base_name = "宴"
+        }
+        # 💡 既存の一時VCが無ければ壱から、あれば連番の続きです。
+        # 💡 空いた途中の番号は再利用しません
+        let counters = guild_store.vc_counters
+        if vc_temp_count_for(number_key, category_id, base_name) == 0 {
+          temp_number = 1
+        } else {
+          temp_number = dict_get(counters, number_key, 0) + 1
+        }
+        counters[number_key] = temp_number
+        guild_store.vc_counters = counters
+        temp_name = vc_numbered_name(base_name, temp_number)
+      }
+      guild_store.vc_counter += 1
+      # 💡 生成前に予約を記録し、同時生成でも番号と件数がずれないようにします
+      let pending_key = "pending:{member.id}"
+      let meta = guild_store.vc_temp_meta
+      meta[pending_key] = {key: number_key, number: temp_number, pending_at: timestamp()}
+      guild_store.vc_temp_meta = meta
+      let created = after.channel
+      if category_id != "" {
+        let category = find_channel(guild, category_id)
+        if category exists {
+          created = create_channel(temp_name, "voice", {category: category})
+        } else {
+          created = create_channel(temp_name, "voice")
+        }
       } else {
         created = create_channel(temp_name, "voice")
       }
-    } else {
-      created = create_channel(temp_name, "voice")
+      let temps = guild_store.vc_temp_channels
+      temps[created.id] = true
+      guild_store.vc_temp_channels = temps
+      let meta_after = guild_store.vc_temp_meta
+      dict_remove(meta_after, pending_key)
+      meta_after[created.id] = {key: number_key, number: temp_number}
+      guild_store.vc_temp_meta = meta_after
+      move_member member created
     }
-    let temps = guild_store.vc_temp_channels
-    temps[created.id] = true
-    guild_store.vc_temp_channels = temps
-    move_member member created
   }
   if before.channel exists and dict_has(guild_store.vc_temp_channels, before.channel.id) {
     if before.channel.member_count == 0 {
       let temps = guild_store.vc_temp_channels
       dict_remove(temps, before.channel.id)
       guild_store.vc_temp_channels = temps
+      let meta = guild_store.vc_temp_meta
+      let removed_key = dict_get(dict_get(meta, before.channel.id, {}), "key", "")
+      dict_remove(meta, before.channel.id)
+      guild_store.vc_temp_meta = meta
+      # 💡 そのカテゴリーの一時VCが全て無くなったら連番を壱へ戻します
+      if removed_key != "" and vc_temp_count_for(removed_key, "", "") == 0 {
+        let counters = guild_store.vc_counters
+        counters[removed_key] = 0
+        guild_store.vc_counters = counters
+      }
       delete_channel before.channel reason "一時VCが空になったため"
     }
   }
@@ -2310,12 +2420,30 @@ command_group vc-auto {
     } else {
       let lines = []
       for lobby_id, lobby in guild_store.vc_lobbies {
-        if count(lines) < 20 {
-          append(lines, "ロビー {lobby_id}（方式: {dict_get(lobby, \"mode\", \"username\")}）")
+        if count(lines) < 25 {
+          let mode = dict_get(lobby, "mode", "username")
+          if mode == "numbered" {
+            let base_name = dict_get(lobby, "base", "")
+            if base_name == "" {
+              base_name = "宴"
+            }
+            let category_id = dict_get(lobby, "category_id", "")
+            let number_key = category_id
+            if number_key == "" {
+              number_key = lobby_id
+            }
+            let next_number = 1
+            if vc_temp_count_for(number_key, category_id, base_name) > 0 {
+              next_number = dict_get(guild_store.vc_counters, number_key, 0) + 1
+            }
+            append(lines, "ロビー {lobby_id}（採番方式、次は「{vc_numbered_name(base_name, next_number)}」）")
+          } else {
+            append(lines, "ロビー {lobby_id}（方式: {mode}）")
+          }
         }
       }
-      if count(guild_store.vc_lobbies) > 20 {
-        append(lines, "…ほか{count(guild_store.vc_lobbies) - 20}件は省略しています")
+      if count(guild_store.vc_lobbies) > 25 {
+        append(lines, "…ほか{count(guild_store.vc_lobbies) - 25}件は省略しています")
       }
       reply ephemeral {
         embed {
