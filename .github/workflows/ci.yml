@@ -120,6 +120,10 @@ jobs:
         run: python scripts/test_ticket_buttons.py
       - name: Test sticky duplicate prevention
         run: python scripts/test_sticky_duplicate.py
+      - name: Test ops audit fixes
+        run: python scripts/test_ops_audit.py
+      - name: Test ops panel
+        run: python -m unittest discover -s panel
 
   # 📌 既知の脆弱性がある依存で失敗させる
   audit:

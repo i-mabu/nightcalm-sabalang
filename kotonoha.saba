@@ -109,13 +109,24 @@ fn ops_dict_text(d: dict) {
 # 📌 式神設定チャンネル以外なら案内して止めます
 fn ops_channel_denied() {
   if guild_store.ops_channel_id == "" {
-    return false
+    reply ephemeral "式神設定チャンネルが未登録のため、このコマンドは使えません。近侍・月主に /ops channel での登録を依頼してください。"
+    return true
   }
   if channel.id == guild_store.ops_channel_id {
     return false
   }
   reply ephemeral "このコマンドは式神設定チャンネル（<#{guild_store.ops_channel_id}>）で使ってください。"
   return true
+}
+
+# 🛡️ 全体通知・ユーザー/ロールメンションを含む文面を拒否します
+# 💡 チャンネルメンション（<#id>）は案内用に使えるため許可します
+fn ops_mention_denied(text: string) {
+  if index_of(text, "@everyone") >= 0 or index_of(text, "@here") >= 0 or index_of(text, "<@") >= 0 {
+    reply ephemeral "@everyone・@here・ユーザー/ロールメンションは文面に入れられません（全体通知を防ぐため）。"
+    return true
+  }
+  return false
 }
 
 fn effective_settings() {
@@ -634,7 +645,11 @@ command_group guild-config {
   guild_only
 
   command show {
-    description "現在の読み上げ設定を表示します"
+    description "現在の読み上げ設定を表示します（夜衛以上）"
+    if staff_rank() < 1 {
+      reply ephemeral "夜衛以上の運営役職（またはサーバー管理権限保持者）だけが確認できます。"
+      stop
+    }
     let settings = guild_settings()
     let channel_text = "未設定（VC参加者の発言を全チャンネルで読みます）"
     if guild_store.ra_channel != "" {
@@ -719,7 +734,9 @@ command_group guild-config {
       changed += 1
     }
     if channel exists {
+      let before_channel = guild_store.ra_channel
       guild_store.ra_channel = channel.id
+      ops_record("kotonoha:ra_channel", "読み上げ対象チャンネル", before_channel, channel.id)
       changed += 1
     }
     if changed == 0 {
@@ -763,16 +780,119 @@ command_group guild-config {
     if guild_store.ra_channel != "" {
       saved += 1
     }
+    let before_enabled_reset = guild_store.ra_enabled
+    let before_speaker_reset = guild_store.ra_speaker
+    let before_speed_reset = guild_store.ra_speed
+    let before_volume_reset = guild_store.ra_volume
+    let before_channel_reset = guild_store.ra_channel
+    let before_dict_reset = ops_dict_text(guild_store.ra_dictionary)
     reset guild_store.ra_enabled
     reset guild_store.ra_speaker
     reset guild_store.ra_speed
     reset guild_store.ra_volume
     reset guild_store.ra_channel
+    if before_enabled_reset > -1 {
+      ops_record("kotonoha:ra_enabled", "自動読み上げの既定", "{before_enabled_reset}", "-1")
+    }
+    if before_speaker_reset > -1 {
+      ops_record("kotonoha:ra_speaker", "読み上げの話者", "{before_speaker_reset}", "-1")
+    }
+    if before_speed_reset > -1 {
+      ops_record("kotonoha:ra_speed", "読み上げの話速", "{before_speed_reset}", "-1")
+    }
+    if before_volume_reset > -1 {
+      ops_record("kotonoha:ra_volume", "読み上げの音量", "{before_volume_reset}", "-1")
+    }
+    if before_channel_reset != "" {
+      ops_record("kotonoha:ra_channel", "読み上げ対象チャンネル", before_channel_reset, "")
+    }
     if saved == 0 {
       reply ephemeral "サーバーの読み上げ設定は保存されていなかったため、変更はありません。"
     } else {
       reply ephemeral "サーバーの読み上げ設定を削除し、既定値に戻しました。"
     }
+  }
+
+  command undo {
+    description "履歴の読み上げ設定変更を取り消します（夜司以上、式神設定チャンネル）"
+    option history_id: string {
+      description "/ops history に表示された履歴ID"
+      required
+    }
+    option confirm: boolean {
+      description "戻す内容を確認済みなら true"
+    }
+    if ops_channel_denied() {
+      stop
+    }
+    if staff_rank() < 2 {
+      reply ephemeral "夜司以上の運営役職（またはサーバー管理権限保持者）だけが変更できます。"
+      stop
+    }
+    let entries = dict_get(guild_store.ops_history, "entries", [])
+    let found = {}
+    for e in entries {
+      if dict_get(e, "id", "") == history_id {
+        found = e
+      }
+    }
+    if count(found) == 0 {
+      reply ephemeral "その履歴IDが見つかりません。/ops history で確認してください。"
+      stop
+    }
+    let item = dict_get(found, "item", "")
+    let before = dict_get(found, "before", "")
+    if ops_mention_denied(before) {
+      stop
+    }
+    if not (confirm exists and confirm) {
+      reply ephemeral "「{dict_get(found, \"label\", \"\")}」を次の内容に戻します:\n{truncate_text(before, 800)}\n\nよければ、もう一度同じコマンドに confirm: true を付けて実行してください。"
+      stop
+    }
+    if item == "kotonoha:ra_enabled" {
+      let current = "{guild_store.ra_enabled}"
+      guild_store.ra_enabled = parse_number(before)
+      ops_record(item, dict_get(found, "label", ""), current, before)
+      reply ephemeral "自動読み上げの既定を前の内容に戻しました。"
+    } else { if item == "kotonoha:ra_speaker" {
+      let current = "{guild_store.ra_speaker}"
+      guild_store.ra_speaker = parse_number(before)
+      ops_record(item, dict_get(found, "label", ""), current, before)
+      reply ephemeral "読み上げの話者を前の内容に戻しました。"
+    } else { if item == "kotonoha:ra_speed" {
+      let current = "{guild_store.ra_speed}"
+      guild_store.ra_speed = parse_number(before)
+      ops_record(item, dict_get(found, "label", ""), current, before)
+      reply ephemeral "読み上げの話速を前の内容に戻しました。"
+    } else { if item == "kotonoha:ra_volume" {
+      let current = "{guild_store.ra_volume}"
+      guild_store.ra_volume = parse_number(before)
+      ops_record(item, dict_get(found, "label", ""), current, before)
+      reply ephemeral "読み上げの音量を前の内容に戻しました。"
+    } else { if item == "kotonoha:ra_channel" {
+      if staff_rank() < 4 {
+        reply ephemeral "読み上げ対象チャンネルの取り消しは近侍・月主（またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      let current = guild_store.ra_channel
+      guild_store.ra_channel = before
+      ops_record(item, dict_get(found, "label", ""), current, before)
+      reply ephemeral "読み上げ対象チャンネルを前の内容に戻しました。"
+    } else { if item == "kotonoha:ra_dictionary" {
+      let current = ops_dict_text(guild_store.ra_dictionary)
+      let restored = {}
+      for line in split(before, "\n") {
+        let eq = index_of(line, "=")
+        if eq > 0 {
+          restored[substring(line, 0, eq)] = substring(line, eq + 1, line.length)
+        }
+      }
+      guild_store.ra_dictionary = restored
+      ops_record(item, dict_get(found, "label", ""), current, before)
+      reply ephemeral "読み上げ辞書を前の内容に戻しました。"
+    } else {
+      reply ephemeral "この項目の取り消しは操作パネル、または対象のBotのコマンドから行ってください（項目: {item}）。"
+    } } } } } }
   }
 }
 
@@ -814,6 +934,9 @@ command_group dictionary {
     if target == "guild" {
       if staff_rank() < 2 {
         reply ephemeral "夜司以上の運営役職（またはサーバー管理権限保持者）だけが変更できます。サーバー用辞書は変更できませんでした。"
+        stop
+      }
+      if ops_mention_denied(word) or ops_mention_denied(reading) {
         stop
       }
       let before_dict = ops_dict_text(guild_store.ra_dictionary)
@@ -893,6 +1016,10 @@ command_group dictionary {
     }
 
     if target == "guild" {
+      if staff_rank() < 1 {
+        reply ephemeral "夜衛以上の運営役職（またはサーバー管理権限保持者）だけが確認できます。"
+        stop
+      }
       let guild_lines = dictionary_lines(guild_store.ra_dictionary, page)
       if count(guild_lines) == 0 {
         reply ephemeral {

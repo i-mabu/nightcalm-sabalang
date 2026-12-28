@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import os
 import re
@@ -24,6 +25,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 # 📌 定数
 SESSION_IDLE_SECONDS = 30 * 60
+# 💡 ログインからの絶対期限です（無操作期限とは別に必ず切れます）
+SESSION_ABSOLUTE_SECONDS = 12 * 60 * 60
+# 💡 役職ランクをDiscordへ再確認する間隔です（剥奪を反映します）
+RANK_RECHECK_SECONDS = 5 * 60
+# 💡 再確認に失敗し続けた場合、この猶予を超えたらセッションを切ります
+RANK_RECHECK_GRACE_SECONDS = 15 * 60
 FRESH_AUTH_SECONDS = 10 * 60
 RATE_LIMIT_MAX_FAILS = 5
 RATE_LIMIT_LOCK_SECONDS = 15 * 60
@@ -318,7 +325,47 @@ def panel_db(cfg):
         );
         """
     )
+    # 💡 既存DBへの列追加です（役職再確認時刻、無ければ足します）
+    columns = [row[1] for row in
+               conn.execute("PRAGMA table_info(panel_sessions)")]
+    if "rank_checked_at" not in columns:
+        conn.execute(
+            "ALTER TABLE panel_sessions "
+            "ADD COLUMN rank_checked_at INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
     return conn
+
+
+def backup_panel_db(cfg, keep=7):
+    # 💡 起動時にpanel.dbの整合性スナップショットを日付単位で残します
+    try:
+        source_path = cfg.panel_db_path()
+        if not os.path.exists(source_path):
+            return None
+        backup_dir = os.path.join(cfg.data_dir, "backup")
+        os.makedirs(backup_dir, exist_ok=True)
+        stamp = time.strftime("%Y%m%d", time.localtime())
+        dest_path = os.path.join(backup_dir, "panel-%s.db" % stamp)
+        if os.path.exists(dest_path):
+            return dest_path
+        source = sqlite3.connect(
+            "file:%s?mode=ro" % urllib.parse.quote(source_path), uri=True)
+        try:
+            dest = sqlite3.connect(dest_path)
+            try:
+                source.backup(dest)
+            finally:
+                dest.close()
+        finally:
+            source.close()
+        backups = sorted(
+            name for name in os.listdir(backup_dir)
+            if name.startswith("panel-") and name.endswith(".db"))
+        for name in backups[:-keep] if len(backups) > keep else []:
+            os.remove(os.path.join(backup_dir, name))
+        return dest_path
+    except (OSError, sqlite3.Error):
+        return None
 
 
 def log_audit(cfg, user_id, action, detail=""):
@@ -393,10 +440,10 @@ def create_session(cfg, user_id, username, rank):
     try:
         conn.execute(
             "INSERT INTO panel_sessions (token_hash, user_id, username, rank,"
-            " csrf, created_at, last_seen, totp_verified_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+            " csrf, created_at, last_seen, totp_verified_at,"
+            " rank_checked_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
             (token_hash, str(user_id), username, rank,
-             secrets.token_urlsafe(24), now, now))
+             secrets.token_urlsafe(24), now, now, now))
         conn.commit()
     finally:
         conn.close()
@@ -416,7 +463,8 @@ def get_session(cfg, token):
             (token_hash,)).fetchone()
         if row is None:
             return None
-        if now - row["last_seen"] > SESSION_IDLE_SECONDS:
+        if now - row["created_at"] > SESSION_ABSOLUTE_SECONDS \
+                or now - row["last_seen"] > SESSION_IDLE_SECONDS:
             conn.execute(
                 "DELETE FROM panel_sessions WHERE token_hash = ?",
                 (token_hash,))
@@ -447,6 +495,32 @@ def update_session_verified(cfg, session):
     finally:
         conn.close()
     session["totp_verified_at"] = now
+
+
+def update_session_rank(cfg, session, rank):
+    # 💡 再確認した役職ランクと確認時刻をセッションへ反映します
+    now = int(time.time())
+    conn = panel_db(cfg)
+    try:
+        conn.execute(
+            "UPDATE panel_sessions SET rank = ?, rank_checked_at = ? "
+            "WHERE token_hash = ?",
+            (rank, now, session["token_hash"]))
+        conn.commit()
+    finally:
+        conn.close()
+    session["rank"] = rank
+    session["rank_checked_at"] = now
+
+
+def destroy_session_by_hash(cfg, token_hash):
+    conn = panel_db(cfg)
+    try:
+        conn.execute(
+            "DELETE FROM panel_sessions WHERE token_hash = ?", (token_hash,))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def destroy_session(cfg, token):
@@ -703,20 +777,35 @@ def item_current(cfg, item):
     raise StoreError("未知の項目種別です")
 
 
+# 🛡️ 全体通知・ユーザー/ロールメンションは文面へ入れられません
+# 💡 チャンネルメンション（<#id>）は案内用に使えるため許可します
+FORBIDDEN_MENTION_RE = re.compile(r"@(everyone|here)\b|<@[!&]?\d+>")
+
+
+def reject_forbidden_mentions(text):
+    if FORBIDDEN_MENTION_RE.search(text or ""):
+        raise ValueError(
+            "@everyone・@here・ユーザー/ロールメンションは文面に"
+            "入れられません（全体通知を防ぐため）。")
+
+
 def validate_item_value(item, text):
     # 💡 入力を検証し、正規化した表示文字列を返します。不正はValueErrorです
     text = "" if text is None else str(text)
     if item.kind == "text":
+        reject_forbidden_mentions(text)
         if len(text) > 2000:
             raise ValueError("文は2000文字までです。")
         return text
     if item.kind == "sticky":
+        reject_forbidden_mentions(text)
         if not text.strip():
             raise ValueError("固定文を空にはできません。")
         if len(text) > 2000:
             raise ValueError("文は2000文字までです。")
         return text
     if item.kind == "dictionary":
+        reject_forbidden_mentions(text)
         return dictionary_to_text(parse_dictionary(text))
     if item.kind == "int":
         try:
@@ -744,6 +833,7 @@ def validate_item_value(item, text):
             raise ValueError("選択肢から選んでください。")
         return text.strip()
     if item.kind == "recruit":
+        reject_forbidden_mentions(text)
         name = text.strip()
         if not name:
             raise ValueError("ジャンル名を空にはできません。")
@@ -809,28 +899,49 @@ def read_history(cfg):
     return list(reversed(entries))
 
 
+def _history_entries_from_row(row):
+    # 💡 ops_historyの行からentries一覧を取り出します（壊れていれば空）
+    if row is None:
+        return []
+    try:
+        parsed = json.loads(row[0])
+    except (ValueError, TypeError):
+        return []
+    if isinstance(parsed, dict) and isinstance(parsed.get("entries"), list):
+        return parsed["entries"]
+    return []
+
+
+def _append_history_in_txn(conn, cfg, entry, schema="main"):
+    # 💡 呼び出し側のトランザクション内で履歴へ1件追加します
+    # 💡 schemaはATTACH先（shared）の指定に使います。値は固定文字列のみです
+    row = conn.execute(
+        "SELECT value FROM %s.sabalang_store WHERE scope = 'guild' "
+        "AND scope_id = ? AND field = 'ops_history'" % schema,
+        (cfg.guild_id,)).fetchone()
+    entries = _history_entries_from_row(row)
+    entries.append(entry)
+    entries = entries[-HISTORY_KEEP:]
+    encoded = json.dumps({"entries": entries}, ensure_ascii=False)
+    now = int(time.time())
+    cur = conn.execute(
+        "UPDATE %s.sabalang_store SET value = ?, updated_at = ? "
+        "WHERE scope = 'guild' AND scope_id = ? AND field = 'ops_history'"
+        % schema,
+        (encoded, now, cfg.guild_id))
+    if cur.rowcount == 0:
+        conn.execute(
+            "INSERT INTO %s.sabalang_store (scope, scope_id, field, value,"
+            " updated_at) VALUES ('guild', ?, 'ops_history', ?, ?)" % schema,
+            (cfg.guild_id, encoded, now))
+
+
 def _append_history(cfg, entry):
-    # 💡 履歴へ1件追加し、最新200件だけ保持します
+    # 💡 履歴へ1件追加し、最新200件だけ保持します（単独利用時）
     conn = _store_connect(cfg, cfg.shared_db_name)
     try:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute(
-            "SELECT value FROM sabalang_store WHERE scope = 'guild' "
-            "AND scope_id = ? AND field = 'ops_history'",
-            (cfg.guild_id,)).fetchone()
-        entries = []
-        if row is not None:
-            try:
-                parsed = json.loads(row[0])
-                if isinstance(parsed, dict) \
-                        and isinstance(parsed.get("entries"), list):
-                    entries = parsed["entries"]
-            except (ValueError, TypeError):
-                entries = []
-        entries.append(entry)
-        entries = entries[-HISTORY_KEEP:]
-        _store_write_field(cfg=cfg, conn=conn, field_name="ops_history",
-                           value={"entries": entries})
+        _append_history_in_txn(conn, cfg, entry)
         conn.commit()
     except sqlite3.Error as exc:
         conn.rollback()
@@ -866,6 +977,22 @@ def discord_request(cfg, method, path, token, bot=True, payload=None,
         raise StoreError("Discordへの接続に失敗しました: " + str(exc))
 
 
+def fetch_member_rank(cfg, user_id):
+    # 💡 Botトークンでギルドメンバーを引き、現在の役職ランクを返します
+    member = discord_request(
+        cfg, "GET", "/guilds/%s/members/%s" % (cfg.guild_id, user_id),
+        cfg.bot_token())
+    is_owner = False
+    try:
+        guild = discord_request(
+            cfg, "GET", "/guilds/" + cfg.guild_id, cfg.bot_token())
+        is_owner = str(guild.get("owner_id", "")) == str(user_id)
+    except StoreError:
+        pass
+    return determine_rank(member.get("roles") or [], cfg.staff_roles,
+                          is_owner=is_owner)
+
+
 def notify_change(cfg, entry):
     # 💡 通知チャンネルへメンションなしで投稿します。失敗は監査ログへ残します
     if not cfg.notify_channel_id or not cfg.bot_token():
@@ -895,8 +1022,15 @@ def apply_change(cfg, item_key, new_display, expected_display,
     if item is None:
         raise ValueError("未知の項目です: " + item_key)
     new_display = validate_item_value(item, new_display)
+    # 💡 履歴用shared.dbをATTACHし、設定変更と履歴記録を
+    # 💡 同一トランザクションで成立させます（片方だけ残りません）
+    shared_path = cfg.store_db_path(cfg.shared_db_name)
+    if not os.path.exists(shared_path):
+        raise StoreError("データファイルが見つかりません: "
+                         + cfg.shared_db_name)
     conn = _store_connect(cfg, item.db_file)
     try:
+        conn.execute("ATTACH DATABASE ? AS shared", (shared_path,))
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT value FROM sabalang_store WHERE scope = 'guild' "
@@ -920,29 +1054,48 @@ def apply_change(cfg, item_key, new_display, expected_display,
                 "他の人が先に変更した可能性があります。")
         new_field = _new_field_value(cfg, item, current_field, new_display)
         _store_write_field(conn, cfg, item.field, new_field)
+        entry = {
+            "id": uuid.uuid4().hex,
+            "ts": int(time.time()),
+            "actor_id": str(actor_id),
+            "actor_name": str(actor_name),
+            "source": "panel",
+            "item": item_key,
+            "label": item.label,
+            "before": current_display,
+            "after": new_display,
+        }
+        if undo_of:
+            entry["undo_of"] = str(undo_of)
+        _append_history_in_txn(conn, cfg, entry, schema="shared")
         conn.commit()
     except (ConflictError, ValueError, StoreError):
         conn.rollback()
         raise
     except sqlite3.Error as exc:
         conn.rollback()
-        raise StoreError("設定の保存に失敗しました: " + str(exc))
+        raise StoreError(
+            "設定の保存に失敗しました（変更も履歴も記録されていません）: "
+            + str(exc))
     finally:
         conn.close()
-    entry = {
-        "id": uuid.uuid4().hex,
-        "ts": int(time.time()),
-        "actor_id": str(actor_id),
-        "actor_name": str(actor_name),
-        "source": "panel",
-        "item": item_key,
-        "label": item.label,
-        "before": current_display,
-        "after": new_display,
-    }
-    if undo_of:
-        entry["undo_of"] = str(undo_of)
-    _append_history(cfg, entry)
+    # 💡 WAL運用のDBでは複数DB間の原子性が保証されないため、
+    # 💡 コミット後に履歴の存在を検証し、無ければ追記を再試行します。
+    # 💡 それでも記録できなければ変更自体を元へ戻して失敗にします
+    if not any(str(e.get("id")) == entry["id"]
+               for e in read_history(cfg)):
+        try:
+            _append_history(cfg, entry)
+        except StoreError:
+            revert = _store_connect(cfg, item.db_file)
+            try:
+                revert.execute("BEGIN IMMEDIATE")
+                _store_write_field(revert, cfg, item.field, current_field)
+                revert.commit()
+            finally:
+                revert.close()
+            raise StoreError(
+                "履歴を記録できなかったため、変更を取り消しました")
     log_audit(cfg, actor_id, "undo" if undo_of else "change",
               item_key + ": " + current_display[:200]
               + " -> " + new_display[:200])
@@ -1383,6 +1536,21 @@ def check_totp_or_recovery(cfg, user_id, code):
         conn.close()
 
 
+def client_ip_from_headers(forwarded_for, peer_ip):
+    # 🛡️ X-Forwarded-Forの先頭は送信者が偽装できるため採用しません
+    # 💡 Tailscale Funnel/Serve（tailscaled）が末尾へ付けた実IPを使い、
+    # 💡 妥当なIPでなければ接続元IPへ倒します
+    entries = [part.strip() for part in (forwarded_for or "").split(",")]
+    for entry in reversed(entries):
+        if not entry:
+            continue
+        try:
+            return str(ipaddress.ip_address(entry))
+        except ValueError:
+            return peer_ip
+    return peer_ip
+
+
 # 📌 HTTPハンドラ
 class PanelHandler(BaseHTTPRequestHandler):
     server_version = "YanagiOpsPanel/1.0"
@@ -1396,10 +1564,9 @@ class PanelHandler(BaseHTTPRequestHandler):
         return self.server.cfg
 
     def client_ip(self):
-        forwarded = self.headers.get("X-Forwarded-For", "")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
-        return self.client_address[0]
+        return client_ip_from_headers(
+            self.headers.get("X-Forwarded-For", ""),
+            self.client_address[0])
 
     def send_html(self, body, status=200, extra_headers=None):
         data = body.encode("utf-8")
@@ -1440,9 +1607,39 @@ class PanelHandler(BaseHTTPRequestHandler):
             return None
         return get_session(self.cfg, morsel.value)
 
+    def refresh_session_rank(self, session):
+        # 💡 一定間隔で役職を再確認し、剥奪・降格をセッションへ反映します
+        # 💡 運営でなくなればセッションを切り、確認失敗が猶予を超えても切ります
+        cfg = self.cfg
+        now = int(time.time())
+        checked_at = int(session.get("rank_checked_at") or 0)
+        if now - checked_at <= RANK_RECHECK_SECONDS:
+            return session
+        try:
+            rank = fetch_member_rank(cfg, session["user_id"])
+        except StoreError as exc:
+            if now - checked_at > RANK_RECHECK_GRACE_SECONDS:
+                destroy_session_by_hash(cfg, session["token_hash"])
+                log_audit(cfg, session["user_id"], "session_revoked",
+                          "役職再確認失敗: " + str(exc))
+                return None
+            return session
+        if rank < 1:
+            destroy_session_by_hash(cfg, session["token_hash"])
+            log_audit(cfg, session["user_id"], "session_revoked",
+                      "運営ロールなし")
+            return None
+        if rank != session["rank"]:
+            log_audit(cfg, session["user_id"], "rank_changed",
+                      "%d -> %d" % (session["rank"], rank))
+        update_session_rank(cfg, session, rank)
+        return session
+
     def require_session(self, allow_totp_pending=False):
         # 💡 未ログインはログイン画面、TOTP未確認はTOTP画面へ送ります
         session = self.current_session()
+        if session is not None:
+            session = self.refresh_session_rank(session)
         if session is None:
             self.send_html(render_login(self.cfg))
             return None
@@ -1641,17 +1838,7 @@ class PanelHandler(BaseHTTPRequestHandler):
             user_id = str(me.get("id", ""))
             username = str(me.get("global_name") or me.get("username")
                            or user_id)
-            member = discord_request(
-                cfg, "GET",
-                "/guilds/%s/members/%s" % (cfg.guild_id, user_id),
-                cfg.bot_token())
-            is_owner = False
-            try:
-                guild = discord_request(
-                    cfg, "GET", "/guilds/" + cfg.guild_id, cfg.bot_token())
-                is_owner = str(guild.get("owner_id", "")) == user_id
-            except StoreError:
-                pass
+            rank = fetch_member_rank(cfg, user_id)
         except StoreError as exc:
             rate_limit_failure(cfg, ip_key)
             log_audit(cfg, "", "login_failure", str(exc))
@@ -1659,8 +1846,6 @@ class PanelHandler(BaseHTTPRequestHandler):
                 cfg, "Discordとの通信に失敗しました。時間をおいて"
                      "もう一度お試しください。"), status=502)
             return
-        rank = determine_rank(member.get("roles") or [], cfg.staff_roles,
-                              is_owner=is_owner)
         if rank < 1:
             rate_limit_failure(cfg, ip_key)
             log_audit(cfg, user_id, "login_failure", "運営ロールなし")
@@ -1734,7 +1919,8 @@ class PanelHandler(BaseHTTPRequestHandler):
         self.send_html(layout("二段階認証", body, session))
 
     def _totp_rate_key(self, session):
-        return "totp:%s:%s" % (self.client_ip(), session["user_id"])
+        # 🛡️ IPを含めると偽装・回線変更で回避できるためユーザー単位にします
+        return "totp-user:%s" % session["user_id"]
 
     def handle_totp_setup(self, session, form):
         cfg = self.cfg
@@ -1932,6 +2118,7 @@ class PanelHandler(BaseHTTPRequestHandler):
 def main():
     cfg = Config.from_env()
     panel_db(cfg).close()
+    backup_panel_db(cfg)
     server = ThreadingHTTPServer(("0.0.0.0", cfg.port), PanelHandler)
     server.cfg = cfg
     print("yanagi ops panel listening on port %d" % cfg.port, flush=True)

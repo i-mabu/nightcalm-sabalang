@@ -304,5 +304,69 @@ class TestPanelDb(PanelTestBase):
             self.cfg, "42", codes[0]))
 
 
+class TestAuditFixes(PanelTestBase):
+    def test_client_ip_uses_last_forwarded_entry(self):
+        # 🛡️ 先頭（偽装可能）ではなく末尾の実IPを採用します
+        self.assertEqual(
+            panel.client_ip_from_headers("1.2.3.4, 203.0.113.9", "10.0.0.1"),
+            "203.0.113.9")
+        self.assertEqual(
+            panel.client_ip_from_headers("not-an-ip", "10.0.0.1"),
+            "10.0.0.1")
+        self.assertEqual(panel.client_ip_from_headers("", "10.0.0.1"),
+                         "10.0.0.1")
+
+    def test_forbidden_mentions_rejected(self):
+        for bad in ("@everyone こんにちは", "@here 見て",
+                    "<@123456> さん", "<@&123456> の皆さん",
+                    "<@!123456> さん"):
+            with self.assertRaises(ValueError):
+                panel.apply_change(
+                    self.cfg, "kagenui:welcome_message", bad,
+                    "ようこそ {user}", "42", "テスト運営", notify=False)
+        # 💡 チャンネルメンションは案内用に許可します
+        panel.apply_change(
+            self.cfg, "kagenui:welcome_message", "雑談は <#123456> へ",
+            "ようこそ {user}", "42", "テスト運営", notify=False)
+
+    def test_history_failure_rolls_back_change(self):
+        # 💡 履歴側が壊れていたら設定変更自体も成立しません
+        shared = os.path.join(self.store_dir, "shared.db")
+        conn = sqlite3.connect(shared)
+        conn.execute("DROP TABLE sabalang_store")
+        conn.commit()
+        conn.close()
+        with self.assertRaises(panel.StoreError):
+            panel.apply_change(
+                self.cfg, "kagenui:welcome_message", "新しい文",
+                "ようこそ {user}", "42", "テスト運営", notify=False)
+        value, _ = read_field(
+            os.path.join(self.store_dir, "kagenui.store.db"),
+            "welcome_message")
+        self.assertEqual(value, "ようこそ {user}")
+
+    def test_session_absolute_expiry_and_rank_update(self):
+        token = panel.create_session(self.cfg, "42", "テスト", 2)
+        session = panel.get_session(self.cfg, token)
+        panel.update_session_rank(self.cfg, session, 1)
+        self.assertEqual(panel.get_session(self.cfg, token)["rank"], 1)
+        conn = panel.panel_db(self.cfg)
+        conn.execute(
+            "UPDATE panel_sessions SET created_at = created_at - ?",
+            (panel.SESSION_ABSOLUTE_SECONDS + 60,))
+        conn.commit()
+        conn.close()
+        self.assertIsNone(panel.get_session(self.cfg, token))
+
+    def test_panel_db_backup(self):
+        panel.panel_db(self.cfg).close()
+        dest = panel.backup_panel_db(self.cfg)
+        self.assertTrue(dest and os.path.exists(dest))
+        conn = sqlite3.connect(dest)
+        self.assertEqual(
+            conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+        conn.close()
+
+
 if __name__ == "__main__":
     unittest.main()

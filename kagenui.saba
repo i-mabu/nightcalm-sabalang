@@ -173,13 +173,24 @@ fn ops_record(item: string, item_label: string, before: string, after: string) {
 # 📌 式神設定チャンネル以外なら案内して止めます
 fn ops_channel_denied() {
   if guild_store.ops_channel_id == "" {
-    return false
+    reply ephemeral "式神設定チャンネルが未登録のため、このコマンドは使えません。近侍・月主に /ops channel での登録を依頼してください。"
+    return true
   }
   if channel.id == guild_store.ops_channel_id {
     return false
   }
   reply ephemeral "このコマンドは式神設定チャンネル（<#{guild_store.ops_channel_id}>）で使ってください。"
   return true
+}
+
+# 🛡️ 全体通知・ユーザー/ロールメンションを含む文面を拒否します
+# 💡 チャンネルメンション（<#id>）は案内用に使えるため許可します
+fn ops_mention_denied(text: string) {
+  if index_of(text, "@everyone") >= 0 or index_of(text, "@here") >= 0 or index_of(text, "<@") >= 0 {
+    reply ephemeral "@everyone・@here・ユーザー/ロールメンションは文面に入れられません（全体通知を防ぐため）。"
+    return true
+  }
+  return false
 }
 
 # 💡 ランク不足なら日本語で知らせて止めます（呼び出し側でstop判定に使います）
@@ -1649,6 +1660,9 @@ command_group welcome {
     if rank_denied(4) {
       stop
     }
+    if ops_mention_denied(message) {
+      stop
+    }
     let before_welcome = guild_store.welcome_message
     guild_store.welcome_channel_id = channel.id
     guild_store.welcome_message = message
@@ -1661,8 +1675,10 @@ command_group welcome {
     if rank_denied(4) {
       stop
     }
+    let before_welcome_disable = guild_store.welcome_message
     guild_store.welcome_channel_id = ""
     guild_store.welcome_message = ""
+    ops_record("kagenui:welcome_message", "新しい人が来たときのあいさつ文", before_welcome_disable, "")
     reply ephemeral "参加時メッセージを無効化しました"
   }
 }
@@ -1686,6 +1702,9 @@ command_group goodbye {
     if rank_denied(4) {
       stop
     }
+    if ops_mention_denied(message) {
+      stop
+    }
     let before_goodbye = guild_store.goodbye_message
     guild_store.goodbye_channel_id = channel.id
     guild_store.goodbye_message = message
@@ -1698,8 +1717,10 @@ command_group goodbye {
     if rank_denied(4) {
       stop
     }
+    let before_goodbye_disable = guild_store.goodbye_message
     guild_store.goodbye_channel_id = ""
     guild_store.goodbye_message = ""
+    ops_record("kagenui:goodbye_message", "人が抜けたときの文", before_goodbye_disable, "")
     reply ephemeral "退出時メッセージを無効化しました"
   }
 }
@@ -2044,6 +2065,9 @@ command_group sticky {
     if rank_denied(2) {
       stop
     }
+    if ops_mention_denied(message) {
+      stop
+    }
     # 💡 再設定時は旧メッセージIDと占有状態を保持し、再投稿前に旧固定を消します
     let old_sticky = dict_get(guild_store.sticky_messages, channel.id, {})
     let entry = sticky_entry(old_sticky, message, dict_get(old_sticky, "message_id", ""))
@@ -2084,6 +2108,7 @@ command_group sticky {
       guild_store.sticky_messages = stickies
       # 💡 記録上の1件だけでなく、残留重複も含めてすべて消します
       let cleaned = delete_sticky_copies(channel, dict_get(sticky, "message", ""), dict_get(sticky, "message_id", ""), "")
+      ops_record("sticky:{channel.id}", "固定文（{channel.name}）", dict_get(sticky, "message", ""), "")
       send_log("sticky_remove", "**チャンネル** {channel_label(channel.name, channel.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}")
       if cleaned {
         reply ephemeral "固定メッセージを解除しました（対象: {channel.mention}）"
@@ -2545,6 +2570,9 @@ command_group ops {
     if rank_denied(2) {
       stop
     }
+    if ops_mention_denied(message) {
+      stop
+    }
     if not (confirm exists and confirm) {
       reply ephemeral "変更前の文:\n{clip(guild_store.welcome_message, 800)}\n\n変更後の文:\n{message}\n\nこの内容でよければ、もう一度同じコマンドに confirm: true を付けて実行してください。"
       stop
@@ -2569,6 +2597,9 @@ command_group ops {
       stop
     }
     if rank_denied(2) {
+      stop
+    }
+    if ops_mention_denied(message) {
       stop
     }
     if not (confirm exists and confirm) {
@@ -2604,6 +2635,9 @@ command_group ops {
     }
     if not dict_has(guild_store.sticky_messages, target.id) {
       reply ephemeral "そのチャンネルには固定文が設定されていません。/ops show で一覧を確認してください。"
+      stop
+    }
+    if ops_mention_denied(message) {
       stop
     }
     let old_sticky = dict_get(guild_store.sticky_messages, target.id, {})
@@ -2684,6 +2718,9 @@ command_group ops {
     }
     let item = dict_get(found, "item", "")
     let before = dict_get(found, "before", "")
+    if ops_mention_denied(before) {
+      stop
+    }
     if not (confirm exists and confirm) {
       reply ephemeral "「{dict_get(found, \"label\", \"\")}」を次の内容に戻します:\n{clip(before, 800)}\n\nよければ、もう一度同じコマンドに confirm: true を付けて実行してください。"
       stop
