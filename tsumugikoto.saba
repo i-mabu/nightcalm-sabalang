@@ -53,6 +53,8 @@ store global {
   heartbeat_failures: number default 0
   # 💡 未設定警告を毎分出さないための印です
   heartbeat_warned: boolean default false
+  # 💡 自動読み上げ失敗の警告を間引くための前回警告時刻です
+  speak_warned_at: number default 0
 }
 
 # 💡 サーバー設定と文字起こしの状態。transcribe_channelは投稿先チャンネルIDです
@@ -387,7 +389,16 @@ on message {
   if is_blank(message.content) {
     stop
   }
-  speak spoken_text(message.content) speaker settings.speaker rate settings.speed volume settings.volume
+  # 💡 読み上げに失敗しても後続のイベント処理を止めず、警告は
+  # 💡 エンジン停止時に連発しないよう10分に1回へ間引きます
+  try {
+    speak spoken_text(message.content) speaker settings.speaker rate settings.speed volume settings.volume
+  } catch error {
+    if timestamp() - global_store.speak_warned_at >= 600 {
+      global_store.speak_warned_at = timestamp()
+      log warn "自動読み上げに失敗しました（VOICEVOX等のエンジンとSABA_TTS_URLを確認してください。この警告は10分に1回だけ出します）: {error.message}"
+    }
+  }
 }
 
 # 💡 人間がBotのいるVCからいなくなったら自動で退出します
@@ -406,7 +417,12 @@ on voice_state {
       if guild_store.transcribe_channel != "" {
         let notice_target = find_channel(guild, guild_store.transcribe_channel)
         if notice_target exists {
-          send notice_target "🎙️ {member.mention} さん、現在このVCでは録音と文字起こし中です。結果はこのチャンネルへ投稿されます。停止は /transcribe stop で行えます。"
+          # 💡 告知の送信失敗で自動退出等の後続処理を止めません
+          try {
+            send notice_target "🎙️ {member.mention} さん、現在このVCでは録音と文字起こし中です。結果はこのチャンネルへ投稿されます。停止は /transcribe stop で行えます。"
+          } catch error {
+            log warn "録音中の告知を送信できませんでした: {error.message}"
+          }
         }
       }
     }
@@ -528,7 +544,13 @@ command say {
     stop
   }
   let settings = effective_settings()
-  speak spoken_text(text) speaker settings.speaker rate settings.speed volume settings.volume
+  try {
+    speak spoken_text(text) speaker settings.speaker rate settings.speed volume settings.volume
+  } catch error {
+    log warn "読み上げを受け付けできませんでした: {error.message}"
+    reply ephemeral "読み上げを受け付けできませんでした。エンジンの状態を確認して、時間をおいて再度お試しください。"
+    stop
+  }
   reply ephemeral "読み上げキューに追加しました。"
 }
 
@@ -1281,13 +1303,18 @@ on recording_end {
     }
   } catch error {
     log error "文字起こしに失敗しました: {error.message}"
-    send target {
-      embed {
-        title "🎙️ 文字起こしに失敗しました"
-        description "SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{truncate_text(error.message, 1000)}）"
-        color "#ED4245"
-        timestamp now
+    # 💡 失敗案内の送信自体が失敗しても、録音ファイルの削除まで進めます
+    try {
+      send target {
+        embed {
+          title "🎙️ 文字起こしに失敗しました"
+          description "SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{truncate_text(error.message, 1000)}）"
+          color "#ED4245"
+          timestamp now
+        }
       }
+    } catch send_error {
+      log warn "文字起こし失敗の案内を送信できませんでした: {send_error.message}"
     }
   }
   # 💡 成功・失敗のどちらでも、保持した録音は残さず削除します（再試行の経路は

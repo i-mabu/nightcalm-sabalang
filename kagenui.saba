@@ -73,6 +73,9 @@ store guild {
   ops_channel_id: string default "" shared
   # 💡 削除ログ再添付用の一時保存（メッセージID→{cached_at, files}、3日で失効）
   delete_log_cache: dict default {}
+  # 🔐 編集・削除ログへ本文を残さない対象（カテゴリーID／チャンネルID→true）
+  # 🔐 チケット・月隠れ相談の部屋が入るカテゴリーを本番storeへ登録します
+  log_excluded_targets: dict default {}
 }
 
 # 💡 メンバーごとの保存領域。ブラックリストとポイント・成績は星燈と共有します
@@ -96,6 +99,8 @@ store global {
   heartbeat_failures: number default 0
   # 💡 未設定警告を毎分出さないための印です
   heartbeat_warned: boolean default false
+  # 💡 ログ送信失敗の警告を間引くための前回警告時刻です
+  log_send_warned_at: number default 0
 }
 
 history shared game_logs {
@@ -426,21 +431,53 @@ fn send_log(event: string, text: string) {
 
 # 💡 指定IDのチャンネルへ埋め込みで直接送る（VC・スレッドの優先解決用）
 # 💡 本文は文面を変えず説明へ入れ、長文は上限4096文字に収まるよう切り詰めます
+# 💡 送信に失敗しても呼び出し側の後続処理（自動ロール・歓迎・一時VC・
+# 💡 スティッキー等）を止めないよう、失敗はここで受け止めます。
+# 💡 警告は送信先の権限不足等で連発しないよう10分に1回へ間引きます
 fn send_log_to(target_id: string, text: string, kind: string) {
   if target_id != "" {
     let target = find_channel(guild, target_id)
     if target exists {
-      send target {
-        embed {
-          title log_title(kind)
-          description clip(text, 4000)
-          color log_color(kind)
-          footer "影縫 | 夜凪"
-          timestamp now
+      try {
+        send target {
+          embed {
+            title log_title(kind)
+            description clip(text, 4000)
+            color log_color(kind)
+            footer "影縫 | 夜凪"
+            timestamp now
+          }
+        }
+      } catch error {
+        if timestamp() - global_store.log_send_warned_at >= 600 {
+          global_store.log_send_warned_at = timestamp()
+          log warn "ログを送信できませんでした（種別: {kind}、送信先の権限やチャンネルの状態を確認してください。この警告は10分に1回だけ出します）: {error.message}"
         }
       }
     }
   }
+}
+
+# 🔐 編集・削除ログへ本文・添付を残してはいけない場所かどうかです
+# 🔐 月隠れ相談は「記録には残しません」と案内しているため、部屋の
+# 🔐 カテゴリー（log_excluded_targetsへ登録）・プライベートスレッド・
+# 🔐 チケット／月隠れの命名（ticket-/closed-/cancelled-/tsukigakure-）を
+# 🔐 すべて対象外にします。登録漏れがあっても命名で拾える二重の守りです
+fn log_excluded_channel(target_channel: channel) {
+  if target_channel.type == "private_thread" {
+    return true
+  }
+  if dict_has(guild_store.log_excluded_targets, target_channel.id) {
+    return true
+  }
+  if target_channel.category_id != "" and dict_has(guild_store.log_excluded_targets, target_channel.category_id) {
+    return true
+  }
+  if (target_channel.type == "public_thread" or target_channel.type == "news_thread") and target_channel.parent exists and dict_has(guild_store.log_excluded_targets, target_channel.parent.id) {
+    return true
+  }
+  let name = lower(target_channel.name)
+  return starts_with(name, "ticket-") or starts_with(name, "closed-") or starts_with(name, "cancelled-") or starts_with(name, "tsukigakure-")
 }
 
 # 💡 添付ファイルの大きさを読みやすい単位にします
@@ -1018,6 +1055,12 @@ fn voice_log_target(kind: string, channel_id: string, category_id: string) {
   if category_log != "" {
     return category_log
   }
+  if category_id != "" {
+    # 🔐 カテゴリーがあるのに録が未登録の入退室は全体の録へ流しません
+    # 🔐 （全体の入室録・退出録は@everyone閲覧可のため、見えない
+    # 🔐 カテゴリーのVC名・参加者が全体へ漏れる経路を塞ぎます）
+    return ""
+  }
   if kind == "join" and log_channel_id("voice_join") != "" {
     return log_channel_id("voice_join")
   }
@@ -1028,11 +1071,12 @@ fn voice_log_target(kind: string, channel_id: string, category_id: string) {
 }
 
 # 💡 固定メッセージの状態を、間引き・占有などの付随項目を落とさず組み立てます
-# 💡 message_idは投稿済み、deleting_idは再投稿で消している最中の旧投稿、
+# 💡 message_idは投稿済み、deleting_id/deleting_idsは再投稿・重複掃除で
+# 💡 消している最中（または消した直後）の旧投稿の集合、
 # 💡 posting_atは再投稿の占有開始時刻（0は空き）、pendingは占有中に
 # 💡 追加の再投稿要求が来た印です
 fn sticky_entry(base: dict, body: string, message_id: string) {
-  return {message: body, message_id: message_id, min_count: dict_get(base, "min_count", 5), min_interval: dict_get(base, "min_interval", 30), reposted_at: dict_get(base, "reposted_at", 0), since_count: dict_get(base, "since_count", 0), posting_at: dict_get(base, "posting_at", 0), deleting_id: dict_get(base, "deleting_id", ""), pending: dict_get(base, "pending", false)}
+  return {message: body, message_id: message_id, min_count: dict_get(base, "min_count", 5), min_interval: dict_get(base, "min_interval", 30), reposted_at: dict_get(base, "reposted_at", 0), since_count: dict_get(base, "since_count", 0), posting_at: dict_get(base, "posting_at", 0), deleting_id: dict_get(base, "deleting_id", ""), deleting_ids: dict_get(base, "deleting_ids", []), pending: dict_get(base, "pending", false)}
 }
 
 # 💡 固定メッセージの状態を1チャンネル分だけ保存します
@@ -1059,6 +1103,36 @@ fn sticky_copies(target_channel: channel, body: string) {
 # 💡 extra_idは本文変更前の旧投稿など、走査で拾えない記録上の旧IDです
 # 💡 1件でも消せなければfalseを返し、呼び出し側は新規投稿を止めます
 # 💡 （消し残したまま投稿すると、記録に無い重複が残留するためです）
+# 💡 影縫自身が消す固定コピーのIDを削除前に記録します。削除イベントが
+# 💡 後から届いても、message_delete側で集合と照合して削除ログを出しません。
+# 💡 イベントが届かない分が溜まらないよう直近100件だけ保持します
+fn register_sticky_deletions(target_channel: channel, ids: list) {
+  let sticky = dict_get(guild_store.sticky_messages, target_channel.id, {})
+  if dict_get(sticky, "message", "") == "" {
+    return
+  }
+  let deleting = dict_get(sticky, "deleting_ids", [])
+  for id in ids {
+    if id != "" and not (deleting contains id) {
+      append(deleting, id)
+    }
+  }
+  while count(deleting) > 100 {
+    let trimmed = []
+    let index = 0
+    for id in deleting {
+      index += 1
+      if index > count(deleting) - 100 {
+        append(trimmed, id)
+      }
+    }
+    deleting = trimmed
+  }
+  let entry = sticky_entry(sticky, dict_get(sticky, "message", ""), dict_get(sticky, "message_id", ""))
+  dict_set(entry, "deleting_ids", deleting)
+  save_sticky(target_channel.id, entry)
+}
+
 fn delete_sticky_copies(target_channel: channel, body: string, extra_id: string, keep_id: string) {
   bot_permission manage_messages, read_message_history
   guild_only
@@ -1080,6 +1154,7 @@ fn delete_sticky_copies(target_channel: channel, body: string, extra_id: string,
       let extra = fetch_message(target_channel, extra_id)
       if extra exists {
         append(targets, extra)
+        append(seen, extra_id)
       }
     } catch error {
       log warn "旧固定メッセージを取得できませんでした: {error.message}"
@@ -1087,6 +1162,8 @@ fn delete_sticky_copies(target_channel: channel, body: string, extra_id: string,
     }
   }
   let failed = false
+  # 💡 消す前に全IDを記録し、削除ログへ自前の掃除が出ないようにします
+  register_sticky_deletions(target_channel, seen)
   for target in targets {
     try {
       delete_message target
@@ -1181,6 +1258,7 @@ fn repost_sticky(target_channel: channel) {
       try {
         let posted = fetch_message(target_channel, sent_id)
         if posted exists {
+          register_sticky_deletions(target_channel, [sent_id])
           delete_message posted
         }
       } catch error {
@@ -1336,7 +1414,10 @@ on member_join {
       }
     }
   }
-  send_log("member_join", "**メンバー** {user_label(member.display_name, member.name, member.id)}")
+  # 💡 招待経由ログと同じ宛先なら、内容の薄い参加ログは重ねて出しません
+  if not (joined.known and log_channel_id("invite_join") != "" and log_channel_id("invite_join") == log_channel_id("member_join")) {
+    send_log("member_join", "**メンバー** {user_label(member.display_name, member.name, member.id)}")
+  }
 }
 
 # 👤 メンバー退出：退出通知・退出ログ・招待経由ログ
@@ -1356,7 +1437,10 @@ on member_leave {
       }
     }
   }
-  send_log("member_leave", "**メンバー** {user_label(member.display_name, member.name, member.id)}")
+  # 💡 招待経由ログと同じ宛先なら、内容の薄い退出ログは重ねて出しません
+  if not (left.known and log_channel_id("invite_leave") != "" and log_channel_id("invite_leave") == log_channel_id("member_leave")) {
+    send_log("member_leave", "**メンバー** {user_label(member.display_name, member.name, member.id)}")
+  }
 }
 
 # 📝 ロール変更ログ（全一覧ではなく付いた・外れたロールだけを差分表示します）
@@ -1401,7 +1485,10 @@ on member_update {
 on message {
   bot_permission manage_messages, read_message_history
   guild_only
-  cache_delete_media(message)
+  # 🔐 チケット・月隠れ等の部屋では削除ログ用の一時保存も行いません
+  if not log_excluded_channel(channel) {
+    cache_delete_media(message)
+  }
   if not message.author.bot and not member_store.blacklisted {
     let now_epoch = timestamp()
     if today() != member_store.daily_date {
@@ -1440,6 +1527,10 @@ on message {
 # 💡 添付は編集で差し替えできないため、件数変化（削除）で判定します
 # 💡 投稿者・チャンネルは名前を平文併記し、本文は引用・補足は見出しで分けます
 on message_edit {
+  # 🔐 チケット・月隠れ等の部屋の編集は編集録へ残しません
+  if log_excluded_channel(channel) {
+    return
+  }
   let content_changed = before.content != after.content
   let attachment_changed = before.attachment_count != after.attachment_count
   let embed_changed = after.embed_count < before.embed_count or (after.embed_count == before.embed_count and embed_summary(before) != embed_summary(after))
@@ -1492,6 +1583,28 @@ on message_delete {
   if message.id != "" and message.id == dict_get(sticky_before, "deleting_id", "") {
     return
   }
+  # 💡 重複掃除・再投稿で影縫自身が消した固定コピー（deleting_ids集合と
+  # 💡 同文の自前投稿）は削除ログの対象外です。名乗り等の固定文が
+  # 💡 掃除のたびに削除録を汚染しないようにします
+  if message.id != "" and (dict_get(sticky_before, "deleting_ids", []) contains message.id) {
+    return
+  }
+  # 💡 集合に無い同文の自前投稿は、他人に消された現行固定の可能性が
+  # 💡 あるため、削除ログだけ抑止して末尾の再投稿判定へ進めます
+  let suppress_delete_log = false
+  if message.author.id == bot.id and dict_get(sticky_before, "message", "") != "" and message.content == dict_get(sticky_before, "message", "") {
+    suppress_delete_log = true
+  }
+  # 🔐 チケット・月隠れ等の部屋の削除は削除録へ残さず、一時保存が
+  # 🔐 残っていれば取り出さずに捨てます（再添付で本文が残らない形）
+  if log_excluded_channel(channel) {
+    let cache = guild_store.delete_log_cache
+    if dict_has(cache, message.id) {
+      dict_remove(cache, message.id)
+      guild_store.delete_log_cache = cache
+    }
+    return
+  }
   let excerpt = ""
   if message.content != "" {
     excerpt = truncate_text(mask_secrets(message.content), 500)
@@ -1537,7 +1650,9 @@ on message_delete {
       append(lines, item)
     }
   }
-  send_delete_log(join(lines, "\n"), files)
+  if not suppress_delete_log {
+    send_delete_log(join(lines, "\n"), files)
+  }
   # 💡 ログ送信の間に再投稿が進んでいたら、古いIDでは再投稿しません
   let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
   if message.id != "" and dict_get(sticky, "message_id", "") == message.id and dict_get(sticky, "deleting_id", "") != message.id {
@@ -1547,6 +1662,10 @@ on message_delete {
 
 # 📝 メッセージ一括削除ログ（添付・埋め込み・スタンプの合計も出します）
 on message_bulk_delete {
+  # 🔐 チケット・月隠れ等の部屋の一括削除も削除録へ残しません
+  if log_excluded_channel(channel) {
+    return
+  }
   let attachment_total = 0
   let embed_total = 0
   let sticker_total = 0
@@ -1738,7 +1857,13 @@ on thread_create {
   if category_log != "" {
     send_log_to(category_log, "**スレッド** {thread_shown}\n**親チャンネル** {parent_shown}", "thread")
   } else {
-    send_log("thread", "**スレッド** {thread_shown}\n**親チャンネル** {parent_shown}")
+    if channel.category_id == "" {
+      # 🔐 カテゴリーがあるのに開設録が未設定の分は全体へ流しません
+      # 🔐 （全体の式神開設録は@everyone閲覧可のため、希望外カテゴリーの
+      # 🔐 スレッド題名・親チャンネル名が全体へ漏れる経路を塞ぎます。
+      # 🔐 カテゴリー無しの分だけ全体の受け皿へ出します）
+      send_log("thread", "**スレッド** {thread_shown}\n**親チャンネル** {parent_shown}")
+    }
   }
 }
 
