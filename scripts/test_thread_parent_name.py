@@ -36,21 +36,28 @@ def main() -> None:
             "logs set",
             {"event": "thread", "channel": log_channel},
             member=member, guild=guild)
+        owner = FakeMember(id="100000000000000007")
         thread = FakeThread(
-            name="new-thread", guild=guild, parent=parent)
+            name="new-thread", guild=guild, parent=parent,
+            owner=owner)
         # 💡 実Discordではカテゴリー無し親のスレッドはcategory_idが空です
         # 💡 （偽Discordは既定で親チャンネルをcategoryへ入れるため戻します）
         thread.category = None
         result = fake.dispatch_thread_create(thread, guild=guild)
-        descriptions = [
-            embed.get("description", "")
+        found = [
+            embed
             for action in result.actions
             for embed in action.embeds
         ]
-        expected = ("**スレッド** new-thread（<#200000000000000001>）\n"
-                    "**親チャンネル** general（<#200000000000000002>）")
-        assert expected in descriptions, (
-            f"親チャンネル名が表示されていません: {descriptions}")
+        assert len(found) == 1, f"ログが1件ではありません: {found}"
+        embed = found[0]
+        assert embed.get("title") == "🧵 新しいスレッドができました", embed
+        fields = {
+            field.get("name"): field.get("value")
+            for field in embed.get("fields", [])}
+        assert fields.get("スレッド") == "<#200000000000000001>", embed
+        assert fields.get("場所") == "<#200000000000000002>", embed
+        assert fields.get("作った人") == "<@100000000000000007>", embed
         print("thread parent name ok")
     finally:
         fake.close()

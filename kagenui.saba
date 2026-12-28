@@ -449,12 +449,142 @@ fn send_log_to(target_id: string, text: string, kind: string) {
           }
         }
       } catch error {
-        if timestamp() - global_store.log_send_warned_at >= 600 {
-          global_store.log_send_warned_at = timestamp()
-          log warn "ログを送信できませんでした（種別: {kind}、送信先の権限やチャンネルの状態を確認してください。この警告は10分に1回だけ出します）: {error.message}"
+        warn_log_send(kind, error.message)
+      }
+    }
+  }
+}
+
+# ⚠️ ログ送信失敗の警告です（連発しないよう10分に1回へ間引きます）
+fn warn_log_send(kind: string, message: string) {
+  if timestamp() - global_store.log_send_warned_at >= 600 {
+    global_store.log_send_warned_at = timestamp()
+    log warn "ログを送信できませんでした（種別: {kind}、送信先の権限やチャンネルの状態を確認してください。この警告は10分に1回だけ出します）: {message}"
+  }
+}
+
+# 🕐 サンプル形式ログのフッターです（日本時間の日付入り）
+fn log_footer_dated() {
+  try {
+    let dated = format_datetime(now_text(), "%m月%d日 %H:%M", "Asia/Tokyo")
+    return "影縫 | 夜凪 ・ {dated}"
+  } catch error {
+    return "影縫 | 夜凪"
+  }
+}
+
+# 🏷️ ロールメンション一覧を2列表示用に前半・後半へ分けます
+fn role_mention_columns(mentions: list) {
+  let half = 0
+  while half * 2 < count(mentions) {
+    half += 1
+  }
+  let first = []
+  let second = []
+  let i = 0
+  while i < count(mentions) {
+    if i < half {
+      append(first, mentions[i])
+    } else {
+      append(second, mentions[i])
+    }
+    i += 1
+  }
+  let first_text = join(first, "\n")
+  let second_text = join(second, "\n")
+  if first_text == "" {
+    first_text = "​"
+  }
+  if second_text == "" {
+    second_text = "​"
+  }
+  return {first: clip(first_text, 1000), second: clip(second_text, 1000)}
+}
+
+# 🏷️ ロール変更ログをサンプル形式で送ります（追加・削除とも同じ形）
+# 💡 追加のみは緑で「追加されました」、削除のみは赤で「外れました」、
+# 💡 同時に両方ある場合は橙で追加・削除を並べます。ロールメンションは
+# 💡 埋め込み内表示のためallow_mentions rolesを付けますが、本文が無いため
+# 💡 ロール保持者へ通知は飛びません
+fn send_role_log(member_shown: string, added: list, removed: list) {
+  let target_id = log_channel_id("role_update")
+  if target_id == "" {
+    return
+  }
+  let target = find_channel(guild, target_id)
+  if not (target exists) {
+    return
+  }
+  try {
+    if count(removed) > 0 and count(added) == 0 {
+      let columns = role_mention_columns(removed)
+      send target {
+        allow_mentions roles
+        embed {
+          title "🏷️ ロールが外れました（{count(removed)}件）"
+          description member_shown
+          color "#ED4245"
+          field "​" columns.first inline
+          field "​" columns.second inline
+          footer log_footer_dated()
+        }
+      }
+    } else {
+    if count(added) > 0 and count(removed) == 0 {
+      let columns = role_mention_columns(added)
+      send target {
+        allow_mentions roles
+        embed {
+          title "🏷️ ロールが追加されました（{count(added)}件）"
+          description member_shown
+          color "#57F287"
+          field "​" columns.first inline
+          field "​" columns.second inline
+          footer log_footer_dated()
+        }
+      }
+    } else {
+      send target {
+        allow_mentions roles
+        embed {
+          title "🏷️ ロールが変更されました（追加{count(added)}件・削除{count(removed)}件）"
+          description member_shown
+          color "#E67E22"
+          field "追加（{count(added)}件）" clip(join(added, "\n"), 1000) inline
+          field "削除（{count(removed)}件）" clip(join(removed, "\n"), 1000) inline
+          footer log_footer_dated()
         }
       }
     }
+    }
+  } catch error {
+    warn_log_send("role_update", error.message)
+  }
+}
+
+# 🧵 スレッド作成ログをサンプル形式で送ります
+# 💡 スレッド・場所は実チャンネルメンション、作った人はメンション表示
+fn send_thread_log(target_id: string, thread_shown: string, parent_shown: string, owner_shown: string) {
+  if target_id == "" {
+    return
+  }
+  let target = find_channel(guild, target_id)
+  if not (target exists) {
+    return
+  }
+  try {
+    send target {
+      embed {
+        title "🧵 新しいスレッドができました"
+        color "#57F287"
+        field "スレッド" clip(thread_shown, 1000)
+        field "場所" clip(parent_shown, 1000) inline
+        field "作った人" clip(owner_shown, 1000) inline
+        footer log_footer_dated()
+      }
+    }
+  } catch error {
+    warn_log_send("thread", error.message)
   }
 }
 
@@ -1457,24 +1587,21 @@ on member_update {
   let added = []
   for role in after.roles {
     if not (before_ids contains role.id) {
-      append(added, plain_label(role.name))
+      append(added, "<@&{role.id}>")
     }
   }
   let removed = []
   for role in before.roles {
     if not (after_ids contains role.id) {
-      append(removed, plain_label(role.name))
+      append(removed, "<@&{role.id}>")
     }
   }
   if count(added) > 0 or count(removed) > 0 {
-    let lines = ["**メンバー** {user_label(member.display_name, member.name, member.id)}"]
-    if count(added) > 0 {
-      append(lines, "**追加** {join(added, \"、\")}")
+    let member_shown = "<@{member.id}>"
+    if member.name != "" {
+      member_shown = "{member_shown}（@{plain_label(member.name)}）"
     }
-    if count(removed) > 0 {
-      append(lines, "**削除** {join(removed, \"、\")}")
-    }
-    send_log("role_update", join(lines, "\n"))
+    send_role_log(member_shown, added, removed)
   }
 }
 
@@ -1850,19 +1977,23 @@ on voice_state {
 on thread_create {
   let parent_shown = "不明なチャンネル（削除済み等の可能性）"
   if thread.parent exists {
-    parent_shown = channel_label(thread.parent.name, thread.parent.id)
+    parent_shown = "<#{thread.parent.id}>"
   }
-  let thread_shown = channel_label(thread.name, thread.id)
+  let thread_shown = "<#{thread.id}>"
+  let owner_shown = "不明"
+  if thread.owner exists {
+    owner_shown = "<@{thread.owner.id}>"
+  }
   let category_log = targeted_log_channel_id("thread_category", channel.category_id)
   if category_log != "" {
-    send_log_to(category_log, "**スレッド** {thread_shown}\n**親チャンネル** {parent_shown}", "thread")
+    send_thread_log(category_log, thread_shown, parent_shown, owner_shown)
   } else {
     if channel.category_id == "" {
       # 🔐 カテゴリーがあるのに開設録が未設定の分は全体へ流しません
       # 🔐 （全体の式神開設録は@everyone閲覧可のため、希望外カテゴリーの
       # 🔐 スレッド題名・親チャンネル名が全体へ漏れる経路を塞ぎます。
       # 🔐 カテゴリー無しの分だけ全体の受け皿へ出します）
-      send_log("thread", "**スレッド** {thread_shown}\n**親チャンネル** {parent_shown}")
+      send_thread_log(log_channel_id("thread"), thread_shown, parent_shown, owner_shown)
     }
   }
 }
