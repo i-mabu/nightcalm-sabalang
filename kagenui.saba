@@ -213,6 +213,79 @@ fn jst_text(value: string) {
   }
 }
 
+# 👤 ログ用の平文表示で装飾記号が効かないよう逃がします
+fn plain_label(text: string) {
+  let shown = replace(text, "\\", "\\\\")
+  shown = replace(shown, "*", "\\*")
+  shown = replace(shown, "_", "\\_")
+  shown = replace(shown, "`", "\\`")
+  shown = replace(shown, "~", "\\~")
+  shown = replace(shown, "|", "\\|")
+  return truncate_text(shown, 80)
+}
+
+# 👤 ログ用ユーザー表示（メンションが解決されなくても名前が分かる形）
+# 💡 表示名を平文で先に出し、ユーザー名とメンションを併記します
+# 💡 名前が取れない場合は退会済み等の可能性を明記します
+fn user_label(display_name: string, name: string, user_id: string) {
+  let shown = display_name
+  if shown == "" {
+    shown = name
+  }
+  if shown == "" {
+    shown = "名前不明のユーザー（退会済み等の可能性）"
+  }
+  let parts = []
+  if name != "" and name != shown {
+    append(parts, "@{plain_label(name)}")
+  }
+  if user_id != "" {
+    append(parts, "<@{user_id}>")
+  }
+  if count(parts) == 0 {
+    return plain_label(shown)
+  }
+  return "{plain_label(shown)}（{join(parts, \"・\")}）"
+}
+
+# 👤 IDだけ分かるユーザーのログ表示（招待者など、現メンバーから名前を引く）
+# 💡 引けなければ退会済み等の可能性を明記した形にします
+fn user_id_label(user_id: string) {
+  if user_id != "" {
+    let found = find_member(guild, user_id)
+    if found exists {
+      return user_label(found.display_name, found.name, found.id)
+    }
+  }
+  return user_label("", "", user_id)
+}
+
+# 💬 ログ用チャンネル表示（メンションが解決されなくても名前が分かる形）
+# 💡 チャンネル名を平文で先に出し、メンションを併記します
+fn channel_label(name: string, channel_id: string) {
+  let shown = name
+  if shown == "" {
+    shown = "名前不明のチャンネル（削除済み等の可能性）"
+  }
+  if channel_id == "" {
+    return plain_label(shown)
+  }
+  return "{plain_label(shown)}（<#{channel_id}>）"
+}
+
+# 📝 本文抜粋を引用ブロックにします（補足の行と見分けが付く形）
+fn quoted_body(text: string) {
+  let lines = []
+  for line in split(text, "\n") {
+    if line == "" {
+      append(lines, ">")
+    } else {
+      append(lines, "> {line}")
+    }
+  }
+  return join(lines, "\n")
+}
+
 # 💡 ログ種別ごとの埋め込み見出し
 fn log_title(kind: string) {
   if kind == "member_join" {
@@ -644,13 +717,14 @@ fn embed_summary(msg: message) {
 }
 
 # 💡 スタンプ・返信元・メンション・リアクション等の付随情報です
+# 💡 メンション先は件数だけでなく名前を平文で出し、本文と見分けます
 fn message_extra_summary(msg: message) {
   let lines = []
   if msg.sticker_count > 0 {
     let names = []
     for sticker in msg.stickers {
       if count(names) < 3 {
-        append(names, sticker.name)
+        append(names, plain_label(sticker.name))
       }
     }
     append(lines, "**スタンプ** {join(names, \"、\")}")
@@ -658,25 +732,38 @@ fn message_extra_summary(msg: message) {
   if msg.reference_id != "" {
     if msg.reference exists {
       let ref_excerpt = truncate_text(mask_secrets(msg.reference.content), 100)
-      append(lines, "**返信元** {msg.reference.author.name}「{ref_excerpt}」")
+      let ref_author = user_label(msg.reference.author.display_name, msg.reference.author.name, msg.reference.author.id)
+      append(lines, "**返信元** {ref_author}「{ref_excerpt}」")
     } else {
-      append(lines, "返信メッセージでした")
+      append(lines, "**返信元** 返信メッセージでした（元は取得できません）")
     }
   }
   if msg.mention_count > 0 {
     let names = []
     for mentioned in msg.mentions {
       if count(names) < 5 {
-        append(names, mentioned.name)
+        append(names, user_label(mentioned.display_name, mentioned.name, mentioned.id))
       }
     }
     append(lines, "**メンション** {join(names, \"、\")}")
   }
   if count(msg.role_mentions) > 0 {
-    append(lines, "**ロールメンション** {count(msg.role_mentions)}件")
+    let names = []
+    for mentioned_role in msg.role_mentions {
+      if count(names) < 5 {
+        append(names, plain_label(mentioned_role.name))
+      }
+    }
+    append(lines, "**ロールメンション** {join(names, \"、\")}")
   }
   if count(msg.channel_mentions) > 0 {
-    append(lines, "**チャンネルメンション** {count(msg.channel_mentions)}件")
+    let names = []
+    for mentioned_channel in msg.channel_mentions {
+      if count(names) < 5 {
+        append(names, channel_label(mentioned_channel.name, mentioned_channel.id))
+      }
+    }
+    append(lines, "**チャンネルメンション** {join(names, \"、\")}")
   }
   if msg.mention_everyone {
     append(lines, "**全体メンション** @everyone／@here あり")
@@ -693,13 +780,13 @@ fn message_extra_summary(msg: message) {
     append(lines, "**リアクション** {join(marks, \" \")}")
   }
   if msg.pinned {
-    append(lines, "ピン留めされていたメッセージです")
+    append(lines, "**ピン留め** されていたメッセージです")
   }
   if msg.edited {
-    append(lines, "編集済みのメッセージでした")
+    append(lines, "**編集** 編集済みのメッセージでした")
   }
   if msg.webhook_id != "" {
-    append(lines, "Webhook投稿です")
+    append(lines, "**投稿種別** Webhook投稿です")
   }
   return join(lines, "\n")
 }
@@ -948,7 +1035,7 @@ on member_join {
   bot_permission manage_roles, manage_guild
   let joined = invite_join()
   if joined.known {
-    send_log("invite_join", "**メンバー** {member.mention}\n**招待者** <@{joined.inviter_id}>\n**コード** {joined.code}")
+    send_log("invite_join", "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**招待者** {user_id_label(joined.inviter_id)}\n**コード** {joined.code}")
   }
   if member.bot {
     if guild_store.autorole_bot_role_id != "" and is_distributable_role_id(guild_store.autorole_bot_role_id) {
@@ -959,7 +1046,7 @@ on member_join {
     }
   } else {
     if member_store.blacklisted {
-      send_log("autorole_refused", "**メンバー** {member.mention}\n**理由** ブラックリスト対象のため")
+      send_log("autorole_refused", "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**理由** ブラックリスト対象のため")
     } else {
       if guild_store.autorole_user_role_id != "" {
         if is_distributable_role_id(guild_store.autorole_user_role_id) {
@@ -968,7 +1055,7 @@ on member_join {
             add_role member user_role
           }
         } else {
-          send_log("autorole_refused", "**メンバー** {member.mention}\n**理由** 設定ロールが運営役職ロールのため")
+          send_log("autorole_refused", "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**理由** 設定ロールが運営役職ロールのため")
         }
       }
     }
@@ -980,7 +1067,7 @@ on member_join {
       }
     }
   }
-  send_log("member_join", "**メンバー** {member.mention}（{member.name}）")
+  send_log("member_join", "**メンバー** {user_label(member.display_name, member.name, member.id)}")
 }
 
 # 👤 メンバー退出：退出通知・退出ログ・招待経由ログ
@@ -989,7 +1076,7 @@ on member_leave {
   bot_permission manage_guild
   let left = invite_leave()
   if left.known {
-    send_log("invite_leave", "**メンバー** {member.name}\n**招待者** <@{left.inviter_id}>\n**コード** {left.code}")
+    send_log("invite_leave", "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**招待者** {user_id_label(left.inviter_id)}\n**コード** {left.code}")
   }
   if not member.bot {
     if guild_store.goodbye_channel_id != "" and guild_store.goodbye_message != "" {
@@ -1000,7 +1087,7 @@ on member_leave {
       }
     }
   }
-  send_log("member_leave", "**メンバー** {member.name}")
+  send_log("member_leave", "**メンバー** {user_label(member.display_name, member.name, member.id)}")
 }
 
 # 📝 ロール変更ログ（全一覧ではなく付いた・外れたロールだけを差分表示します）
@@ -1017,17 +1104,17 @@ on member_update {
   let added = []
   for role in after.roles {
     if not (before_ids contains role.id) {
-      append(added, role.name)
+      append(added, plain_label(role.name))
     }
   }
   let removed = []
   for role in before.roles {
     if not (after_ids contains role.id) {
-      append(removed, role.name)
+      append(removed, plain_label(role.name))
     }
   }
   if count(added) > 0 or count(removed) > 0 {
-    let lines = ["**メンバー** {member.mention}"]
+    let lines = ["**メンバー** {user_label(member.display_name, member.name, member.id)}"]
     if count(added) > 0 {
       append(lines, "**追加** {join(added, \"、\")}")
     }
@@ -1074,39 +1161,48 @@ on message {
 # 💡 本文同一・添付同一で埋め込みが増えただけの変更は自動展開とみなします
 # 💡 埋め込みの削除・件数減少・同件数での内容変更は記録対象に残します
 # 💡 添付は編集で差し替えできないため、件数変化（削除）で判定します
-# 💡 投稿者・チャンネル・本文はラベルで切り分けて表示します
+# 💡 投稿者・チャンネルは名前を平文併記し、本文は引用・補足は見出しで分けます
 on message_edit {
   let content_changed = before.content != after.content
   let attachment_changed = before.attachment_count != after.attachment_count
   let embed_changed = after.embed_count < before.embed_count or (after.embed_count == before.embed_count and embed_summary(before) != embed_summary(after))
   if not after.author.bot and (content_changed or attachment_changed or embed_changed) {
-    let lines = ["**投稿者** {after.author.mention}", "**チャンネル** {channel.mention}"]
+    let lines = ["**投稿者** {user_label(after.author.display_name, after.author.name, after.author.id)}", "**チャンネル** {channel_label(channel.name, channel.id)}"]
     if content_changed {
       append(lines, "**変更前**")
-      append(lines, truncate_text(mask_secrets(before.content), 800))
+      append(lines, quoted_body(truncate_text(mask_secrets(before.content), 800)))
       append(lines, "**変更後**")
-      append(lines, truncate_text(mask_secrets(after.content), 800))
+      append(lines, quoted_body(truncate_text(mask_secrets(after.content), 800)))
     } else {
-      append(lines, "本文は変わっていません（埋め込み・添付の変更です）")
+      append(lines, "**本文** 変わっていません（埋め込み・添付の変更です）")
     }
+    let supplement = []
     let attachments = attachment_summary(after)
     if attachments != "" {
-      append(lines, attachments)
+      append(supplement, attachments)
     }
     let embeds = embed_summary(after)
     if embeds != "" {
-      append(lines, embeds)
+      append(supplement, embeds)
     }
     let extra = message_extra_summary(after)
     if extra != "" {
-      append(lines, extra)
+      append(supplement, extra)
+    }
+    if count(supplement) > 0 {
+      append(lines, "")
+      append(lines, "**補足**")
+      for item in supplement {
+        append(lines, item)
+      }
     }
     send_log("message_edit", join(lines, "\n"))
   }
 }
 
 # 📝 メッセージ削除ログ（固定メッセージが消えたら再投稿します）
-# 💡 投稿者・チャンネル・投稿時刻・本文はラベルで切り分けて表示します
+# 💡 投稿者・チャンネルは名前を平文併記し、投稿時刻・本文・補足を切り分けます
+# 💡 本文は引用ブロック、補足は空行と見出しで本文と見分けが付く形にします
 # 💡 長文を全文再投稿せず、内容は先頭500文字までの抜粋にします。
 # 💡 画像・動画・音声は詳細を出し、上限内のものはログへ再添付します。
 # 💡 埋め込み・スタンプ・返信元等も要点が分かる形で記録します
@@ -1117,36 +1213,46 @@ on message_delete {
   if message.content != "" {
     excerpt = truncate_text(mask_secrets(message.content), 500)
   }
-  let place = channel.mention
+  let place = channel_label(channel.name, channel.id)
   if channel.type == "public_thread" or channel.type == "private_thread" or channel.type == "news_thread" {
     if channel.parent exists {
-      place = "{channel.mention}（スレッド、親: {channel.parent.name}）"
+      place = "{place}（スレッド、親: {channel_label(channel.parent.name, channel.parent.id)}）"
+    } else {
+      place = "{place}（スレッド）"
     }
   }
   let posted = jst_text(message.created_at)
-  let lines = ["**投稿者** {message.author.mention}", "**チャンネル** {place}"]
+  let lines = ["**投稿者** {user_label(message.author.display_name, message.author.name, message.author.id)}", "**チャンネル** {place}"]
   if posted != "" {
-    append(lines, "**投稿時刻** {posted}")
+    append(lines, "**投稿時刻** {posted}（日本時間）")
   }
   if excerpt != "" {
     append(lines, "**本文**")
-    append(lines, excerpt)
+    append(lines, quoted_body(excerpt))
   }
+  let supplement = []
   let attachments = attachment_summary(message)
   if attachments != "" {
-    append(lines, attachments)
+    append(supplement, attachments)
   }
   let embeds = embed_summary(message)
   if embeds != "" {
-    append(lines, embeds)
+    append(supplement, embeds)
   }
   let extra = message_extra_summary(message)
   if extra != "" {
-    append(lines, extra)
+    append(supplement, extra)
   }
   let files = cached_delete_files(message)
   if count(files) > 0 {
-    append(lines, "↓ メディア{count(files)}件を再添付")
+    append(supplement, "**再添付** ↓ メディア{count(files)}件")
+  }
+  if count(supplement) > 0 {
+    append(lines, "")
+    append(lines, "**補足**")
+    for item in supplement {
+      append(lines, item)
+    }
   }
   send_delete_log(join(lines, "\n"), files)
   let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
@@ -1165,7 +1271,7 @@ on message_bulk_delete {
     embed_total += msg.embed_count
     sticker_total += msg.sticker_count
   }
-  send_log("message_delete", "**チャンネル** {channel.mention}\n**件数** {message_count}件\n添付 {attachment_total}件・埋め込み {embed_total}件・スタンプ {sticker_total}件")
+  send_log("message_delete", "**チャンネル** {channel_label(channel.name, channel.id)}\n**件数** {message_count}件\n**内訳** 添付 {attachment_total}件・埋め込み {embed_total}件・スタンプ {sticker_total}件")
 }
 
 # 🎙️ VC入退室ログと一時VC自動作成
@@ -1175,10 +1281,10 @@ on voice_state {
   bot_permission manage_channels, move_members
   guild_only
   if before.channel == none and after.channel exists {
-    send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "**メンバー** {member.mention}\n**チャンネル** {after.channel.name}", "voice_join")
+    send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**チャンネル** {channel_label(after.channel.name, after.channel.id)}", "voice_join")
   }
   if before.channel exists and after.channel == none {
-    send_log_to(voice_log_target("leave", before.channel.id, before.channel.category_id), "**メンバー** {member.mention}\n**チャンネル** {before.channel.name}", "voice_leave")
+    send_log_to(voice_log_target("leave", before.channel.id, before.channel.category_id), "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**チャンネル** {channel_label(before.channel.name, before.channel.id)}", "voice_leave")
   }
   if before.channel exists and after.channel exists and before.channel.id != after.channel.id {
     # 💡 移動は入室側・退出側の両ジャンル録へ出し、相手側も分かる形にします
@@ -1186,10 +1292,10 @@ on voice_state {
     let join_target = voice_log_target("join", after.channel.id, after.channel.category_id)
     let leave_target = voice_log_target("leave", before.channel.id, before.channel.category_id)
     if join_target != "" and join_target == leave_target {
-      send_log_to(join_target, "**メンバー** {member.mention}\n**移動元** {before.channel.name}\n**移動先** {after.channel.name}", "voice_move")
+      send_log_to(join_target, "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**移動元** {channel_label(before.channel.name, before.channel.id)}\n**移動先** {channel_label(after.channel.name, after.channel.id)}", "voice_move")
     } else {
-      send_log_to(join_target, "**メンバー** {member.mention}\n**移動元** {before.channel.name}\n**移動先** {after.channel.name}\n**記録側** 入室側", "voice_move")
-      send_log_to(leave_target, "**メンバー** {member.mention}\n**移動元** {before.channel.name}\n**移動先** {after.channel.name}\n**記録側** 退出側", "voice_move")
+      send_log_to(join_target, "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**移動元** {channel_label(before.channel.name, before.channel.id)}\n**移動先** {channel_label(after.channel.name, after.channel.id)}\n**記録側** 入室側", "voice_move")
+      send_log_to(leave_target, "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**移動元** {channel_label(before.channel.name, before.channel.id)}\n**移動先** {channel_label(after.channel.name, after.channel.id)}\n**記録側** 退出側", "voice_move")
     }
   }
   if after.channel exists and dict_has(guild_store.vc_lobbies, after.channel.id) and not member.bot {
@@ -1237,23 +1343,28 @@ on voice_state {
 }
 
 # 🧵 スレッド作成ログ（カテゴリー別を全体より優先します）
-# 💡 channelはスレッド自身を指すため、括弧内は親チャンネル名を表示します
+# 💡 スレッド・親チャンネルとも名前を平文併記します
 on thread_create {
-  let parent_name = "不明なチャンネル"
+  let parent_shown = "不明なチャンネル（削除済み等の可能性）"
   if thread.parent exists {
-    parent_name = thread.parent.name
+    parent_shown = channel_label(thread.parent.name, thread.parent.id)
   }
+  let thread_shown = channel_label(thread.name, thread.id)
   let category_log = targeted_log_channel_id("thread_category", channel.category_id)
   if category_log != "" {
-    send_log_to(category_log, "**スレッド** {thread.name}\n**親チャンネル** {parent_name}", "thread")
+    send_log_to(category_log, "**スレッド** {thread_shown}\n**親チャンネル** {parent_shown}", "thread")
   } else {
-    send_log("thread", "**スレッド** {thread.name}\n**親チャンネル** {parent_name}")
+    send_log("thread", "**スレッド** {thread_shown}\n**親チャンネル** {parent_shown}")
   }
 }
 
-# ✉️ 招待リンク作成ログ
+# ✉️ 招待リンク作成ログ（作成者が分かれば名前を平文併記します）
 on invite_create {
-  send_log("invite_create", "**チャンネル** {channel.mention}\n**コード** {invite.code}")
+  let lines = ["**チャンネル** {channel_label(channel.name, channel.id)}", "**コード** {invite.code}"]
+  if invite.inviter exists {
+    append(lines, "**作成者** {user_label(invite.inviter.display_name, invite.inviter.name, invite.inviter.id)}")
+  }
+  send_log("invite_create", join(lines, "\n"))
 }
 
 # ⚙️ 参加時メッセージ設定
@@ -1460,7 +1571,7 @@ command_group blacklist {
     let target = member_store_for(user)
     target.blacklisted = true
     target.blacklist_reason = reason
-    send_log("blacklist_add", "**対象** {user.mention}\n**実行者** {author.mention}\n**理由** {reason}")
+    send_log("blacklist_add", "**対象** {user_label(user.display_name, user.name, user.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\n**理由** {reason}")
     reply ephemeral "{user.mention} をブラックリストに追加しました（自動ロール・ロールパネル・購入・読み上げ・ゲーム・抽選・招待発行・募集を拒否します。チケット・月隠れ相談は利用できます）"
   }
 
@@ -1476,7 +1587,7 @@ command_group blacklist {
     let target = member_store_for(user)
     target.blacklisted = false
     target.blacklist_reason = ""
-    send_log("blacklist_remove", "**対象** {user.mention}\n**実行者** {author.mention}")
+    send_log("blacklist_remove", "**対象** {user_label(user.display_name, user.name, user.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}")
     reply ephemeral "{user.mention} をブラックリストから削除しました"
   }
 
@@ -1670,7 +1781,7 @@ command_group sticky {
     stickies[channel.id] = {message: message, message_id: old_id}
     guild_store.sticky_messages = stickies
     repost_sticky(channel)
-    send_log("sticky_set", "**チャンネル** {channel.mention}\n**実行者** {author.mention}")
+    send_log("sticky_set", "**チャンネル** {channel_label(channel.name, channel.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}")
     reply ephemeral "固定メッセージを設定しました（対象: {channel.mention}）"
   }
 
@@ -1700,7 +1811,7 @@ command_group sticky {
       let stickies = guild_store.sticky_messages
       dict_remove(stickies, channel.id)
       guild_store.sticky_messages = stickies
-      send_log("sticky_remove", "**チャンネル** {channel.mention}\n**実行者** {author.mention}")
+      send_log("sticky_remove", "**チャンネル** {channel_label(channel.name, channel.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}")
       reply ephemeral "固定メッセージを解除しました（対象: {channel.mention}）"
     } else {
       reply ephemeral "そのチャンネルには固定メッセージが設定されていません"

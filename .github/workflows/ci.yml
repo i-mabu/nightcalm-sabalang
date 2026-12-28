@@ -114,6 +114,8 @@ jobs:
         run: python scripts/test_log_readability.py
       - name: Test log labels
         run: python scripts/test_log_labels.py
+      - name: Test log user names
+        run: python scripts/test_log_user_names.py
       - name: Test ticket buttons
         run: python scripts/test_ticket_buttons.py
 

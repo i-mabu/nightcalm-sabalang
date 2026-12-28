@@ -104,8 +104,8 @@ def main() -> None:
         assert len(found) == 1, f"本文編集ログが出ていません: {found}"
         text = found[0]
         for expected in (
-                "**投稿者** <@100000000000000002>",
-                "**チャンネル** <#200000000000000010>",
+                "**投稿者** テスター（@poster・<@100000000000000002>）",
+                "**チャンネル** chat（<#200000000000000010>）",
                 "**変更前**", f"前の本文 {link}",
                 "**変更後**", f"後の本文 {link}",
                 "**埋め込み** 投稿の題名", "画像あり"):
@@ -129,14 +129,14 @@ def main() -> None:
             msg("添付あり"))
         found = descriptions(result)
         assert len(found) == 1, f"添付削除ログが出ていません: {found}"
-        assert "本文は変わっていません" in found[0], (
+        assert "**本文** 変わっていません" in found[0], (
             f"本文不変の案内がありません: {found[0][:600]}")
 
         # 💡 埋め込みの削除（件数減少）は本文同一でも記録する
         result = edit(msg(link, embeds=unfurled), msg(link))
         found = descriptions(result)
         assert len(found) == 1, f"埋め込み削除ログが出ていません: {found}"
-        assert "本文は変わっていません" in found[0], (
+        assert "**本文** 変わっていません" in found[0], (
             f"本文不変の案内がありません: {found[0][:600]}")
 
         # 💡 同件数での埋め込み内容変更は記録する

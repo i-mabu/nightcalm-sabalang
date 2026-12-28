@@ -200,6 +200,13 @@ See [README.ja.md](README.ja.md) for details.
   All log kinds separate member, channel, target, actor, reason
   and body with labels, and embed URLs are shown on their own
   line so trailing notes are not turned into part of the link.
+  Users and channels are shown with their plain display name and
+  username (or channel name) next to the mention, so the name is
+  readable even when a mention does not resolve; when no name is
+  available the log says so (possibly a departed user). Delete
+  and edit logs quote the body and separate attachments, embeds
+  and mentions under a supplement heading, naming mention targets
+  instead of only counting them.
 - All five bots throttle heartbeat success logs (on recovery and
   every 60th) and warn about missing configuration only once.
   Startup logs and header comments no longer call this a prototype.
