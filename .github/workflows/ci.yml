@@ -104,12 +104,16 @@ jobs:
         run: python scripts/test_role_update_diff.py
       - name: Test delete log excerpt
         run: python scripts/test_delete_log_excerpt.py
+      - name: Test edit log unfurl
+        run: python scripts/test_edit_log_unfurl.py
       - name: Test VC move log and secret masking
         run: python scripts/test_vc_move_and_mask.py
       - name: Test prelaunch fixes
         run: python scripts/test_prelaunch_fixes.py
       - name: Test log readability
         run: python scripts/test_log_readability.py
+      - name: Test log labels
+        run: python scripts/test_log_labels.py
       - name: Test ticket buttons
         run: python scripts/test_ticket_buttons.py
 

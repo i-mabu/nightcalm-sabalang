@@ -59,9 +59,9 @@ def main() -> None:
             before, after, guild=guild)
         found = descriptions(result)
         expected = (
-            "<@100000000000000002>\n"
-            "＋ 藤 Purple\n"
-            "－ 夜 Black")
+            "**メンバー** <@100000000000000002>\n"
+            "**追加** 藤 Purple\n"
+            "**削除** 夜 Black")
         assert expected in found, (
             f"差分表示になっていません: {found}")
         assert all("common-" not in text for text in found), (

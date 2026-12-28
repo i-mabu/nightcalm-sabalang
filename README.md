@@ -193,8 +193,13 @@ See [README.ja.md](README.ja.md) for details.
   bulk-delete logs now show embed fields (name and value excerpts),
   footer, color, image/thumbnail presence, author and timestamp.
   Long text and many items are truncated, and secret-looking URL
-  queries and webhook URLs are masked. Embed-only edits are logged
-  even when the message text is unchanged.
+  queries and webhook URLs are masked. Attachment or embed removal
+  and embed content changes are logged even when the text is
+  unchanged, but Discord's automatic link unfurl (embeds added
+  after posting) does not produce an edit log.
+  All log kinds separate member, channel, target, actor, reason
+  and body with labels, and embed URLs are shown on their own
+  line so trailing notes are not turned into part of the link.
 - All five bots throttle heartbeat success logs (on recovery and
   every 60th) and warn about missing configuration only once.
   Startup logs and header comments no longer call this a prototype.
