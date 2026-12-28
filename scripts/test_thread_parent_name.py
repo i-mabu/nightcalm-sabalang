@@ -38,6 +38,9 @@ def main() -> None:
             member=member, guild=guild)
         thread = FakeThread(
             name="new-thread", guild=guild, parent=parent)
+        # 💡 実Discordではカテゴリー無し親のスレッドはcategory_idが空です
+        # 💡 （偽Discordは既定で親チャンネルをcategoryへ入れるため戻します）
+        thread.category = None
         result = fake.dispatch_thread_create(thread, guild=guild)
         descriptions = [
             embed.get("description", "")

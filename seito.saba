@@ -894,6 +894,58 @@ fn make_channel(name: string, kind: string, category_id: string, topic: string) 
   return create_channel(name, kind, {topic: topic})
 }
 
+# 🔐 作成先カテゴリーが@everyone閲覧拒否になっているかです
+# 🔐 SabaLangのcreate_channelには作成時上書きの指定が無く、新規
+# 🔐 チャンネルはカテゴリーの権限を同期して生まれます。そのため
+# 🔐 チケット・月隠れの部屋は、閲覧拒否済みカテゴリーの下でだけ
+# 🔐 作ることで、作成時点から@everyoneに見えない形を保証します。
+# 🔐 カテゴリーが見つからない・拒否でない場合は作らずに止めます
+# 🔐 （カテゴリー無しで作ると全体に見える部屋が生まれるためです）
+fn category_is_private(category_id: string) {
+  if category_id == "" {
+    return false
+  }
+  let category = find_channel(guild, category_id)
+  if category == none or category.type != "category" {
+    return false
+  }
+  for entry in list_channel_overwrites(category) {
+    if dict_get(entry, "target_id", "") == guild.id and (dict_get(entry, "deny", []) contains "view_channel") {
+      return true
+    }
+  }
+  return false
+}
+
+# 🔐 非公開カテゴリー確認つきで部屋を作り、最初に@everyone拒否を
+# 🔐 明示します。拒否の設定に失敗したら部屋自体を削除して止め、
+# 🔐 全体に見えるままの相談部屋を残しません。呼び出し側は事前に
+# 🔐 category_is_privateで確認し、利用者へ理由を案内してください
+fn make_private_channel(name: string, kind: string, category_id: string, topic: string) {
+  bot_permission manage_channels, manage_roles
+  guild_only
+  let category = find_channel(guild, category_id)
+  let created = create_channel(name, kind, {category: category, topic: topic})
+  try {
+    let everyone = find_role(guild, guild.id)
+    if everyone == none {
+      log warn "相談部屋の非公開化に失敗したため、作成したチャンネルを削除します（@everyoneロールが見つかりません）"
+      delete_channel created reason "非公開化に失敗したため"
+      stop
+    }
+    if kind == "voice" {
+      set_channel_overwrite created everyone deny view_channel, connect reason "相談部屋の非公開化（作成直後）"
+    } else {
+      set_channel_overwrite created everyone deny view_channel, send_messages reason "相談部屋の非公開化（作成直後）"
+    }
+  } catch error {
+    log warn "相談部屋の非公開化に失敗したため、作成したチャンネルを削除します: {error.message}"
+    delete_channel created reason "非公開化に失敗したため"
+    stop
+  }
+  return created
+}
+
 # 💡 メッセージ報酬は現行どおり影縫が付与し、共有storeのpoints経由で星燈の残高・
 # 💡 ランキング・購入へそのまま反映されます（星燈側では二重付与しません）
 
@@ -1491,6 +1543,11 @@ command_group ticket {
       reply ephemeral "チケット受付パネルは設置されませんでした。@everyoneはメンション先ロールに指定できません。運営専用のロールを指定してください。"
       stop
     }
+    # 🔐 作成時点から非公開にするため、カテゴリー自体の閲覧拒否が必須です
+    if not category_is_private(category.id) {
+      reply ephemeral "チケット受付パネルは設置されませんでした。作成先カテゴリーの@everyone閲覧を拒否してから、もう一度設置してください（新規チケットはカテゴリーの権限を同期して作られるためです）。"
+      stop
+    }
     guild_store.ticket_category = category.id
     guild_store.ticket_staff_role = staff_role.id
     if record_channel exists {
@@ -1650,11 +1707,15 @@ on button ticket_open_confirm {
     reply ephemeral "チケットを開けませんでした。前のチケットを閉じた直後のため、あと約{left}分待ってから開いてください。"
     stop
   }
+  if not category_is_private(guild_store.ticket_category) {
+    reply ephemeral "チケットを開けませんでした。作成先カテゴリーの非公開設定が確認できないため、安全のため作成を止めました。運営に連絡してください。"
+    stop
+  }
   let ticket_id = allocate_ticket_id()
-  let created = make_channel(ticket_channel_name("open", ticket_id), "text", guild_store.ticket_category, "チケット（{author.display_name}）")
+  let created = make_private_channel(ticket_channel_name("open", ticket_id), "text", guild_store.ticket_category, "チケット（{author.display_name}）")
   let ticket = {ticket_id: ticket_id, owner_id: author.id, owner_name: author.display_name, opened_at: now_text(), last_activity_at: now_text(), state: "open", priority: "通常"}
-  save_ticket(created.id, ticket)
   set_ticket_overwrites(created, ticket, true)
+  save_ticket(created.id, ticket)
   # 💡 専用ロール（未設定時は運営役職）へサイレントメンションします
   send created {
     content "{author.mention} さん、チケットを開きました。（担当: {ticket_mention_text()}）"
@@ -1924,6 +1985,11 @@ command_group tsukigakure {
       reply ephemeral "月隠れ相談の受付パネルは設置されませんでした。@everyoneは月隠れ担当ロールに指定できません。担当専用のロールを指定してください。"
       stop
     }
+    # 🔐 作成時点から非公開にするため、カテゴリー自体の閲覧拒否が必須です
+    if not category_is_private(category.id) {
+      reply ephemeral "月隠れ相談の受付パネルは設置されませんでした。作成先カテゴリーの@everyone閲覧を拒否してから、もう一度設置してください（新規の相談部屋はカテゴリーの権限を同期して作られるためです）。"
+      stop
+    }
     guild_store.tsuki_category = category.id
     guild_store.tsuki_staff_role = staff_role.id
     send channel {
@@ -1962,11 +2028,11 @@ command_group tsukigakure {
       reply ephemeral "実行できませんでした。月隠れ相談の設定がまだ完了していません。先に /tsukigakure panel で担当ロールとカテゴリーを設定してください。"
       stop
     }
-    let created = make_channel("tsukigakure-{lower(member.name)}", "text", guild_store.tsuki_category, "月隠れ相談（{member.display_name}）")
-    let everyone = find_role(guild, guild.id)
-    if everyone exists {
-      set_channel_overwrite created everyone deny view_channel reason "月隠れ相談の非公開化"
+    if not category_is_private(guild_store.tsuki_category) {
+      reply ephemeral "実行できませんでした。作成先カテゴリーの非公開設定が確認できないため、安全のため作成を止めました。カテゴリーの@everyone閲覧を拒否してから再度実行してください。"
+      stop
     }
+    let created = make_private_channel("tsukigakure-{lower(member.name)}", "text", guild_store.tsuki_category, "月隠れ相談（{member.display_name}）")
     set_channel_overwrite created member allow view_channel, send_messages reason "相談者の閲覧許可"
     grant_all_staff_text(created, guild_store.tsuki_staff_role, "月隠れ担当（運営全員）の閲覧許可")
     let tickets = guild_store.ticket_channels
@@ -2022,12 +2088,12 @@ command_group tsukigakure {
       reply ephemeral "実行できませんでした。月隠れ相談の設定がまだ完了していません。先に /tsukigakure panel で担当ロールとカテゴリーを設定してください。"
       stop
     }
-    let created = make_channel("月隠れVC-{member.display_name}", "voice", guild_store.tsuki_category, "")
-    let everyone = find_role(guild, guild.id)
-    if everyone exists {
-      # 💡 接続だけでなく閲覧も止め、相談者名が見えないようにします
-      set_channel_overwrite created everyone deny view_channel, connect reason "月隠れ専用VCの非公開化"
+    if not category_is_private(guild_store.tsuki_category) {
+      reply ephemeral "専用VCを作成できませんでした。作成先カテゴリーの非公開設定が確認できないため、安全のため作成を止めました。カテゴリーの@everyone閲覧を拒否してから再度実行してください。"
+      stop
     }
+    # 💡 接続だけでなく閲覧も止め、相談者名が見えないようにします
+    let created = make_private_channel("月隠れVC-{member.display_name}", "voice", guild_store.tsuki_category, "")
     set_channel_overwrite created member allow view_channel, connect, speak reason "相談者の接続許可"
     grant_all_staff_voice(created, guild_store.tsuki_staff_role, "月隠れ担当（運営全員）の接続許可")
     set_channel_overwrite created block deny view_channel, connect reason "指定相手の接続拒否"
@@ -2084,11 +2150,11 @@ on button tsuki_open_confirm {
     reply ephemeral "月隠れ相談を開けませんでした。前の相談を閉じた直後のため、あと約{left}分待ってから開いてください。"
     stop
   }
-  let created = make_channel("tsukigakure-{lower(author.name)}", "text", guild_store.tsuki_category, "月隠れ相談")
-  let everyone = find_role(guild, guild.id)
-  if everyone exists {
-    set_channel_overwrite created everyone deny view_channel reason "月隠れ相談の非公開化"
+  if not category_is_private(guild_store.tsuki_category) {
+    reply ephemeral "月隠れ相談を開けませんでした。作成先カテゴリーの非公開設定が確認できないため、安全のため作成を止めました。運営に連絡してください。"
+    stop
   }
+  let created = make_private_channel("tsukigakure-{lower(author.name)}", "text", guild_store.tsuki_category, "月隠れ相談")
   set_channel_overwrite created member allow view_channel, send_messages reason "相談者の閲覧許可"
   grant_all_staff_text(created, guild_store.tsuki_staff_role, "月隠れ担当（運営全員）の閲覧許可")
   let tickets = guild_store.ticket_channels
@@ -4529,13 +4595,14 @@ schedule site_contact_poll {
         guild_store.site_contact_cursor = item.id
         continue
       }
+      # 🔐 非公開カテゴリーでない場合は取り込まず、カーソルも進めません
+      if not category_is_private(guild_store.ticket_category) {
+        log warn "星燈: チケット作成先カテゴリーの非公開設定が確認できないため、サイト問い合わせの取り込みを止めました"
+        stop
+      }
       try {
         let ticket_id = allocate_ticket_id()
-        let created = make_channel(ticket_channel_name("open", ticket_id), "text", guild_store.ticket_category, "サイト問い合わせ（{item.displayName}・受付番号 {item.number}）")
-        let everyone = find_role(guild, guild.id)
-        if everyone exists {
-          set_channel_overwrite created everyone deny view_channel reason "サイト問い合わせチケットの非公開化"
-        }
+        let created = make_private_channel(ticket_channel_name("open", ticket_id), "text", guild_store.ticket_category, "サイト問い合わせ（{item.displayName}・受付番号 {item.number}）")
         let contact_member = find_member(guild, item.discordId)
         if contact_member exists {
           set_channel_overwrite created contact_member allow view_channel, send_messages reason "問い合わせ本人の閲覧許可"

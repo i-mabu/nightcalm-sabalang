@@ -120,6 +120,11 @@ def check_seito() -> None:
         admin = FakeMember(
             id="100000000000000023", name="admin",
             permissions={"manage_guild"})
+        # 🔐 相談部屋の作成先カテゴリーは@everyone閲覧拒否が前提です
+        category.overwrites = [{
+            "target_id": everyone.id, "target_type": "role",
+            "target_name": "@everyone", "allow": [],
+            "deny": ["view_channel", "send_messages"]}]
         guild = FakeGuild(
             channels=[category], roles=[everyone, staff],
             members=[author, member, block, admin])
