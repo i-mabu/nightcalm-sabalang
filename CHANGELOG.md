@@ -20,6 +20,13 @@
   コマンド同期は星燈12件→10件、影縫8件→6件、言ノ葉・紡言各8件→7件、
   合計37件→31件。回帰検査 `scripts/test_merged_commands.py` をCIへ追加した。
 
+- 月結の公式サイト通知（参加申請・お問い合わせ）に全体停止スイッチ
+  `NIGHTCALM_SITE_NOTIFICATIONS_ENABLED` を追加した。`false`・`0`・
+  `off` のときは全サーバーでポーリング取得自体を行わず、カーソルも
+  進めないため、再開時に停止中の滞留分を受け取れる。heartbeatと
+  星燈のサイト問い合わせチケット取り込みは対象外。回帰検査
+  `scripts/test_site_notify_stop.py` をCIへ追加した。
+
 - ゲーム系コマンドを廃止した。星燈の `/points`・`/lottery`・`/shop`・
   `/buy`・`/game`（ボタン含む）・`/today`・`/random`・`/profile`・
   `/ranking` と、影縫の `/game-config`・`/game-points`・`/game-logs`・

@@ -6,7 +6,9 @@
 # 💡 実URL・シークレット・実チャンネルIDは書かず、環境変数で渡します（値は書きません）
 # 💡 接続先ベースURL（YANAGI_API_BASE_URL）と通知先チャンネルID
 # 💡 （NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID）はenv許可リストで読みます。シークレットは
-# 💡 bearer_env経由です。実ホストはbot宣言のhttp allowにも合わせて差し替えてください
+# 💡 bearer_env経由です。NIGHTCALM_SITE_NOTIFICATIONS_ENABLED=falseで
+# 💡 サイト通知ポーリングだけを全サーバーで止められます（カーソルは進めません）
+# 💡 実ホストはbot宣言のhttp allowにも合わせて差し替えてください
 # 💡 （環境変数だけでは許可先は広がりません）。未設定時は安全側に倒して送信しません
 # 💡 v0.20.1〜v0.21.0追随: 例外は日本語で捕捉できる形にそろい、
 # 💡 schedule側のtry/catchでerror.messageをそのまま記録できます。
@@ -20,7 +22,7 @@ bot "tsuyu" {
   # 💡 許可外サーバーからBot自身が退出する明示opt-inです
   guild_leave enabled
   env {
-    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID"
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID", "NIGHTCALM_SITE_NOTIFICATIONS_ENABLED"
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
   }
   http {
@@ -66,7 +68,11 @@ on ready {
   if notify_channel != "" {
     notify_state = "設定済み"
   }
-  log "月結が起動しました。サイト連携: {site_state} / 通知先env: {notify_state}（サーバー別設定は/notify channel、シークレットはbearer_env経由）"
+  let poll_state = "有効"
+  if not site_notifications_enabled() {
+    poll_state = "停止中（NIGHTCALM_SITE_NOTIFICATIONS_ENABLED）"
+  }
+  log "月結が起動しました。サイト連携: {site_state} / 通知先env: {notify_state} / サイト通知: {poll_state}（サーバー別設定は/notify channel、シークレットはbearer_env経由）"
 }
 
 # 💡 許可判定: env overrideで上書きされた許可リストにあり、
@@ -96,6 +102,13 @@ fn notify_target_id() {
     return guild_store.notify_channel_id
   }
   return env("NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID")
+}
+
+# 💡 サイト通知の全体スイッチです。false・0・offのときだけ止め、
+# 💡 未設定・その他の値は従来どおり有効にします（再開はenvを戻すだけです）
+fn site_notifications_enabled() {
+  let value = lower(env("NIGHTCALM_SITE_NOTIFICATIONS_ENABLED"))
+  return value != "false" and value != "0" and value != "off"
 }
 
 # 💡 運営役職判定は星燈の/staff-roles登録（共有storeのstaff_roles）を共有します
@@ -182,6 +195,10 @@ command_group notify {
       reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
       stop
     }
+    if not site_notifications_enabled() {
+      reply ephemeral "サイト通知は現在停止中です（NIGHTCALM_SITE_NOTIFICATIONS_ENABLED）。再開するまで申請・問い合わせ通知は届きません。"
+      stop
+    }
     let target_id = notify_target_id()
     if target_id == "" {
       reply ephemeral "このサーバーの通知先は未設定です。/notify channel で設定してください。"
@@ -239,6 +256,14 @@ fn jst_text(value: string) {
 # ⚠️ 応答JSONの細部（項目名・巻き戻り検出・上限100件）は骨組みであり、実API仕様に合わせた調整が必要です
 schedule site_poll {
   every 1 minutes
+  # 💡 停止中は取得自体を行わず、カーソルも進めません。再開時に滞留分を受け取れます
+  if not site_notifications_enabled() {
+    if not guild_store.poll_warned {
+      guild_store.poll_warned = true
+      log warn "月結: サイト通知は停止中です（NIGHTCALM_SITE_NOTIFICATIONS_ENABLED=false）。申請・問い合わせ通知は送りません（この警告は1回だけ出します）"
+    }
+    stop
+  }
   let site_base = env("YANAGI_API_BASE_URL")
   if site_base == "" {
     if not guild_store.poll_warned {
