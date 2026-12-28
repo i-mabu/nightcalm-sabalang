@@ -72,6 +72,11 @@ target.
   blacklist, game points/logs/stats — plus event automation (join/
   leave notices, auto-roles, audit-style logs, sticky reposting,
   empty-VC cleanup, posting points credited to the shared store).
+  Stickies repost at most every 5 messages / 30 seconds by default
+  (`every_post` follows every message); reposting claims the sticky,
+  deletes every earlier copy first, and skips posting if a delete
+  fails, with a 5-minute reconciliation sweep, so duplicates do
+  not accumulate.
   The message-delete log shows an excerpt plus attachment details
   (name, type, size, dimensions, duration), embed summaries,
   stickers and reply/mention context, and re-attaches images,
