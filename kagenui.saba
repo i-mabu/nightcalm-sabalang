@@ -235,9 +235,38 @@ fn render_template(template: string, mention: string, user_id: string, username:
   return text
 }
 
-# 💡 ログ種別から送信先チャンネルIDを引く（未設定は空文字列）
-fn log_channel_id(event: string) {
+# 💡 ログ種別から設定済み送信先チャンネルIDを引く（未設定は空文字列）
+fn raw_log_channel_id(event: string) {
   return dict_get(guild_store.log_channels, event, "")
+}
+
+# 💡 ログ種別から送信先チャンネルIDを引く
+# 💡 送信先が決まっていない種別は式神設定チャンネルへ送ります
+# 🔐 式神設定は近侍のみ閲覧可のため、未定分が全体へ漏れません
+# 🔐 希望外カテゴリーのスレッド・未登録カテゴリーのVCは呼び出し側の
+# 🔐 ガードで止めるため、ここへは来ません
+fn log_channel_id(event: string) {
+  let channel_id = raw_log_channel_id(event)
+  if channel_id != "" {
+    return channel_id
+  }
+  return guild_store.ops_channel_id
+}
+
+# 💡 送信先チャンネルが消えていたら式神設定チャンネルへ回します
+# 💡 空文字列（ガードで送らないと決めた分）はそのまま返します
+fn resolved_log_target_id(target_id: string) {
+  if target_id == "" {
+    return ""
+  }
+  let target = find_channel(guild, target_id)
+  if target exists {
+    return target_id
+  }
+  if guild_store.ops_channel_id != "" and guild_store.ops_channel_id != target_id {
+    return guild_store.ops_channel_id
+  }
+  return target_id
 }
 
 # 💡 対象つきログ種別の送信先を引く（対象ごとに複数保持し、旧形式も読む）
@@ -424,7 +453,7 @@ fn log_color(kind: string) {
   return "#5865F2"
 }
 
-# 💡 設定済みのログ送信先へ埋め込みで送る（未設定なら何もしない）
+# 💡 設定済みのログ送信先へ埋め込みで送る（未定なら式神設定へ）
 fn send_log(event: string, text: string) {
   send_log_to(log_channel_id(event), text, event)
 }
@@ -435,8 +464,9 @@ fn send_log(event: string, text: string) {
 # 💡 スティッキー等）を止めないよう、失敗はここで受け止めます。
 # 💡 警告は送信先の権限不足等で連発しないよう10分に1回へ間引きます
 fn send_log_to(target_id: string, text: string, kind: string) {
-  if target_id != "" {
-    let target = find_channel(guild, target_id)
+  let resolved_id = resolved_log_target_id(target_id)
+  if resolved_id != "" {
+    let target = find_channel(guild, resolved_id)
     if target exists {
       try {
         send target {
@@ -507,7 +537,7 @@ fn role_mention_columns(mentions: list) {
 # 💡 埋め込み内表示のためallow_mentions rolesを付けますが、本文が無いため
 # 💡 ロール保持者へ通知は飛びません
 fn send_role_log(member_shown: string, added: list, removed: list) {
-  let target_id = log_channel_id("role_update")
+  let target_id = resolved_log_target_id(log_channel_id("role_update"))
   if target_id == "" {
     return
   }
@@ -565,10 +595,11 @@ fn send_role_log(member_shown: string, added: list, removed: list) {
 # 🧵 スレッド作成ログをサンプル形式で送ります
 # 💡 スレッド・場所は実チャンネルメンション、作った人はメンション表示
 fn send_thread_log(target_id: string, thread_shown: string, parent_shown: string, owner_shown: string) {
-  if target_id == "" {
+  let resolved_id = resolved_log_target_id(target_id)
+  if resolved_id == "" {
     return
   }
-  let target = find_channel(guild, target_id)
+  let target = find_channel(guild, resolved_id)
   if not (target exists) {
     return
   }
@@ -1096,7 +1127,7 @@ fn cached_delete_files(msg: message) {
 # 💡 削除ログを送ります（メディアは再添付し、失敗したら情報のみで送ります）
 fn send_delete_log(text: string, files: list) {
   bot_permission attach_files
-  let target_id = log_channel_id("message_delete")
+  let target_id = resolved_log_target_id(log_channel_id("message_delete"))
   if target_id != "" {
     let target = find_channel(guild, target_id)
     if target exists {
@@ -1191,12 +1222,13 @@ fn voice_log_target(kind: string, channel_id: string, category_id: string) {
     # 🔐 カテゴリーのVC名・参加者が全体へ漏れる経路を塞ぎます）
     return ""
   }
-  if kind == "join" and log_channel_id("voice_join") != "" {
-    return log_channel_id("voice_join")
+  if kind == "join" and raw_log_channel_id("voice_join") != "" {
+    return raw_log_channel_id("voice_join")
   }
-  if kind == "leave" and log_channel_id("voice_leave") != "" {
-    return log_channel_id("voice_leave")
+  if kind == "leave" and raw_log_channel_id("voice_leave") != "" {
+    return raw_log_channel_id("voice_leave")
   }
+  # 💡 共通も未定なら式神設定へ（カテゴリー無しのVCのみここへ来ます）
   return log_channel_id("voice")
 }
 

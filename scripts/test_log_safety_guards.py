@@ -7,6 +7,7 @@
 - チケット・月隠れ等の部屋の編集・削除が編集録・削除録へ残らない
 - ログ送信に失敗しても後続処理（一時VC作成）が止まらない
 - 影縫自身の固定コピー削除（deleting_ids集合・同文）が削除ログに出ない
+- 送信先未定のログだけ式神設定チャンネルへ送られ、ガード対象は送られない
 - チケット・月隠れは@everyone閲覧拒否カテゴリーの下でだけ作られ、
   作成直後に本人・運営許可と@everyone拒否がそろう
 
@@ -192,6 +193,35 @@ def check_kagenui() -> None:
             fake.adapter.send = original_send
         assert any(action.kind == "create_channel"
                    for action in result.actions), result.actions
+        # 💡 送信先未定の種別だけ式神設定チャンネルへ送られる
+        ops = FakeChannel(id="200000000000000112", name="ops")
+        guild.channels.append(ops)
+        fake.shared_store._data[("guild", guild.id, "ops_channel_id")] = ops.id
+        fake.run_command(
+            "logs disable", {"event": "message_edit"},
+            member=operator, guild=guild)
+        before_msg = FakeMessage(
+            content="編集前です", author=author, channel=chat, guild=guild)
+        after_msg = FakeMessage(
+            content="編集後です", author=author, channel=chat, guild=guild)
+        result = fake.dispatch_event(
+            "message_edit",
+            {"message": after_msg, "before": before_msg,
+             "after": after_msg, "author": author, "member": author,
+             "channel": chat, "guild": guild},
+            member=author, guild=guild)
+        sent = [a for a in result.actions if a.embeds]
+        assert len(sent) == 1 and sent[0].channel.id == ops.id, sent
+        # 🔐 ガード対象（希望外スレッド・未登録VC）は式神設定へも送らない
+        result = fake.dispatch_thread_create(
+            FakeThread(name="secret-thread-2", guild=guild,
+                       parent=unwanted_parent, category=unwanted),
+            guild=guild)
+        assert descriptions(result) == [], descriptions(result)
+        result = fake.dispatch_voice_state(
+            member, before_channel=None, after_channel=vc_unwanted,
+            guild=guild)
+        assert descriptions(result) == [], descriptions(result)
         print("kagenui log safety guards ok")
     finally:
         fake.close()
