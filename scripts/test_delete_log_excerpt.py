@@ -123,7 +123,7 @@ def main() -> None:
         assert len(found) == 1, f"削除ログが出ていません: {found}"
         text = found[0]
         for expected in (
-                "添付:", "🖼️ 画像 photo.png", "1.5 MB",
+                "**添付**", "🖼️ 画像 photo.png", "1.5 MB",
                 "800×600", "説明: テスト画像",
                 "🎬 動画 movie.mp4", "1280×720", "12.5秒",
                 "🎵 音声 voice.ogg", "📎 ファイル data.zip",
@@ -155,13 +155,18 @@ def main() -> None:
         assert len(found) == 1, f"削除ログが出ていません: {found}"
         text = found[0]
         for expected in (
-                "埋め込み: 📣 募集",
+                "**投稿者** <@100000000000000002>",
+                "**チャンネル** <#200000000000000010>",
+                "**埋め込み** 📣 募集",
                 "募集の説明文です", "https://example.com/recruit",
-                "スタンプ: saba", "返信元:",
-                "元の投稿です", "メンション:",
+                "**スタンプ** saba", "**返信元**",
+                "元の投稿です", "**メンション**",
                 "👍×3", "ピン留め"):
             assert expected in text, (
                 f"「{expected}」がありません: {text[:800]}")
+        # 💡 URLは単独行で、補足までリンク化されない
+        assert "https://example.com/recruit" in text.splitlines(), (
+            f"URLが単独行ではありません: {text[:800]}")
 
         # 💡 投稿時に一時保存したメディアは削除後も再添付できる
         fake.dispatch_message(
@@ -217,13 +222,18 @@ def main() -> None:
                 f"「{expected}」がありません: {text[:900]}")
         assert "secret-value" not in text, (
             f"秘匿クエリがそのまま出ています: {text[:900]}")
+        # 💡 「画像あり」はURLと同じ行に無く、リンク範囲へ入らない
+        for line in text.splitlines():
+            if "example.com/page" in line:
+                assert "画像あり" not in line, (
+                    f"画像ありがURL行に混ざっています: {line}")
         assert "example.com/image.png" not in text, (
             "画像URLは有無だけを出す想定です")
         for absent in ("色 #", "フッター", "2026-12-27T", "著者名"):
             assert absent not in text, (
                 f"生データ「{absent}」が出ています: {text[:900]}")
 
-        # 💡 本文が同じでも埋め込みだけの編集は記録する
+        # 💡 本文が同じで埋め込みが増えただけ（リンク自動展開）は記録しない
         fake.run_command(
             "logs set",
             {"event": "message_edit", "channel": log_channel},
@@ -243,12 +253,8 @@ def main() -> None:
              "channel": channel, "guild": guild},
             member=author, guild=guild)
         found = descriptions(result)
-        assert len(found) == 1, f"編集ログが出ていません: {found}"
-        text = found[0]
-        for expected in ("本文は変わっていません",
-                         "後から付いた埋め込み"):
-            assert expected in text, (
-                f"「{expected}」がありません: {text[:900]}")
+        assert len(found) == 0, (
+            f"自動展開だけで編集ログが出ています: {found}")
 
         print("delete log excerpt ok")
     finally:

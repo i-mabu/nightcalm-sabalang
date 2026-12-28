@@ -71,9 +71,9 @@ def main() -> None:
             guild=guild)
         found = descriptions(result)
         assert len(found) == 2, f"VC移動ログが2件ではありません: {found}"
-        assert any("（入室側）" in text and "vc-a" in text
+        assert any("**記録側** 入室側" in text and "vc-a" in text
                    and "vc-b" in text for text in found), found
-        assert any("（退出側）" in text and "vc-a" in text
+        assert any("**記録側** 退出側" in text and "vc-a" in text
                    and "vc-b" in text for text in found), found
 
         # 💡 同じジャンル内の移動は送信先が同じため1件だけにする
@@ -91,7 +91,7 @@ def main() -> None:
             guild=guild)
         found = descriptions(result)
         assert len(found) == 1, f"同送信先で重複しています: {found}"
-        assert "vc-a → vc-a2" in found[0], found
+        assert "**移動元** vc-a" in found[0] and "**移動先** vc-a2" in found[0], found
 
         # 💡 削除・編集ログの抜粋で秘匿らしい文字列を伏せる
         fake.run_command(

@@ -44,7 +44,7 @@ def main() -> None:
             for action in result.actions
             for embed in action.embeds
         ]
-        expected = "new-thread（general）"
+        expected = "**スレッド** new-thread\n**親チャンネル** general"
         assert expected in descriptions, (
             f"親チャンネル名が表示されていません: {descriptions}")
         print("thread parent name ok")

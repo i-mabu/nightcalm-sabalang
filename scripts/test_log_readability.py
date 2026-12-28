@@ -76,7 +76,7 @@ def main() -> None:
         assert embed.get("title") == "🗑️ メッセージ削除", embed
         assert not embed.get("fields"), (
             f"種別フィールドが残っています: {embed}")
-        assert "埋め込み: 🎙️ VC入室" in text, text
+        assert "**埋め込み** 🎙️ VC入室" in text, text
         assert "評議の座" in text, text
         for absent in (
                 "voice_join", "message_delete", "種別", "#57F287",
@@ -84,7 +84,7 @@ def main() -> None:
                 "メッセージID", "フィールド"):
             assert absent not in text, (
                 f"生データ「{absent}」が出ています: {text}")
-        assert len(text.splitlines()) <= 3, (
+        assert len(text.splitlines()) <= 4, (
             f"削除ログが長すぎます: {text}")
 
         # 💡 通常メッセージ削除も見出し行＋本文だけ
