@@ -29,7 +29,7 @@ bot "星燈" {
   # 💡 非秘密の設定だけを許可リストで読みます。シークレットはbearer_env経由で渡し、
   # 💡 ここへは書きません。サイトAPIのホストはhttp allowと合わせて実ホストへ差し替えます
   env {
-    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_AI_MODEL"
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_AI_MODEL", "NIGHTCALM_SITE_CONTACT_GUILD_IDS"
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
   }
   http {
@@ -4545,9 +4545,24 @@ schedule heartbeat {
 # 📨 サイト問い合わせ取り込み（Discord IDのある問い合わせをチケット化します）
 # 💡 contacts APIで詳細を取り、チケット作成後にチャンネルIDを書き戻します。
 # 💡 IDの無い件・書き戻し済みの件は飛ばし、失敗は10回まで再試行します
+# 🔐 取り込み対象はenv（NIGHTCALM_SITE_CONTACT_GUILD_IDS）で指定した
+# 🔐 サーバーだけです。開発環境等でチケット受付を設定しても、サイト
+# 🔐 問い合わせを取り込んだりチャンネルIDを書き戻したりしません
 schedule site_contact_poll {
   every 1 minutes
   bot_permission manage_channels, manage_roles
+  let contact_guild_ids = env_list("NIGHTCALM_SITE_CONTACT_GUILD_IDS")
+  if not (contact_guild_ids contains guild.id) {
+    # 💡 対象未指定は設定漏れとして1回だけ警告し、対象外サーバーでは黙って止めます
+    if count(contact_guild_ids) == 0 and not guild_store.site_poll_warned {
+      guild_store.site_poll_warned = true
+      log warn "星燈: NIGHTCALM_SITE_CONTACT_GUILD_IDS未設定のためサイト問い合わせ取り込みは無効です（対象サーバーIDを設定してください）（この警告は1回だけ出します）"
+    }
+    stop
+  }
+  if not guild_join_allowed() {
+    stop
+  }
   let site_base = env("YANAGI_API_BASE_URL")
   if site_base == "" {
     if not guild_store.site_poll_warned {
