@@ -128,9 +128,16 @@ def check_seito() -> None:
         fake.store._data[("guild", guild.id, "tsuki_staff_role")] = (
             staff.id)
 
-        # 💡 ボタンで開き、担当ロールへ通知が飛ぶ
+        # 💡 ボタンで確認画面を出し、「開く」で部屋を作って担当へ通知する
         result = fake.dispatch_button(
             "tsuki_open", member=author, guild=guild)
+        titles = [embed.get("title", "")
+                  for action in result.actions
+                  for embed in action.embeds]
+        assert any("月隠れ相談を開きますか" in title
+                   for title in titles), titles
+        result = fake.dispatch_button(
+            "tsuki_open_confirm", member=author, guild=guild)
         texts = [action.text for action in result.actions]
         assert any(f"<@&{staff.id}>" in text for text in texts), texts
         rooms = [channel for channel in guild.channels

@@ -4,7 +4,7 @@
 
 nightcalm — five bots: Seito （星燈）, Kagenui （影縫）, Tsuyu
 （月結）, Kotonoha （言ノ葉） and Tsumugikoto （紡言） — written in
-[SabaLang](https://github.com/i-mabu/sabalang) v0.31.1 and running
+[SabaLang](https://github.com/i-mabu/sabalang) v0.33.0 and running
 in production for the Yanagi guild only. The pinned core version
 lives in `sabalang-version.txt` and `requirements.lock.txt`.
 
@@ -144,6 +144,24 @@ form, check with `--dry-run`, then import (existing values are
 skipped unless `--overwrite`; shared items need `--shared-store`).
 See [README.ja.md](README.ja.md) for details.
 
+## Ticket buttons and closed channels
+
+- Core updated to v0.33.0 (silent sends).
+- Seito tickets are button-first: a confirmation step before
+  opening, and assign / priority / cancel / close buttons inside
+  the ticket. Cancelling within 5 minutes with no messages
+  removes the ticket without a record; reopening is blocked for
+  10 minutes after closing.
+- Closing a normal ticket turns it into a read-only closed
+  channel in the closed category, deleted after 7 days, with a
+  reopen button. Tsukigakure consultations are still deleted
+  immediately with no record.
+- The creation mention can target a dedicated role (silent);
+  viewing stays limited to the owner and all staff.
+- Unassigned tickets are re-notified after 24 hours, idle
+  tickets are warned and auto-closed, and `/ticket list` shows
+  the staff overview.
+
 ## Following v0.31.1 (pre-launch test fixes)
 
 - Core updated to v0.31.1 with voice dependencies davey 0.1.7
@@ -184,11 +202,11 @@ See [README.ja.md](README.ja.md) for details.
 ## Verification
 
 CI (GitHub Actions) runs `saba check` on every `.saba` file and
-`saba test .` on push and PR, pinned to SabaLang core v0.31.1,
+`saba test .` on push and PR, pinned to SabaLang core v0.33.0,
 without connecting to real Discord.
 
 Verified against the fake-Discord environment with SabaLang
-v0.31.1, and running in production (Yanagi guild).
+v0.33.0, and running in production (Yanagi guild).
 Cross-bot behavior was also checked with a shared in-memory store:
 leaving non-allow-listed guilds, env-override list changes, shared
 game history visibility, invite tracking, role panels, recruitment,

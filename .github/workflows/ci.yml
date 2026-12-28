@@ -110,6 +110,8 @@ jobs:
         run: python scripts/test_prelaunch_fixes.py
       - name: Test log readability
         run: python scripts/test_log_readability.py
+      - name: Test ticket buttons
+        run: python scripts/test_ticket_buttons.py
 
   # 📌 既知の脆弱性がある依存で失敗させる
   audit:
