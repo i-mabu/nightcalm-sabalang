@@ -150,12 +150,20 @@ See [README.ja.md](README.ja.md) for details.
 - Seito tickets are button-first: a confirmation step before
   opening, and assign / priority / cancel / close buttons inside
   the ticket. Cancelling within 5 minutes with no messages
-  removes the ticket without a record; reopening is blocked for
-  10 minutes after closing.
+  turns it into a read-only cancelled channel, deleted after
+  7 days; reopening a new ticket is blocked for 10 minutes
+  after closing or cancelling.
+- Ticket channels are named `ticket-<id>` while open,
+  `closed-<id>` after closing, and `cancelled-<id>` after
+  cancelling, keeping the same unique id across states
+  (site-contact tickets included; the receipt number stays
+  in the topic and message). Existing channels are renamed
+  by the hourly maintenance.
 - Closing a normal ticket turns it into a read-only closed
   channel in the closed category, deleted after 7 days, with a
-  reopen button. Tsukigakure consultations are still deleted
-  immediately with no record.
+  reopen button that restores the `ticket-<id>` name.
+  Tsukigakure consultations are still deleted
+  immediately with no record and are never cancelled-retained.
 - The creation mention can target a dedicated role (silent);
   viewing stays limited to the owner and all staff.
 - Unassigned tickets are re-notified after 24 hours, idle
