@@ -90,6 +90,9 @@ store guild {
   ticket_closed_category: string default ""
   ticket_mention_role: string default ""
   ticket_channels: dict default {}
+  # 🎫 チャンネル名 ticket-<id> / closed-<id> / cancelled-<id> の採番です
+  # 🎫 状態が変わっても同じidを使い、削除後も番号を再利用しません
+  ticket_next_id: number default 1
   # 💡 誤操作・連打対策: 閉じた直後の再作成クールダウン（種別:利用者ID→時刻）
   ticket_cooldowns: dict default {}
   tsuki_category: string default ""
@@ -453,10 +456,61 @@ fn save_ticket(channel_id: string, ticket: dict) {
   guild_store.ticket_channels = tickets
 }
 
-# 🎫 開いているチケット（closedでない通常チケット）を探します
+# 🎫 チケット番号を採番します。既存番号と重ならないよう、
+# 🎫 保存済みカウンタと既存チケットの最大番号の両方を見ます
+fn allocate_ticket_id() {
+  let next_id = guild_store.ticket_next_id
+  if next_id < 1 {
+    next_id = 1
+  }
+  for channel_id, ticket in guild_store.ticket_channels {
+    let existing_id = dict_get(ticket, "ticket_id", 0)
+    if existing_id >= next_id {
+      next_id = existing_id + 1
+    }
+  }
+  guild_store.ticket_next_id = next_id + 1
+  return next_id
+}
+
+# 🎫 チケット番号を返します。旧形式のチケットにはこの場で採番して保存します
+fn ticket_id_of(channel_id: string, ticket: dict) {
+  let ticket_id = dict_get(ticket, "ticket_id", 0)
+  if ticket_id < 1 {
+    ticket_id = allocate_ticket_id()
+    dict_set(ticket, "ticket_id", ticket_id)
+    save_ticket(channel_id, ticket)
+  }
+  return ticket_id
+}
+
+# 🎫 状態ごとのチャンネル名です（open: ticket-<id>、closed: closed-<id>、
+# 🎫 cancelled: cancelled-<id>）。idは状態が変わっても同じものを使います
+fn ticket_channel_name(state: string, ticket_id: number) {
+  if state == "closed" {
+    return "closed-{ticket_id}"
+  }
+  if state == "cancelled" {
+    return "cancelled-{ticket_id}"
+  }
+  return "ticket-{ticket_id}"
+}
+
+# 🎫 チャンネル名を状態に合わせます（旧形式 ticket-<名前> 等の改名も兼ねます）
+fn rename_ticket_channel(target: channel, ticket: dict, state: string) {
+  bot_permission manage_channels
+  guild_only
+  let desired = ticket_channel_name(state, ticket_id_of(target.id, ticket))
+  if target.name != desired {
+    rename_channel target desired reason "チケットのチャンネル名を{desired}へ統一"
+  }
+  return desired
+}
+
+# 🎫 開いているチケット（closed・cancelledでない通常チケット）を探します
 fn open_ticket_channel_id(owner_id: string, kind: string) {
   for channel_id, ticket in guild_store.ticket_channels {
-    if dict_get(ticket, "owner_id", "") == owner_id and dict_get(ticket, "kind", "") == kind and dict_get(ticket, "state", "open") != "closed" {
+    if dict_get(ticket, "owner_id", "") == owner_id and dict_get(ticket, "kind", "") == kind and dict_get(ticket, "state", "open") == "open" {
       return channel_id
     }
   }
@@ -540,12 +594,13 @@ fn close_ticket(target: channel, ticket: dict, closer_label: string) {
         }
       }
       let body = "開いた人: <@{owner_id}>\n開いた時刻: {jst_text(dict_get(ticket, \"opened_at\", \"\"))}（日本時間）\n閉じた人: {closer_label}\n担当: {dict_get(ticket, \"assignee_name\", \"未担当\")}\n優先度: {dict_get(ticket, \"priority\", \"通常\")}\n会話要約（新しい順、最大20件）:\n{join(lines, \"\\n\")}"
+      let record_name = ticket_channel_name("closed", ticket_id_of(target.id, ticket))
       if record.type == "forum" {
-        create_forum_post(record, "チケット記録 {target.name}", truncate_text("🎫 チケット記録: {target.name}\n{body}", 2000))
+        create_forum_post(record, "チケット記録 {record_name}", truncate_text("🎫 チケット記録: {record_name}\n{body}", 2000))
       } else {
         send record {
           embed {
-            title "🎫 チケット記録: {target.name}"
+            title "🎫 チケット記録: {record_name}"
             description truncate_text(body, 2000)
             color "#99AAB5"
             timestamp now
@@ -560,9 +615,7 @@ fn close_ticket(target: channel, ticket: dict, closer_label: string) {
   save_ticket(target.id, ticket)
   mark_ticket_cooldown(owner_id, "")
   set_ticket_overwrites(target, ticket, false)
-  if not (target.name contains "closed-") {
-    rename_channel target "closed-{target.name}" reason "チケットをclosed化しました"
-  }
+  rename_ticket_channel(target, ticket, "closed")
   if guild_store.ticket_closed_category != "" {
     let closed_category = find_channel(guild, guild_store.ticket_closed_category)
     if closed_category exists {
@@ -585,6 +638,38 @@ fn close_ticket(target: channel, ticket: dict, closer_label: string) {
   return "closed"
 }
 
+# 🎫 誤って開いたチケットを取り消します。即時削除せず cancelled-<id> として
+# 🎫 閲覧のみで対応済みカテゴリーへ移し、7日後に自動削除します
+# 🎫 （月隠れ相談には取り消しボタン自体が無く、close時の即時削除を維持します）
+fn cancel_ticket(target: channel, ticket: dict) {
+  bot_permission manage_channels, manage_roles
+  guild_only
+  let owner_id = dict_get(ticket, "owner_id", "")
+  dict_set(ticket, "state", "cancelled")
+  dict_set(ticket, "cancelled_at", now_text())
+  save_ticket(target.id, ticket)
+  mark_ticket_cooldown(owner_id, "")
+  set_ticket_overwrites(target, ticket, false)
+  rename_ticket_channel(target, ticket, "cancelled")
+  if guild_store.ticket_closed_category != "" {
+    let closed_category = find_channel(guild, guild_store.ticket_closed_category)
+    if closed_category exists {
+      edit_channel target category closed_category reason "cancelledチケットを対応済みカテゴリーへ移動"
+    }
+  }
+  send target {
+    content "<@{owner_id}> さん、このチケットは取り消されました。"
+    silent
+    embed {
+      title "🎫 チケットを取り消しました"
+      description "このチャンネルは閲覧のみになりました。7日後に自動で削除されます。相談が必要な場合は、受付パネルから新しいチケットを開いてください。"
+      color "#99AAB5"
+      timestamp now
+    }
+  }
+  return "cancelled"
+}
+
 # 🎫 closedチケットを再オープンします
 fn reopen_ticket(target: channel, ticket: dict) {
   bot_permission manage_channels, manage_roles
@@ -595,9 +680,7 @@ fn reopen_ticket(target: channel, ticket: dict) {
   dict_set(ticket, "last_activity_at", now_text())
   save_ticket(target.id, ticket)
   set_ticket_overwrites(target, ticket, true)
-  if target.name contains "closed-" {
-    rename_channel target replace(target.name, "closed-", "") reason "チケットを再オープンしました"
-  }
+  rename_ticket_channel(target, ticket, "open")
   if guild_store.ticket_category != "" {
     let category = find_channel(guild, guild_store.ticket_category)
     if category exists {
@@ -1409,8 +1492,8 @@ command_group ticket {
       reply ephemeral "チケットを閉じられませんでした。閉じられるのは、開いた本人と運営だけです。本人または運営に依頼してください。"
       stop
     }
-    if dict_get(ticket, "state", "open") == "closed" {
-      reply ephemeral "このチケットはすでに閉じられています。再オープンする場合は「再オープンする」ボタンか /ticket reopen を使ってください。"
+    if dict_get(ticket, "state", "open") != "open" {
+      reply ephemeral "このチケットはすでに閉じられているか、取り消されています。closedチケットを再オープンする場合は「再オープンする」ボタンか /ticket reopen を使ってください。"
       stop
     }
     let result = close_ticket(channel, ticket, author.mention)
@@ -1437,7 +1520,7 @@ command_group ticket {
       stop
     }
     if dict_get(ticket, "state", "open") != "closed" {
-      reply ephemeral "このチケットはすでに開いています。"
+      reply ephemeral "再オープンできるのはclosedチケットだけです（取り消されたチケットは再オープンできません）。"
       stop
     }
     reopen_ticket(channel, ticket)
@@ -1445,7 +1528,7 @@ command_group ticket {
   }
 
   command list {
-    description "開いているチケットとclosedチケットの一覧（運営用）"
+    description "開いているチケットとclosed・cancelledチケットの一覧（運営用）"
     guild_only
 
     if not is_staff() {
@@ -1455,7 +1538,7 @@ command_group ticket {
     let lines = []
     for channel_id, ticket in guild_store.ticket_channels {
       if dict_get(ticket, "kind", "") != "tsukigakure" {
-        append(lines, "{channel_link_by_id(channel_id)} / 状態: {dict_get(ticket, \"state\", \"open\")} / 開いた人: <@{dict_get(ticket, \"owner_id\", \"\")}> / 担当: {dict_get(ticket, \"assignee_name\", \"未担当\")} / 優先度: {dict_get(ticket, \"priority\", \"通常\")}")
+        append(lines, "{channel_link_by_id(channel_id)} / 状態: {dict_get(ticket, \"state\", \"open\")} / 番号: {dict_get(ticket, \"ticket_id\", \"未採番\")} / 開いた人: <@{dict_get(ticket, \"owner_id\", \"\")}> / 担当: {dict_get(ticket, \"assignee_name\", \"未担当\")} / 優先度: {dict_get(ticket, \"priority\", \"通常\")}")
       }
     }
     if count(lines) == 0 {
@@ -1522,8 +1605,9 @@ on button ticket_open_confirm {
     reply ephemeral "チケットを開けませんでした。前のチケットを閉じた直後のため、あと約{left}分待ってから開いてください。"
     stop
   }
-  let created = make_channel("ticket-{lower(author.name)}", "text", guild_store.ticket_category, "チケット（{author.display_name}）")
-  let ticket = {owner_id: author.id, owner_name: author.display_name, opened_at: now_text(), last_activity_at: now_text(), state: "open", priority: "通常"}
+  let ticket_id = allocate_ticket_id()
+  let created = make_channel(ticket_channel_name("open", ticket_id), "text", guild_store.ticket_category, "チケット（{author.display_name}）")
+  let ticket = {ticket_id: ticket_id, owner_id: author.id, owner_name: author.display_name, opened_at: now_text(), last_activity_at: now_text(), state: "open", priority: "通常"}
   save_ticket(created.id, ticket)
   set_ticket_overwrites(created, ticket, true)
   # 💡 専用ロール（未設定時は運営役職）へサイレントメンションします
@@ -1533,7 +1617,7 @@ on button ticket_open_confirm {
     allow_mentions roles
     embed {
       title "🎫 チケット受付"
-      description "相談内容を書いてください。操作は下のボタンが基本です。誤って開いた場合は、5分以内でまだ発言が無ければ「取り消す」で記録なしに消せます。"
+      description "相談内容を書いてください。操作は下のボタンが基本です。誤って開いた場合は、5分以内でまだ発言が無ければ「取り消す」で取り消せます（cancelledチャンネルとして7日間残ります）。"
       color "#57F287"
       timestamp now
     }
@@ -1560,8 +1644,8 @@ on button ticket_close_btn {
     reply ephemeral "閉じられるのは、開いた本人と運営だけです。"
     stop
   }
-  if dict_get(ticket, "state", "open") == "closed" {
-    reply ephemeral "このチケットはすでに閉じられています。"
+  if dict_get(ticket, "state", "open") != "open" {
+    reply ephemeral "このチケットはすでに閉じられているか、取り消されています。"
     stop
   }
   if dict_get(ticket, "kind", "") == "tsukigakure" {
@@ -1613,8 +1697,8 @@ on button ticket_close_confirm {
     reply ephemeral "閉じられるのは、開いた本人と運営だけです。"
     stop
   }
-  if dict_get(ticket, "state", "open") == "closed" {
-    reply ephemeral "このチケットはすでに閉じられています。"
+  if dict_get(ticket, "state", "open") != "open" {
+    reply ephemeral "このチケットはすでに閉じられているか、取り消されています。"
     stop
   }
   let result = close_ticket(channel, ticket, author.mention)
@@ -1640,7 +1724,7 @@ on button ticket_reopen {
     stop
   }
   if dict_get(ticket, "state", "open") != "closed" {
-    reply ephemeral "このチケットはすでに開いています。"
+    reply ephemeral "再オープンできるのはclosedチケットだけです（取り消されたチケットは再オープンできません）。"
     stop
   }
   reopen_ticket(channel, ticket)
@@ -1659,8 +1743,8 @@ on button ticket_assign {
     reply ephemeral "担当できるのは運営だけです。"
     stop
   }
-  if dict_get(ticket, "state", "open") == "closed" {
-    reply ephemeral "このチケットはすでに閉じられています。"
+  if dict_get(ticket, "state", "open") != "open" {
+    reply ephemeral "このチケットはすでに閉じられているか、取り消されています。"
     stop
   }
   dict_set(ticket, "assignee_id", author.id)
@@ -1689,6 +1773,10 @@ on button ticket_priority {
   }
   if not is_staff() {
     reply ephemeral "優先度を変えられるのは運営だけです。"
+    stop
+  }
+  if dict_get(ticket, "state", "open") != "open" {
+    reply ephemeral "このチケットはすでに閉じられているか、取り消されています。"
     stop
   }
   let current = dict_get(ticket, "priority", "通常")
@@ -1727,17 +1815,22 @@ on button ticket_priority {
 }
 
 # 💡 誤って開いたチケットの取り消しです（5分以内・発言なし・本人だけ）
+# 💡 即時削除せず cancelled-<id> として閲覧のみで残し、7日後に自動削除します
 on button ticket_cancel_create {
-  bot_permission manage_channels, read_message_history
+  bot_permission manage_channels, manage_roles, read_message_history
   guild_only
   let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
   let owner_id = dict_get(ticket, "owner_id", "")
-  if owner_id == "" {
-    reply ephemeral "このチャンネルはチケットではありません。"
+  if owner_id == "" or dict_get(ticket, "kind", "") == "tsukigakure" {
+    reply ephemeral "このチャンネルは取り消せるチケットではありません。"
     stop
   }
   if author.id != owner_id {
     reply ephemeral "取り消せるのは、開いた本人だけです。"
+    stop
+  }
+  if dict_get(ticket, "state", "open") != "open" {
+    reply ephemeral "このチケットはすでに閉じられているか、取り消されています。"
     stop
   }
   if minutes_between(dict_get(ticket, "opened_at", now_text()), now_text()) >= 5 {
@@ -1750,11 +1843,8 @@ on button ticket_cancel_create {
       stop
     }
   }
-  let tickets = guild_store.ticket_channels
-  dict_remove(tickets, channel.id)
-  guild_store.ticket_channels = tickets
-  reply ephemeral "チケットを取り消しました（記録は残しません）。"
-  delete_channel channel reason "誤って開いたチケットの取り消し"
+  cancel_ticket(channel, ticket)
+  reply ephemeral "チケットを取り消しました。cancelledチャンネルとして閲覧のみになり、7日後に自動で削除されます。"
 }
 
 # 📌 /tsukigakure 月隠れ制度（担当のみが扱う非公開相談）
@@ -4271,7 +4361,8 @@ schedule site_contact_poll {
         continue
       }
       try {
-        let created = make_channel("ticket-site-{item.number}", "text", guild_store.ticket_category, "サイト問い合わせ（{item.displayName}）")
+        let ticket_id = allocate_ticket_id()
+        let created = make_channel(ticket_channel_name("open", ticket_id), "text", guild_store.ticket_category, "サイト問い合わせ（{item.displayName}・受付番号 {item.number}）")
         let everyone = find_role(guild, guild.id)
         if everyone exists {
           set_channel_overwrite created everyone deny view_channel reason "サイト問い合わせチケットの非公開化"
@@ -4307,7 +4398,7 @@ schedule site_contact_poll {
           log warn "星燈: チケット書き戻しに失敗しました（status {writeback.status}、受付番号 {item.number}）"
         }
         let tickets = guild_store.ticket_channels
-        tickets[created.id] = {owner_id: item.discordId, owner_name: item.displayName, opened_at: now_text(), last_activity_at: now_text(), state: "open", priority: "通常", source: "site"}
+        tickets[created.id] = {ticket_id: ticket_id, owner_id: item.discordId, owner_name: item.displayName, opened_at: now_text(), last_activity_at: now_text(), state: "open", priority: "通常", source: "site"}
         guild_store.ticket_channels = tickets
         guild_store.site_contact_cursor = item.id
         let attempts = guild_store.site_contact_attempts
@@ -4353,7 +4444,7 @@ on message {
   guild_only
   if not message.author.bot and dict_has(guild_store.ticket_channels, channel.id) {
     let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
-    if dict_get(ticket, "state", "open") != "closed" {
+    if dict_get(ticket, "state", "open") == "open" {
       dict_set(ticket, "last_activity_at", now_text())
       dict_set(ticket, "warned_at", "")
       save_ticket(channel.id, ticket)
@@ -4362,7 +4453,9 @@ on message {
 }
 
 # 🎫 チケットの定期保守（1時間ごと）
-# 🎫 closedは7日後に削除、未担当は24時間で再通知、放置は警告のうえ自動close
+# 🎫 旧形式の名前を ticket-<id> / closed-<id> / cancelled-<id> へ改名し、
+# 🎫 closed・cancelledは7日後に削除、未担当は24時間で再通知、
+# 🎫 放置は警告のうえ自動closeします（月隠れ相談は改名・保持の対象外）
 schedule ticket_maintenance {
   every 1 hours
   bot_permission manage_channels, manage_roles, read_message_history, create_public_threads
@@ -4375,13 +4468,26 @@ schedule ticket_maintenance {
       log "チケット保守: 消えたチャンネルの記録を除去しました（{channel_id}）"
       continue
     }
-    if dict_get(ticket, "state", "open") == "closed" {
-      if dict_get(ticket, "closed_at", "") != "" and days_between(dict_get(ticket, "closed_at", ""), now_text()) >= 7 {
+    # 🎫 旧形式（ticket-<名前> / closed-ticket-<名前> 等）の既存チケットも
+    # 🎫 状態に合わせた新形式へ改名します（月隠れ相談は対象外）
+    if dict_get(ticket, "kind", "") != "tsukigakure" {
+      let desired_name = ticket_channel_name(dict_get(ticket, "state", "open"), ticket_id_of(channel_id, ticket))
+      if target.name != desired_name {
+        rename_ticket_channel(target, ticket, dict_get(ticket, "state", "open"))
+        log "チケット保守: チャンネル名を{desired_name}へ統一しました"
+      }
+    }
+    if dict_get(ticket, "state", "open") != "open" {
+      let finished_at = dict_get(ticket, "closed_at", "")
+      if dict_get(ticket, "state", "open") == "cancelled" {
+        finished_at = dict_get(ticket, "cancelled_at", finished_at)
+      }
+      if finished_at != "" and days_between(finished_at, now_text()) >= 7 {
         let tickets = guild_store.ticket_channels
         dict_remove(tickets, channel_id)
         guild_store.ticket_channels = tickets
-        delete_channel target reason "closedチケットの保持期間（7日）終了"
-        log "チケット保守: closedチケットを削除しました（{target.name}）"
+        delete_channel target reason "{dict_get(ticket, \"state\", \"closed\")}チケットの保持期間（7日）終了"
+        log "チケット保守: {dict_get(ticket, \"state\", \"closed\")}チケットを削除しました（{target.name}）"
       }
       continue
     }
