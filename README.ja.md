@@ -21,8 +21,8 @@ saba test .                  # 偽Discordでテスト（接続しません）
 
 | ファイル | Bot | 内容 |
 |---|---|---|
-| `seito.saba` | 星燈（general） | 汎用Bot。21コマンド（サブコマンド込み40件）＋schedule 4件 |
-| `kagenui.saba` | 影縫（backstage） | 管理・裏方Bot。11コマンド（サブコマンド込み22件）＋イベント自動化 |
+| `seito.saba` | 星燈（general） | 汎用Bot。12コマンド＋schedule |
+| `kagenui.saba` | 影縫（backstage） | 管理・裏方Bot。8コマンド＋イベント自動化 |
 | `tsuyu.saba` | 月結（tsuyu） | サイト連携通知Bot。通知先設定コマンド1件（サブコマンド3件）＋schedule 3件 |
 | `kotonoha.saba` | 言ノ葉（read_aloud_a） | 読み上げBot（A）。8コマンド（サブコマンド込み16件） |
 | `tsumugikoto.saba` | 紡言（read_aloud_b） | 読み上げBot（B）。言ノ葉と同一機能で、差分はbot名・表示名のみ |
@@ -54,7 +54,7 @@ saba test .                  # 偽Discordでテスト（接続しません）
 - **env許可リスト＋オーナー確認**: 非秘密の設定だけを bot 宣言の `env allow` に明示し、`env()`／`env_list()` で読みます。トークン・鍵らしい名前は許可しても読めません（シークレットは `bearer_env` 経由）。Botオーナーは `owner_env "NIGHTCALM_OWNER_IDS"` で指定し、星燈 `/owner` は `bot_owner_only` で本人だけが実行できます。未設定の間は誰も実行できません。
 - **退出の実効化（第18段階）**: 全5体が `guild_leave enabled` を宣言し、許可外・ブラックリスト対象ギルドへ入ったら `leave_guild` で理由を記録して実際に退出します。星燈 `/owner allow-remove`・`blacklist-add` で現在のサーバーが対象のときも、返信の後に退出します（他サーバーは次回 `guild_join` で退出します）。
 - **env override（第18段階）**: 許可・ブラックリストは `env override` 宣言により、環境変数の初期リストも `/owner` から削除印で無効化でき、再度追加で戻ります。変更は共有store側へ入り5体すべてへ効きます（環境変数そのものは書き換えません）。
-- **共有store＋共有履歴（第16・18段階）**: `shared` と書いた項目だけが共有SQLiteへ入ります。星燈・影縫でポイント・成績・メンバー ブラックリストを共有し、運営役職登録（`staff_roles`）は星燈・影縫・言ノ葉・紡言で共有します。ゲーム履歴は `history shared game_logs` で共有するため、影縫 `/game-logs`・`/game-stats` から星燈のゲーム履歴も見えます（`limit` は両Botでそろえています）。
+- **共有store＋共有履歴（第16・18段階）**: `shared` と書いた項目だけが共有SQLiteへ入ります。メンバー ブラックリストを共有し、運営役職登録（`staff_roles`）は星燈・影縫・言ノ葉・紡言で共有します。ゲーム履歴は廃止後も既存データとして残置します。
 - **現行版のコマンド名・型（第19段階）**: `/welcome disable` 等（welcome/goodbye/autorole/logs）、`/config reset`・`/guild-config reset`、`/transcribe stop`、role-panelの `title` オプションを現行版の名前へ戻しました。`/dictionary` はオプション順を現行版（target先行）へ戻し、speakerは `integer` 型、transcribe投稿先は `text_channel` 型です。`/ping` と `/owner status` には `bot.ping`／`bot.uptime` を表示します。
 - **store辞書型・セッション状態・send戻り値（第20段階）**: 商品・所持品・チケット一覧・ログ設定・スティッキー・VCロビー・読み上げ辞書を文字列詰めから辞書型へ置き換えました。ロールパネル・募集は `send`／`reply` の戻り値（メッセージID）でセッション状態を持ち複数保持でき、辞書にも残して再起動後に復元します。スティッキーはチャンネルごとに複数保持し、保持した旧メッセージIDを消して再投稿します。ブラックジャックは手札をセッションで保持し、手札と合計を表示します。
 - **招待追跡（第20段階）**: 星燈・影縫の参加・退出で `invite_join()`／`invite_leave()` を呼び、招待者を特定して記録します。`/invite stats`・`ranking` は `invite_stats_for()`／`invite_stats()` の参加・退出・現在数で集計し、影縫の `invite_join`／`invite_leave` ログも実際に送信します。
@@ -129,13 +129,13 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 
 ### 星燈（seito.saba）
 
-- 実装済み（近似含む）21コマンド全件: `/ping`（ping・稼働時間つき）、`/role-panel`（create/remove＋永続ボタン、複数パネル保持）、`/omikuji`（1日1回判定）、`/points`、`/lottery`、`/shop`（list/add/remove、辞書型）、`/buy`、`/ticket`（panel/close＋ボタンでチャンネル作成、会話要約つき記録）、`/tsukigakure`（panel/room/vc）、`/game`（9種をボタン＋途中状態＋共有履歴で実装。ブラックジャックは手札表示）、`/today`、`/random`、`/profile`、`/ranking`、`/ai`（同一マシンllamaへ `allow_local`＋`http_post`）、`/invite`（create/stats/ranking/recent/panel、招待追跡で実績集計）、`/recruit`（モーダル＋参加/辞退/締切・再開ボタン、複数募集保持）、`/recruit-panel`（送信権限のないチャンネル向けの募集パネル設置、近侍・月主のみ。ジャンル選択で対応ゲームチャンネルへ投稿）、`/recruit-route`（ジャンル→投稿先チャンネルの対応設定 set/list/remove、近侍・月主のみ）、`/staff-roles`（set/show/clear、他Botの運営判定にも共有）、`/owner`（全6サブコマンド。env override＋退出実効化）。
+- 実装済み（近似含む）12コマンド全件: `/ping`、`/role-panel`（create/remove＋永続ボタン）、`/omikuji`（1日1回判定）、`/ticket`（panel/close/reopen/list＋ボタン）、`/tsukigakure`（panel/room/vc）、`/ai`（同一マシンllama）、`/invite`（create/stats/ranking/recent/panel）、`/recruit`、`/recruit-panel`、`/recruit-route`（set/list/remove/rename/undo）、`/staff-roles`（set/show/clear）、`/owner`（全6サブコマンド）。ゲーム系（`/points`・`/lottery`・`/shop`・`/buy`・`/game`・`/today`・`/random`・`/profile`・`/ranking`）は2026-12-28に廃止し、既存データは残置します。
 - schedule 2件: heartbeat（60秒ごと、環境変数の接続先へ送信）とサイト問い合わせ取り込み（カーソル方式でチケット化）。どちらも `YANAGI_API_BASE_URL` 未設定時は無効でログ案内のみです。
 - ポイントは影縫と共有storeで共有し、メッセージ報酬は影縫が付与します（二重付与しません）。ブラックリスト対象は便益機能全般（ロールパネル・購入・ゲーム・抽選・招待発行・募集）を拒否し、チケット・月隠れ相談は申立て経路として残します。ゲーム獲得は1日100ptまで・プレイ間隔10秒で、招待リンク発行は宵守・月司以上のみ（1回だけ・24時間有効）です。運営役職・担当ロールはパネル・ショップで配布できません。
 
 ### 影縫（kagenui.saba）
 
-- 実装済み: 11コマンド全件。`/welcome`・`/goodbye`・`/autorole`・`/logs`（18種別、辞書型）・`/sticky`（複数チャンネル）・`/vc-auto`（複数ロビー）・`/game-config` はguild storeへ保存し、イベント側で実際に参照します。`/blacklist`、`/game-points`・`/game-logs`・`/game-stats`（共有履歴で星燈分も表示）。
+- 実装済み: 8コマンド全件。`/welcome`・`/goodbye`・`/autorole`・`/logs`・`/sticky`・`/vc-auto`・`/blacklist`・`/ops`。ゲーム系（`/game-config`・`/game-points`・`/game-logs`・`/game-stats`）と投稿時ポイント付与は2026-12-28に廃止し、既存データは残置します。
 - イベント自動化: 参加/退出通知、自動ロール付与、各種ログ（メッセージ編集/削除/一括削除、メンバー参加/退出、ロール変更、VC入退室・移動、スレッド作成、招待作成、招待経由の参加/退出）、スティッキー再投稿（既定5件・30秒間引き、`every_post`指定時は投稿のたびに最下部へ追随。占有を取って旧投稿と同文の残留重複をすべて消してから投稿し、削除失敗時は見送る。5分ごとの定期照合でも重複を最新1件だけ残して掃除）、VC自動作成（ユーザー名/採番方式、空VC削除）、投稿ポイント付与（共有storeへ入り星燈の残高へ反映）。削除ログは本文の抜粋に加え、添付（名前・形式・大きさ・解像度・長さ）と埋め込み・スタンプ・返信元等の内訳を出し、画像・動画・音声は上限内（1件8MB・合計16MB・最大4件）なら投稿時に一時保存（記録は3日で失効）して削除時にログへ再添付します。一時保存先は `SABA_AUDIO_DIR` 配下の `delete-log-cache/` で、古いファイルは運用側で定期削除してください。編集ログは本文編集・添付削除・埋め込み削除や内容変更を記録し、リンク投稿へDiscordが後から付ける埋め込み自動展開だけでは出しません。全ログ報種でメンバー・チャンネル・対象・実行者・理由・本文等をラベルで切り分け、ユーザーとチャンネルは表示名・ユーザー名（チャンネル名）とメンションを併記して、メンションが解決されなくても名前が分かる形にします（名前が取れない場合は退会済み等の可能性を明記）。削除・編集ログの本文は引用ブロック、補足は空行と見出しで分け、メンション先は件数ではなく名前で出します。埋め込みURLは単独行で出して補足までリンク化されないようにします。
 - 許可ギルド判定（env override）とブラックリスト実効（自動ロール除外＋星燈側の拒否）、許可外ギルドからの退出に対応済みです。
 

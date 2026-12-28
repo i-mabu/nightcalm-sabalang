@@ -93,7 +93,7 @@ store member {
 }
 
 # 💡 ゲーム履歴は共有履歴で星燈と共有します（limitは星燈とそろえます）。
-# 💡 /game-logs・/game-statsで星燈のゲーム履歴も見えます
+# 💡 ゲーム系コマンドは2026-12-28に廃止しました。履歴・ポイント等の既存データは残置します
 store global {
   heartbeat_count: number default 0
   heartbeat_failures: number default 0
@@ -1641,8 +1641,8 @@ on member_update {
   }
 }
 
-# 📨 投稿時のポイント付与とスティッキー再投稿
-# 💡 ポイントは共有storeへ入り、星燈の残高・ランキング・購入へそのまま反映されます
+# 📨 投稿時のスティッキー再投稿
+# 💡 ポイント付与は2026-12-28に廃止しました（既存データはstoreに残置）
 # 💡 スティッキーは既定で5件・30秒間引き、every_post指定（min_count 1・
 # 💡 min_interval 0）の固定だけ投稿のたびに最下部へ追随します
 on message {
@@ -1651,24 +1651,6 @@ on message {
   # 🔐 チケット・月隠れ等の部屋では削除ログ用の一時保存も行いません
   if not log_excluded_channel(channel) {
     cache_delete_media(message)
-  }
-  if not message.author.bot and not member_store.blacklisted {
-    let now_epoch = timestamp()
-    if today() != member_store.daily_date {
-      member_store.daily_date = today()
-      member_store.daily_points = 0
-    }
-    if now_epoch - member_store.last_points_at >= guild_store.game_cooldown_seconds {
-      let grant = guild_store.game_points_per_message
-      if member_store.daily_points + grant > guild_store.game_daily_limit {
-        grant = guild_store.game_daily_limit - member_store.daily_points
-      }
-      if grant > 0 {
-        member_store.points += grant
-        member_store.daily_points += grant
-        member_store.last_points_at = now_epoch
-      }
-    }
   }
   if dict_has(guild_store.sticky_messages, channel.id) and not message.author.bot {
     # 💡 件数の加算と保存は待ちを挟まず行い、占有中の状態を上書きしません
@@ -2553,89 +2535,6 @@ command_group sticky {
   }
 }
 
-# ⚙️ ゲームルール設定（指定された項目だけ更新します）
-command game-config {
-  description "ポイントの獲得と抽選のルールを設定します"
-  guild_only
-  option points_per_message: number {
-    description "メッセージ1回で獲得するポイント（pt）"
-    min 1
-    max 10
-  }
-  option cooldown_seconds: number {
-    description "ポイント獲得のクールダウン（秒）"
-    min 10
-    max 86400
-  }
-  option daily_limit: number {
-    description "1日に獲得できるポイントの上限（pt）"
-    min 1
-    max 500
-  }
-  option lottery_cost: number {
-    description "抽選に必要なポイント（pt）"
-    min 1
-    max 10000
-  }
-  option lottery_prize: number {
-    description "当選時に追加で獲得するポイント（pt）"
-    min 0
-    max 10000
-  }
-  option lottery_chance: number {
-    description "当選確率（%）"
-    min 0
-    max 50
-  }
-  if rank_denied(4) {
-    stop
-  }
-  # 💡 抽選の期待値がプラスになる設定は保存しません（更新後の値で判定します）
-  let next_cost = guild_store.game_lottery_cost
-  let next_prize = guild_store.game_lottery_prize
-  let next_chance = guild_store.game_lottery_chance
-  if lottery_cost exists {
-    next_cost = lottery_cost
-  }
-  if lottery_prize exists {
-    next_prize = lottery_prize
-  }
-  if lottery_chance exists {
-    next_chance = lottery_chance
-  }
-  if next_prize * next_chance > 100 * next_cost {
-    reply ephemeral "ゲーム設定を保存できませんでした。抽選の期待値がプラスになる設定です（費用{next_cost}pt・当選時の追加報酬{next_prize}pt・当選確率{next_chance}%）。賞金か確率を下げるか、費用を上げてください。"
-    stop
-  }
-  if points_per_message exists {
-    guild_store.game_points_per_message = points_per_message
-  }
-  if cooldown_seconds exists {
-    guild_store.game_cooldown_seconds = cooldown_seconds
-  }
-  if daily_limit exists {
-    guild_store.game_daily_limit = daily_limit
-  }
-  if lottery_cost exists {
-    guild_store.game_lottery_cost = lottery_cost
-  }
-  if lottery_prize exists {
-    guild_store.game_lottery_prize = lottery_prize
-  }
-  if lottery_chance exists {
-    guild_store.game_lottery_chance = lottery_chance
-  }
-  reply ephemeral {
-    embed {
-      title "⚙️ ゲーム設定"
-      description "ゲーム設定を保存しました。メッセージ1回: {guild_store.game_points_per_message}pt / クールダウン: {guild_store.game_cooldown_seconds}秒 / 1日の上限: {guild_store.game_daily_limit}pt / 抽選: {guild_store.game_lottery_cost}pt（当選確率: {guild_store.game_lottery_chance}%、当選時の追加報酬: {guild_store.game_lottery_prize}pt）。"
-      color "#57F287"
-      footer "影縫 | 夜凪"
-      timestamp now
-    }
-  }
-}
-
 # 🎙️ 一時VC自動生成設定（ロビーは辞書で複数保持します）
 command_group vc-auto {
   description "ロビーへの参加で専用VCを作成する機能を設定します"
@@ -2745,144 +2644,6 @@ command_group vc-auto {
           footer "影縫 | 夜凪"
           timestamp now
         }
-      }
-    }
-  }
-}
-
-# 🎮 ゲームポイント変更（共有storeのため星燈の残高へそのまま反映されます）
-command game-points {
-  description "メンバーのゲームポイントを変更します"
-  guild_only
-  option user: member {
-    description "対象メンバー"
-    required
-  }
-  option amount: number {
-    description "変更するポイント（pt、マイナスも指定できます）"
-    required
-    min -1000
-    max 1000
-  }
-  option reason: string {
-    description "変更する理由"
-    required
-    max_length 200
-  }
-  if rank_denied(3) {
-    stop
-  }
-  if user.id == author.id and staff_rank() < 4 {
-    reply ephemeral "変更できませんでした。自分自身へのポイント変更は近侍・月主だけができます。"
-    stop
-  }
-  let target = member_store_for(user)
-  let before = target.points
-  target.points += amount
-  if target.points < 0 {
-    target.points = 0
-  }
-  let applied = target.points - before
-  append_record("game_logs", user, {game: "system", delta: applied, reason: reason})
-  reply ephemeral "{user.mention} のゲームポイントを {applied}pt 変更しました（合計 {target.points}pt、理由: {reason}）"
-}
-
-# 🎮 ゲーム履歴（共有履歴のため星燈のゲーム履歴も含みます）
-command game-logs {
-  description "ゲームポイントの変更履歴を確認します"
-  guild_only
-  option user: member {
-    description "調査対象のメンバー（省略時は全員）"
-  }
-  option game: string {
-    description "絞り込むゲーム（省略時はすべて）"
-    choices {
-      choice "🎲 サイコロ" "dice"
-      choice "🪙 コイントス" "coin"
-      choice "✊ じゃんけん" "rps"
-      choice "🎯 HIGH & LOW" "highlow"
-      choice "🎰 スロット" "slots"
-      choice "🃏 ブラックジャック" "blackjack"
-      choice "🎯 ルーレット" "roulette"
-      choice "❓ クイズ" "quiz"
-      choice "🔢 数字当て" "numberguess"
-      choice "⚙️ システム" "system"
-    }
-  }
-  if rank_denied(1) {
-    stop
-  }
-  let game_filter = ""
-  if game exists {
-    game_filter = game
-  }
-  let lines = []
-  if user exists {
-    for entry in recent_records("game_logs", 100, user) {
-      if count(lines) < 20 and (game_filter == "" or entry.game == game_filter) {
-        append(lines, "{entry.game}: {entry.delta}pt（{dict_get(entry, \"reason\", \"\")}）")
-      }
-    }
-  } else {
-    for entry in recent_records("game_logs", 100) {
-      if count(lines) < 20 and (game_filter == "" or entry.game == game_filter) {
-        append(lines, "{entry.game}: {entry.delta}pt（{dict_get(entry, \"reason\", \"\")}）")
-      }
-    }
-  }
-  if count(lines) == 0 {
-    reply ephemeral {
-      embed {
-        title "🎮 ゲーム履歴"
-        description "ゲーム履歴はありません（星燈と共有する履歴です）"
-        color "#5865F2"
-        footer "影縫 | 夜凪"
-        timestamp now
-      }
-    }
-  } else {
-    reply ephemeral {
-      embed {
-        title "🎮 ゲーム履歴"
-        description clip("ゲーム履歴（直近100件から該当{count(lines)}件まで）\n" + join(lines, "\n"), 3500)
-        color "#5865F2"
-        footer "影縫 | 夜凪"
-        timestamp now
-      }
-    }
-  }
-}
-
-# 🎮 ミニゲーム統計（ポイントは共有store、履歴は星燈と共有）
-command game-stats {
-  description "ミニゲームの統計を表示します"
-  guild_only
-  if rank_denied(1) {
-    stop
-  }
-  let lines = []
-  for row in top_members("points", 10) {
-    append(lines, "{row.rank}位 {row.name}: {row.value}pt")
-  }
-  let total_records = count_records("game_logs")
-  if count(lines) == 0 {
-    reply ephemeral {
-      embed {
-        title "🎮 ゲーム統計"
-        description "ゲーム統計: 履歴 {total_records} 件。まだポイント保有者がいません"
-        color "#5865F2"
-        footer "影縫 | 夜凪"
-        timestamp now
-      }
-    }
-  } else {
-    reply ephemeral {
-      embed {
-        title "🎮 ゲーム統計"
-        description clip("ゲーム統計: 履歴 {total_records} 件\n{join(lines, \"\\n\")}", 3500)
-        color "#5865F2"
-        footer "影縫 | 夜凪"
-        timestamp now
       }
     }
   }

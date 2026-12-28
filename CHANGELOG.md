@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- ゲーム系コマンドを廃止した。星燈の `/points`・`/lottery`・`/shop`・
+  `/buy`・`/game`（ボタン含む）・`/today`・`/random`・`/profile`・
+  `/ranking` と、影縫の `/game-config`・`/game-points`・`/game-logs`・
+  `/game-stats`、投稿時のポイント付与を止めた。`/omikuji` は残す。
+  ポイント・成績・所持品・商品・ゲーム履歴などの既存データは削除せず
+  store・履歴に残置する。コマンド同期は星燈21件→12件、影縫12件→8件。
+  回帰検査 `scripts/test_removed_game_commands.py` をCIへ追加した。
+
 - 開発環境鯖で実Botをテストしても本番のサイト連携と競合しないように
   した。星燈のサイト問い合わせ取り込みは、env
   `NIGHTCALM_SITE_CONTACT_GUILD_IDS` で指定したサーバー（本番）だけで
