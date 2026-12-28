@@ -29,14 +29,14 @@ def main() -> None:
     }
     assert not (seito & removed_seito), seito & removed_seito
     assert "omikuji" in seito
-    assert len(seito) == 12, sorted(seito)
+    assert len(seito) == 10, sorted(seito)
 
     kagenui = commands("kagenui.saba")
     removed_kagenui = {
         "game-config", "game-points", "game-logs", "game-stats",
     }
     assert not (kagenui & removed_kagenui), kagenui & removed_kagenui
-    assert len(kagenui) == 8, sorted(kagenui)
+    assert len(kagenui) == 6, sorted(kagenui)
 
     seito_text = (ROOT / "seito.saba").read_text(encoding="utf-8")
     kagenui_text = (ROOT / "kagenui.saba").read_text(encoding="utf-8")

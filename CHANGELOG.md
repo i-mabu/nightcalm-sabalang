@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+- コマンドを統合した。影縫の `/welcome`・`/goodbye` は `/ops` 配下へ移し、
+  送信先は `/ops welcome-channel`・`/ops goodbye-channel`、無効化は
+  `/ops welcome-disable`・`/ops goodbye-disable`（いずれも近侍・月主のみ、
+  文面変更は従来どおり夜司以上）とした。星燈の募集系は `/recruit create`
+  （旧 `/recruit`）・`/recruit panel`（旧 `/recruit-panel`）・
+  `/recruit route set/list/remove/rename/undo`（旧 `/recruit-route`）へ
+  まとめた。言ノ葉・紡言の読み上げ設定は `/config user`（旧 `/config`）と
+  `/config guild`（旧 `/guild-config`）へまとめ、権限は現行維持とした。
+  コマンド同期は星燈12件→10件、影縫8件→6件、言ノ葉・紡言各8件→7件、
+  合計37件→31件。回帰検査 `scripts/test_merged_commands.py` をCIへ追加した。
+
 - ゲーム系コマンドを廃止した。星燈の `/points`・`/lottery`・`/shop`・
   `/buy`・`/game`（ボタン含む）・`/today`・`/random`・`/profile`・
   `/ranking` と、影縫の `/game-config`・`/game-points`・`/game-logs`・

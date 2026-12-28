@@ -33,10 +33,10 @@ write values into code).
 
 | File | Bot | Contents |
 |---|---|---|
-| `seito.saba` | Seito (general) | General-purpose bot. 20 commands (36 with subcommands) + 2 schedules |
-| `kagenui.saba` | Kagenui (backstage) | Admin/backstage bot. 11 commands (20 with subcommands) + event automation |
+| `seito.saba` | Seito (general) | General-purpose bot. 10 commands + 2 schedules |
+| `kagenui.saba` | Kagenui (backstage) | Admin/backstage bot. 6 commands + event automation |
 | `tsuyu.saba` | Tsuyu | Site-integration notification bot. 1 command group (3 subcommands) + 3 schedules |
-| `kotonoha.saba` | Kotonoha (read_aloud_a) | Read-aloud bot (A). 8 commands (16 with subcommands) |
+| `kotonoha.saba` | Kotonoha (read_aloud_a) | Read-aloud bot (A). 7 commands |
 | `tsumugikoto.saba` | Tsumugikoto (read_aloud_b) | Read-aloud bot (B). Same features as Kotonoha; only the bot/display names differ |
 | `*.test.json` | Each bot | Expected strings for `saba test` |
 | `MISSING_FEATURES.md` | — | Resolved items, remaining gaps, out-of-scope items and reasons (Japanese) |
@@ -58,14 +58,14 @@ target.
   (Seito/Kagenui/Kotonoha/Tsumugikoto), staff-role registrations (Seito, Kagenui,
   Kotonoha, Tsumugikoto) — and game history is shared, so Kagenui's
   `/game-logs` and `/game-stats` also show Seito's games
-- **Seito**: all 12 commands implemented (approximations included):
+- **Seito**: all 10 commands implemented (approximations included):
   `/ping`, `/role-panel`, `/omikuji`, `/ticket` (with conversation-summary records),
   `/tsukigakure`, `/ai` (local LLM via
-  `allow_local`), `/invite` (with invite tracking), `/recruit`, `/recruit-panel` (recruitment panel for channels where members cannot send messages; genre selection routes posts to the configured game channel), `/recruit-route` (set/list/remove genre-to-channel routing, admin staff only),
+  `allow_local`), `/invite` (with invite tracking), `/recruit` (create/panel/route: recruitment creation, panel for channels where members cannot send messages, and genre-to-channel routing),
   `/staff-roles`, `/owner`; plus heartbeat and site-inquiry intake
   schedules (both disabled with a log note when
   `YANAGI_API_BASE_URL` is unset)
-- **Kagenui**: all 8 commands — welcome/goodbye/autorole/logs,
+- **Kagenui**: all 6 commands — autorole/logs,
   sticky messages, VC auto-creation, blacklist, ops — plus event
   automation (join/leave notices, auto-roles, audit-style logs,
   sticky reposting, empty-VC cleanup).
@@ -83,7 +83,7 @@ target.
 - **Tsuyu**: `/notify` sets the notification channel per guild;
   site polling and heartbeat schedules
   (1-minute interval). The endpoint host is configured; no live connection has been made
-- **Kotonoha / Tsumugikoto**: 8 commands each — join/leave, `/say`
+- **Kotonoha / Tsumugikoto**: 7 commands each — join/leave, `/say`
   with dictionary substitution, per-guild/per-user config,
   `/dictionary`, `/speakers` (fetched live when `SABA_TTS_URL` is
   set), and `/transcribe` (announced recording → transcription →
