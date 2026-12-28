@@ -87,6 +87,7 @@ saba run --shared-store /var/lib/sabalang/nightcalm-shared.db kagenui.saba
 | `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | 月結 | サイト通知の投稿先チャンネルID。サーバー別設定（`/notify channel`）が無いサーバーだけこの値を使います |
 | `NIGHTCALM_SITE_CONTACT_GUILD_IDS` | 星燈 | サイト問い合わせ取り込みの対象サーバーID（カンマ・空白区切り）。指定外のサーバーでは取り込み・書き戻しをしません。未指定時は取り込み無効です |
 | `NIGHTCALM_AI_MODEL` | 星燈 | `/ai` のモデル名（省略時は `local-model`） |
+| `NIGHTCALM_OMIKUJI_CHANNEL_IDS` | 星燈 | `/omikuji` を引けるチャンネルID（カンマ・空白区切り）。許可外では専用チャンネルへの案内を本人だけに返します。未指定時はどこでも引けません |
 | `YANAGI_INTEGRATION_SECRET` | 星燈・月結 | サイトAPI認証シークレット（`bearer_env` 経由。コードからは読めません） |
 | `YANAGI_HEARTBEAT_SECRET` | 全5体 | heartbeat認証シークレット（同上） |
 | `SABA_SHARED_STORE_PATH` | 全5体 | 共有storeのSQLiteパス（`--shared-store` でも指定可） |
@@ -129,7 +130,7 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 
 ### 星燈（seito.saba）
 
-- 実装済み（近似含む）10コマンド全件: `/ping`、`/role-panel`（create/remove＋永続ボタン）、`/omikuji`（1日1回判定）、`/ticket`（panel/close/reopen/list＋ボタン）、`/tsukigakure`（panel/room/vc）、`/ai`（同一マシンllama）、`/invite`（create/stats/ranking/recent/panel）、`/recruit`（create/panel/route set・list・remove・rename・undo）、`/staff-roles`（set/show/clear）、`/owner`（全6サブコマンド）。ゲーム系（`/points`・`/lottery`・`/shop`・`/buy`・`/game`・`/today`・`/random`・`/profile`・`/ranking`）は2026-12-28に廃止し、既存データは残置します。
+- 実装済み（近似含む）10コマンド全件: `/ping`、`/role-panel`（create/remove＋永続ボタン）、`/omikuji`（1日1回判定・専用チャンネルのみ、`NIGHTCALM_OMIKUJI_CHANNEL_IDS` で指定）、`/ticket`（panel/close/reopen/list＋ボタン）、`/tsukigakure`（panel/room/vc）、`/ai`（同一マシンllama）、`/invite`（create/stats/ranking/recent/panel）、`/recruit`（create/panel/route set・list・remove・rename・undo）、`/staff-roles`（set/show/clear）、`/owner`（全6サブコマンド）。ゲーム系（`/points`・`/lottery`・`/shop`・`/buy`・`/game`・`/today`・`/random`・`/profile`・`/ranking`）は2026-12-28に廃止し、既存データは残置します。
 - schedule 2件: heartbeat（60秒ごと、環境変数の接続先へ送信）とサイト問い合わせ取り込み（カーソル方式でチケット化）。どちらも `YANAGI_API_BASE_URL` 未設定時は無効でログ案内のみです。
 - ポイントは影縫と共有storeで共有し、メッセージ報酬は影縫が付与します（二重付与しません）。ブラックリスト対象は便益機能全般（ロールパネル・購入・ゲーム・抽選・招待発行・募集）を拒否し、チケット・月隠れ相談は申立て経路として残します。ゲーム獲得は1日100ptまで・プレイ間隔10秒で、招待リンク発行は宵守・月司以上のみ（1回だけ・24時間有効）です。運営役職・担当ロールはパネル・ショップで配布できません。
 

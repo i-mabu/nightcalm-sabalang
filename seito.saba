@@ -29,7 +29,7 @@ bot "星燈" {
   # 💡 非秘密の設定だけを許可リストで読みます。シークレットはbearer_env経由で渡し、
   # 💡 ここへは書きません。サイトAPIのホストはhttp allowと合わせて実ホストへ差し替えます
   env {
-    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_AI_MODEL", "NIGHTCALM_SITE_CONTACT_GUILD_IDS"
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_AI_MODEL", "NIGHTCALM_SITE_CONTACT_GUILD_IDS", "NIGHTCALM_OMIKUJI_CHANNEL_IDS"
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
   }
   http {
@@ -1131,10 +1131,35 @@ on button role_panel_5 {
   toggle_panel_role(5)
 }
 
-# 📌 /omikuji 1日1回おみくじ
+# 🎴 おみくじ専用チャンネル以外なら案内して止めます
+# 💡 許可チャンネルはenv NIGHTCALM_OMIKUJI_CHANNEL_IDS（カンマ区切り）で
+# 💡 設定します。本番では夜凪のおみくじチャンネル、開発環境ではテスト用
+# 💡 チャンネルを入れます。未設定の間はどこでも引けません（設定漏れで
+# 💡 全チャンネルへ広がらないようにするため）
+fn omikuji_channel_denied() {
+  let allowed_ids = env_list("NIGHTCALM_OMIKUJI_CHANNEL_IDS")
+  if count(allowed_ids) == 0 {
+    reply ephemeral "おみくじチャンネルが未設定のため、このコマンドは使えません。運営へお知らせください。"
+    return true
+  }
+  if allowed_ids contains channel.id {
+    return false
+  }
+  let mentions = []
+  for allowed_id in allowed_ids {
+    append(mentions, "<#{allowed_id}>")
+  }
+  reply ephemeral "おみくじは {join(mentions, \" \")} で引いてください。"
+  return true
+}
+
+# 📌 /omikuji 1日1回おみくじ（専用チャンネルのみ）
 command omikuji {
-  description "1日1回おみくじを引きます"
+  description "1日1回おみくじを引きます（専用チャンネルのみ）"
   guild_only
+  if omikuji_channel_denied() {
+    stop
+  }
   if member_store.omikuji_date == today() {
     reply ephemeral {
       embed {
