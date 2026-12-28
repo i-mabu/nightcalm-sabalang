@@ -76,7 +76,7 @@ def main() -> None:
         text = embed.get("description", "")
         assert embed.get("title") == "🗑️ メッセージ削除", embed
         assert re.fullmatch(
-            r"影縫 \| 夜凪 ・ \d{2}月\d{2}日 \d{2}:\d{2}",
+            r"影縫 \| 夜凪 ・ \d{2}月\d{2}日",
             embed.get("footer", "")), embed
         assert not embed.get("fields"), (
             f"種別フィールドが残っています: {embed}")
