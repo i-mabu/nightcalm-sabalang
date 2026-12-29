@@ -65,6 +65,9 @@ extension kagenui_log_mask {
     if att.spoiler {
       line = "{line}、スポイラー"
     }
+    if att.id != "" {
+      line = "{line}、添付ID {att.id}"
+    }
     line = "{line}）"
     if att.description != "" {
       let note = truncate_text(mask_secrets(att.description), 120)
@@ -90,6 +93,63 @@ extension kagenui_log_mask {
       append(lines, "・…ほか{rest}件")
     }
     return join(lines, "\n")
+  }
+
+  # 💡 再添付できなかった場合の代替記録です。元の添付URLは署名付きで
+  # 💡 期限がありますが、添付IDと合わせて後から追える形にします
+  fn attachment_url_summary(msg: message) {
+    let lines = []
+    let shown = 0
+    for att in msg.attachments {
+      if shown < 5 and att.url != "" {
+        shown += 1
+        let name = truncate_text(mask_secrets(att.filename), 80)
+        append(lines, "・{name}（添付ID {att.id}）")
+        append(lines, mask_url(att.url))
+      }
+    }
+    if count(lines) == 0 {
+      return ""
+    }
+    let joined = join(lines, "\n")
+    return "**元の添付URL**（署名付き・期限あり）\n{joined}"
+  }
+
+  # 💡 投稿時に投稿者だけを永続化します（本文は保存しません）。
+  # 💡 実行系のメッセージキャッシュは再起動で消えるため、再起動前の
+  # 💡 投稿が削除されても投稿者が分かる形にします
+  fn record_delete_author(msg: message) {
+    if msg.id == "" or msg.author.id == "" {
+      return
+    }
+    let authors = guild_store.delete_log_authors
+    if count(authors) >= 1000 and not dict_has(authors, msg.id) {
+      let old_keys = []
+      for key, value in authors {
+        if count(old_keys) < 200 {
+          append(old_keys, key)
+        }
+      }
+      for key in old_keys {
+        dict_remove(authors, key)
+      }
+    }
+    authors[msg.id] = {author_id: msg.author.id, display_name: msg.author.display_name, name: msg.author.name, created_at: msg.created_at, cached_at: timestamp()}
+    guild_store.delete_log_authors = authors
+  }
+
+  # 💡 記録した投稿者を取り出して消します（3日を超えた記録は使いません）
+  fn take_delete_author(msg: message) {
+    let authors = guild_store.delete_log_authors
+    let entry = dict_get(authors, msg.id, {})
+    if dict_has(authors, msg.id) {
+      dict_remove(authors, msg.id)
+      guild_store.delete_log_authors = authors
+    }
+    if timestamp() - dict_get(entry, "cached_at", 0) > 259200 {
+      return {}
+    }
+    return entry
   }
 
   # 💡 URLに秘匿らしいクエリがあれば、クエリ部分を伏せて表示します
@@ -538,10 +598,31 @@ extension kagenui_log_mask {
         log warn "一時保存したメディアを取り出せませんでした: {error.message}"
       }
     }
-    return reattach_files(msg)
+    # 💡 一時保存が無い場合（再起動前の投稿等）は、元の添付をそのまま
+    # 💡 送らず、削除直後に取得を試みてローカルファイル化します。
+    # 💡 元の添付オブジェクトを直接attachすると実行系がローカルパスと
+    # 💡 誤認して送信に失敗するためです。取得できなければ空を返し、
+    # 💡 呼び出し側が元の添付URLを代替記録として残します
+    let files = []
+    let index = 0
+    for att in reattach_files(msg) {
+      index += 1
+      let ext = att.extension
+      if ext == "" {
+        ext = "bin"
+      }
+      let path = "delete-log-cache/{msg.id}-retry-{index}.{ext}"
+      try {
+        download_attachment(att, path, {max_size: 8388608, overwrite: true})
+        append(files, local_file(path, {filename: att.filename, description: att.description, spoiler: att.spoiler}))
+      } catch error {
+        log warn "削除直後の添付取得に失敗しました: {error.message}"
+      }
+    }
+    return files
   }
 
-  fn send_delete_log(text: string, files: list) {
+  fn send_delete_log(text: string, files: list, fallback: string) {
     bot_permission attach_files
     let target_id = resolved_log_target_id(log_channel_id("message_delete"))
     if target_id != "" {
@@ -560,7 +641,27 @@ extension kagenui_log_mask {
             }
           } catch error {
             log warn "削除ログの添付再送に失敗しました: {error.message}"
-            send_log_to(target_id, "{text}\n（添付の再送に失敗したため、情報のみ記録します）", "message_delete")
+            # 💡 代替案: まず情報と元の添付URLを記録し、次に1件ずつ
+            # 💡 再送を試みます（1件の失敗で全部を失わない形です）
+            let note = "{text}\n（添付の再送に失敗したため、情報のみ記録します。続けて1件ずつ再送を試みます）"
+            if fallback != "" {
+              note = "{note}\n{fallback}"
+            }
+            send_log_to(target_id, note, "message_delete")
+            let i = 0
+            while i < count(files) {
+              let single = []
+              append(single, files[i])
+              try {
+                send target {
+                  content "再添付（{i + 1}件目）"
+                  attach single
+                }
+              } catch retry_error {
+                log warn "削除ログの添付を1件ずつ再送しても失敗しました: {retry_error.message}"
+              }
+              i += 1
+            }
           }
         } else {
           send_log_to(target_id, text, "message_delete")

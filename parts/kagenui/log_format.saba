@@ -39,7 +39,7 @@ extension kagenui_log_format {
       shown = name
     }
     if shown == "" {
-      shown = "名前不明のユーザー（退会済み等の可能性）"
+      shown = "名前不明のユーザー"
     }
     let parts = []
     if name != "" and name != shown {

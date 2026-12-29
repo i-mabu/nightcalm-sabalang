@@ -132,6 +132,7 @@ extension kagenui_events {
     # 🔐 チケット・月隠れ等の部屋では削除ログ用の一時保存も行いません
     if not log_excluded_channel(channel) {
       cache_delete_media(message)
+      record_delete_author(message)
     }
     if dict_has(guild_store.sticky_messages, channel.id) and not message.author.bot {
       # 💡 件数の加算と保存は待ちを挟まず行い、占有中の状態を上書きしません
@@ -153,6 +154,7 @@ extension kagenui_events {
     if log_excluded_channel(channel) {
       stop
     }
+    record_delete_author(after)
     let content_changed = before.content != after.content
     let attachment_changed = before.attachment_count != after.attachment_count
     let embed_changed = after.embed_count < before.embed_count or (after.embed_count == before.embed_count and embed_summary(before) != embed_summary(after))
@@ -218,6 +220,11 @@ extension kagenui_events {
         dict_remove(cache, message.id)
         guild_store.delete_log_cache = cache
       }
+      let authors = guild_store.delete_log_authors
+      if dict_has(authors, message.id) {
+        dict_remove(authors, message.id)
+        guild_store.delete_log_authors = authors
+      }
       stop
     }
     let excerpt = ""
@@ -232,8 +239,27 @@ extension kagenui_events {
         place = "{place}（スレッド）"
       }
     }
+    # 💡 投稿者が取れていない削除（再起動前の投稿等）は、投稿時に
+    # 💡 永続化した記録から補います。それでも不明なら理由を正しく
+    # 💡 書き、監査ログで追えるようメッセージIDを残します
+    let recorded = take_delete_author(message)
+    let author_shown = member_label(message.author)
+    let author_known = message.author.id != ""
+    if not author_known and dict_get(recorded, "author_id", "") != "" {
+      author_shown = user_label(dict_get(recorded, "display_name", ""), dict_get(recorded, "name", ""), dict_get(recorded, "author_id", ""))
+      author_known = true
+    }
+    if not author_known {
+      author_shown = "不明（Botの再起動前など、記録が無い投稿です）"
+    }
     let posted = jst_text(message.created_at)
-    let lines = ["**投稿者** {member_label(message.author)}", "**チャンネル** {place}"]
+    if posted == "" {
+      posted = jst_text(dict_get(recorded, "created_at", ""))
+    }
+    let lines = ["**投稿者** {author_shown}", "**チャンネル** {place}"]
+    if not author_known and message.id != "" {
+      append(lines, "**メッセージID** {message.id}")
+    }
     if posted != "" {
       append(lines, "**投稿時刻** {posted}（日本時間）")
     }
@@ -255,8 +281,14 @@ extension kagenui_events {
       append(supplement, extra)
     }
     let files = cached_delete_files(message)
+    let fallback = attachment_url_summary(message)
     if count(files) > 0 {
       append(supplement, "**再添付** ↓ メディア{count(files)}件")
+    } else {
+      if message.attachment_count > 0 and fallback != "" {
+        append(supplement, "**再添付** できませんでした（取得に失敗）")
+        append(supplement, fallback)
+      }
     }
     if count(supplement) > 0 {
       append(lines, "")
@@ -266,7 +298,7 @@ extension kagenui_events {
       }
     }
     if not suppress_delete_log {
-      send_delete_log(join(lines, "\n"), files)
+      send_delete_log(join(lines, "\n"), files, fallback)
     }
     # 💡 ログ送信の間に再投稿が進んでいたら、古いIDでは再投稿しません
     let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
