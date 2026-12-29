@@ -87,6 +87,8 @@ store guild {
   # 🎍 事前確認用（開発環境だけ。0=未投稿 1=カウントダウン投稿済み 2=最終形へ編集済み）
   newyear_preview_stage: number default 0
   newyear_preview_message_id: string default ""
+  # 🎍 開設直後演出の事前確認用（0=未投稿 1=あと4分 2=あと3分 3=あと2分 4=あと1分 5=最終形済み）
+  newyear_preview_opening_stage: number default 0
 }
 
 # 💡 Bot全体: heartbeatの記録だけです。許可・ブラックリストはenv overrideで
@@ -1071,6 +1073,15 @@ on button role_panel_5 {
 # 🎍 年越しの月と夜桜AA（コードブロック内で崩れない等幅想定）
 fn newyear_aa() {
   return join(["        _..._", "      .:::::::.        *  .  *", "     :::::::::::    .     *", "     :::::::::::       *", "      `:::::::'   *       .", "        `'``'`", "   *        .        *        .", "        /\\", "       /  \\      🌸", "      / /\\ \\   🌸    🌸", "     / /  \\ \\     🌸", "    /_/    \\_\\  🌸", "       |  |", "       |  |", "    ___|  |___"], "\n")
+}
+
+# 🎍 年越し演出で少しずつ現れる月と夜桜AA（途中経過）
+fn newyear_moon_aa() {
+  return join(["        _..._", "      .:::::::.        *  .  *", "     :::::::::::    .     *", "     :::::::::::       *", "      `:::::::'   *       .", "        `'``'`"], "\n")
+}
+
+fn newyear_partial_aa() {
+  return join(["        _..._", "      .:::::::.        *  .  *", "     :::::::::::    .     *", "     :::::::::::       *", "      `:::::::'   *       .", "        `'``'`", "   *        .        *        .", "        /\\", "       /  \\      🌸", "      / /\\ \\   🌸    🌸"], "\n")
 }
 
 # 🎍 カウントダウン数字のAA（0〜10、5行の等幅想定）
@@ -3848,19 +3859,54 @@ schedule ticket_maintenance {
 }
 
 # 🎍 年越しカウントダウン投稿（対象サーバー・投稿先はenvで指定）
-fn newyear_countdown_heading(preview: boolean, text: string) {
-  if preview {
-    return "🎍 【事前確認】年越しまで、{text}"
+# 💡 夜凪は開設したばかりのため、「異常」ではなく式神たちが
+# 💡 新しい年へ向けて準備している期待感のある演出にします
+fn newyear_scene_title(preview: boolean, value: number, unit: string) {
+  let heading = "🎍 もうすぐ新しい年です（あと{value}{unit}）"
+  if unit == "分" and value >= 4 {
+    heading = "✨ 式神たちが何か準備しているようです…"
   }
-  return "🎍 年越しまで、{text}"
+  if unit == "分" and value == 3 {
+    heading = "🌙 月明かりが見えてきました（あと3分）"
+  }
+  if unit == "分" and value == 2 {
+    heading = "🌸 夜桜も咲きはじめました（あと2分）"
+  }
+  if preview {
+    return "【事前確認】{heading}"
+  }
+  return heading
+}
+
+fn newyear_scene_body(value: number, unit: string) {
+  if unit == "分" and value >= 4 {
+    return "```\n{newyear_countdown_aa(value)}\n```\n開いたばかりの夜凪で、式神たちがそわそわしています。\n新しい年へ向けて、何か用意しているみたいです。\n心配はいりません。少しだけお付き合いください。\n年越しまで、あと{value}分です。"
+  }
+  if unit == "分" and value == 3 {
+    return "```\n        _..._\n      .:::::::.\n     :::::::::::\n```\nほら、月が顔を出してきました。"
+  }
+  if unit == "分" and value == 2 {
+    return "```\n{newyear_moon_aa()}\n```\n月明かりの下で、夜桜も少しずつ咲きはじめています。"
+  }
+  return "```\n{newyear_partial_aa()}\n```\n準備が整ってきました。あと少しです。"
+}
+
+fn newyear_scene_color(value: number, unit: string) {
+  if unit == "分" and value == 2 {
+    return "#7B68C8"
+  }
+  if unit == "分" and value >= 3 {
+    return "#5865F2"
+  }
+  return "#9B7EBD"
 }
 
 fn newyear_post_countdown(target: channel, preview: boolean, minutes: number) {
   let sent = send target {
     embed {
-      title newyear_countdown_heading(preview, "あと{minutes}分")
-      description "```\n{newyear_countdown_aa(minutes)}\n```\nまもなく新しい年がはじまります。"
-      color "#5865F2"
+      title newyear_scene_title(preview, minutes, "分")
+      description newyear_scene_body(minutes, "分")
+      color newyear_scene_color(minutes, "分")
       footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
@@ -3870,8 +3916,9 @@ fn newyear_post_countdown(target: channel, preview: boolean, minutes: number) {
 # 🎍 カウントダウン表示を編集（消えていたら新規投稿へ倒します）
 fn newyear_edit_countdown(target: channel, message_id: string, preview: boolean, value: number, unit: string) {
   bot_permission read_message_history
-  let heading = newyear_countdown_heading(preview, "あと{value}{unit}")
-  let body = "```\n{newyear_countdown_aa(value)}\n```\nまもなく新しい年がはじまります。"
+  let heading = newyear_scene_title(preview, value, unit)
+  let body = newyear_scene_body(value, unit)
+  let scene_color = newyear_scene_color(value, unit)
   if message_id != "" {
     try {
       let existing = fetch_message(target, message_id)
@@ -3880,7 +3927,7 @@ fn newyear_edit_countdown(target: channel, message_id: string, preview: boolean,
           embed {
             title heading
             description body
-            color "#5865F2"
+            color scene_color
             footer "星燈 | 夜凪 • {now_jst_text()}"
           }
         }
@@ -3894,7 +3941,7 @@ fn newyear_edit_countdown(target: channel, message_id: string, preview: boolean,
     embed {
       title heading
       description body
-      color "#5865F2"
+      color scene_color
       footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
@@ -3906,9 +3953,9 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
   bot_permission read_message_history
   let heading = "🎍 あけましておめでとうございます"
   if preview {
-    heading = "🎍 【事前確認】あけましておめでとうございます"
+    heading = "【事前確認】🎍 あけましておめでとうございます"
   }
-  let body = "```\n{newyear_aa()}\n```\n月明かりと夜桜のもと、新しい年がはじまりました。\n本年も夜凪をよろしくお願いいたします。"
+  let body = "```\n{newyear_aa()}\n```\n開設して間もない夜凪で、みなさんと一緒に年を越せて嬉しいです。\n月明かりと夜桜のもと、新しい年がはじまりました。\n今年も夜凪を、どうぞよろしくお願いいたします。"
   if message_id != "" {
     try {
       let existing = fetch_message(target, message_id)
@@ -3917,7 +3964,7 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
           embed {
             title heading
             description body
-            color "#FEE75C"
+            color "#1B2A4A"
             footer "星燈 | 夜凪 • {now_jst_text()}"
           }
         }
@@ -3931,7 +3978,7 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
     embed {
       title heading
       description body
-      color "#FEE75C"
+      color "#1B2A4A"
       footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
@@ -3965,8 +4012,12 @@ reminder newyear_tick(remaining: number, preview: boolean, channel_id: string) {
     stop
   }
   if is_preview {
+    if guild_store.newyear_preview_opening_stage >= 5 {
+      stop
+    }
     guild_store.newyear_preview_message_id = newyear_post_final(target, guild_store.newyear_preview_message_id, true)
     guild_store.newyear_preview_stage = 3
+    guild_store.newyear_preview_opening_stage = 5
     log "星燈: 年越し事前確認を最終形へ編集しました（{guild_store.newyear_preview_message_id}）"
   } else {
     if guild_store.newyear_finalized {
@@ -3980,7 +4031,7 @@ reminder newyear_tick(remaining: number, preview: boolean, channel_id: string) {
 
 # 🎍 年越しカウントダウン（23時50分に投稿し1分ごと、23時59分50秒から10秒ごと）
 # 🔐 対象サーバーと投稿先はenvで指定し、未設定の間は何もしません。
-# 🔐 事前確認はenvの確認用サーバー・チャンネルで、あと2分から同じ間隔で1回だけ行います
+# 🔐 事前確認はenvの確認用サーバー・チャンネルで、あと4分から全シーンを1回だけ行います
 schedule newyear_countdown {
   every 1 minutes
   bot_permission read_message_history
@@ -3993,9 +4044,10 @@ schedule newyear_countdown {
     if preview_target exists == false {
       stop
     }
-    if guild_store.newyear_preview_stage == 0 {
-      guild_store.newyear_preview_message_id = newyear_post_countdown(preview_target, true, 2)
+    if guild_store.newyear_preview_opening_stage == 0 {
+      guild_store.newyear_preview_message_id = newyear_post_countdown(preview_target, true, 4)
       guild_store.newyear_preview_stage = 1
+      guild_store.newyear_preview_opening_stage = 1
       let sample = send preview_target {
         embed {
           title "🎍 【事前確認】年越し限定おみくじ"
@@ -4004,13 +4056,26 @@ schedule newyear_countdown {
           footer "星燈 | 夜凪 • {now_jst_text()}"
         }
       }
-      log "星燈: 年越し事前確認を投稿しました（カウントダウン {guild_store.newyear_preview_message_id}、おみくじ {sample.id}）"
+      log "星燈: 年越し事前確認を投稿しました（あと4分 {guild_store.newyear_preview_message_id}、おみくじ {sample.id}）"
     } else {
-      if guild_store.newyear_preview_stage == 1 {
-        guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 1, "分")
-        guild_store.newyear_preview_stage = 2
-        log "星燈: 年越し事前確認をあと1分へ編集しました（{guild_store.newyear_preview_message_id}）"
-        remind newyear_tick(10, true, preview_channel_id) after 50 seconds
+      if guild_store.newyear_preview_opening_stage == 1 {
+        guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 3, "分")
+        guild_store.newyear_preview_opening_stage = 2
+        log "星燈: 年越し事前確認をあと3分へ編集しました（{guild_store.newyear_preview_message_id}）"
+      } else {
+        if guild_store.newyear_preview_opening_stage == 2 {
+          guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 2, "分")
+          guild_store.newyear_preview_opening_stage = 3
+          log "星燈: 年越し事前確認をあと2分へ編集しました（{guild_store.newyear_preview_message_id}）"
+        } else {
+          if guild_store.newyear_preview_opening_stage == 3 {
+            guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 1, "分")
+            guild_store.newyear_preview_stage = 2
+            guild_store.newyear_preview_opening_stage = 4
+            log "星燈: 年越し事前確認をあと1分へ編集しました（{guild_store.newyear_preview_message_id}）"
+            remind newyear_tick(10, true, preview_channel_id) after 50 seconds
+          }
+        }
       }
     }
     stop
