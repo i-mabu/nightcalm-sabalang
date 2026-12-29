@@ -4,8 +4,9 @@
 
 - 一時VCの削除猶予を追加した。env
   `NIGHTCALM_VC_DELETE_GRACE_GUILD_IDS` で指定したサーバーだけ、
-  空になっても `NIGHTCALM_VC_DELETE_GRACE_SECONDS`（既定600秒）
-  残してから削除する。再入室で猶予は取り消され、猶予開始時には
+  空になっても `NIGHTCALM_VC_DELETE_GRACE_SECONDS`（既定3日、
+  上限7日）残し、問題行動が発覚しなければ自動削除する。
+  再入室で猶予は取り消され、猶予開始時には
   参加者と滞在時間のスナップショットをVCログへ残す。対象外の
   サーバーは従来どおり即時削除する。通報対応用に
   `/vc-auto hold`・`/vc-auto release`（夜司以上）で保全・解除も
