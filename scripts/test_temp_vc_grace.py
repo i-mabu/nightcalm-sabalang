@@ -42,13 +42,13 @@ def build(environ: dict[str, str]):
     created = [channel for channel in guild.channels
                if channel.id not in before_ids]
     assert len(created) == 1, f"一時VCが1件作られていません: {created}"
-    return fake, guild, member, created[0]
+    return fake, guild, member, created[0], operator
 
 
 # 💡 猶予有効サーバー: 残る・再入室で取消・経過後に消える
 def check_grace() -> None:
     """💡 空になっても残り、再入室で猶予が延び、経過後に消える。"""
-    fake, guild, member, temp = build({
+    fake, guild, member, temp, operator = build({
         "NIGHTCALM_VC_DELETE_GRACE_GUILD_IDS": GRACE_GUILD_ID,
         "NIGHTCALM_VC_DELETE_GRACE_SECONDS": "600",
     })
@@ -68,7 +68,20 @@ def check_grace() -> None:
         fake.set_clock(fake.clock + timedelta(seconds=540))
         fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
         assert not temp.deleted, "再入室で猶予が取り消されていません"
-        # 💡 数え直しから猶予を過ぎたら定期掃除で消える
+        # 💡 保全（hold）中は猶予を過ぎても消えない（通報対応用）
+        fake.run_command(
+            "vc-auto hold", {"target": temp},
+            member=operator, guild=guild)
+        fake.set_clock(fake.clock + timedelta(seconds=1200))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, "保全中の一時VCが消えています"
+        # 💡 保全解除で猶予を数え直し、経過後に定期掃除で消える
+        fake.run_command(
+            "vc-auto release", {"target": temp},
+            member=operator, guild=guild)
+        fake.set_clock(fake.clock + timedelta(seconds=540))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, "保全解除直後の一時VCが消えています"
         fake.set_clock(fake.clock + timedelta(seconds=120))
         fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
         assert temp.deleted, "猶予経過後の一時VCが消えていません"
@@ -80,7 +93,7 @@ def check_grace() -> None:
 # 💡 猶予無効サーバー: 従来どおり即時削除
 def check_no_grace() -> None:
     """💡 対象サーバー以外では空になったらすぐ消える。"""
-    fake, guild, member, temp = build({})
+    fake, guild, member, temp, operator = build({})
     try:
         fake.dispatch_voice_state(
             member, before_channel=temp, after_channel=None, guild=guild)
