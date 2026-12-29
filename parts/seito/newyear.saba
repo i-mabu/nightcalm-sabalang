@@ -1,0 +1,402 @@
+# 📌 seito の分割ファイル: 年越しカウントダウンと足跡集計
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension seito_newyear {
+  # 🎍 年越しカウントダウン投稿（対象サーバー・投稿先はenvで指定）
+  # 💡 夜凪は開設したばかりのため、「異常」ではなく式神たちが
+  # 💡 新しい年へ向けて準備している期待感のある演出にします
+  fn newyear_scene_title(preview: boolean, value: number, unit: string) {
+    let heading = "🎍 もうすぐ新しい年です（あと{value}{unit}）"
+    if unit == "分" and value >= 4 {
+      heading = "✨ 式神たちが何か準備しているようです…"
+    }
+    if unit == "分" and value == 3 {
+      heading = "🌙 月明かりが見えてきました（あと3分）"
+    }
+    if unit == "分" and value == 2 {
+      heading = "🌸 夜桜も咲きはじめました（あと2分）"
+    }
+    if preview {
+      return "【事前確認】{heading}"
+    }
+    return heading
+  }
+
+  fn newyear_scene_body(value: number, unit: string) {
+    if unit == "分" and value >= 4 {
+      return "```\n{newyear_countdown_aa(value)}\n```\n開いたばかりの夜凪で、式神たちがそわそわしています。\n新しい年へ向けて、何か用意しているみたいです。\n心配はいりません。少しだけお付き合いください。\n年越しまで、あと{value}分です。"
+    }
+    if unit == "分" and value == 3 {
+      return "```\n        _..._\n      .:::::::.\n     :::::::::::\n```\nほら、月が顔を出してきました。"
+    }
+    if unit == "分" and value == 2 {
+      return "```\n{newyear_moon_aa()}\n```\n月明かりの下で、夜桜も少しずつ咲きはじめています。"
+    }
+    return "```\n{newyear_partial_aa()}\n```\n準備が整ってきました。あと少しです。"
+  }
+
+  fn newyear_scene_color(value: number, unit: string) {
+    if unit == "分" and value == 2 {
+      return "#7B68C8"
+    }
+    if unit == "分" and value >= 3 {
+      return "#5865F2"
+    }
+    return "#9B7EBD"
+  }
+
+  fn newyear_post_countdown(target: channel, preview: boolean, minutes: number) {
+    let sent = send target {
+      embed {
+        title newyear_scene_title(preview, minutes, "分")
+        description newyear_scene_body(minutes, "分")
+        color newyear_scene_color(minutes, "分")
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+    }
+    return sent.id
+  }
+
+  # 🎍 カウントダウン表示を編集（消えていたら新規投稿へ倒します）
+  fn newyear_edit_countdown(target: channel, message_id: string, preview: boolean, value: number, unit: string) {
+    bot_permission read_message_history
+    let heading = newyear_scene_title(preview, value, unit)
+    let body = newyear_scene_body(value, unit)
+    let scene_color = newyear_scene_color(value, unit)
+    if message_id != "" {
+      try {
+        let existing = fetch_message(target, message_id)
+        if existing exists {
+          edit_message existing {
+            embed {
+              title heading
+              description body
+              color scene_color
+              footer "星燈 | 夜凪 • {now_jst_text()}"
+            }
+          }
+          return message_id
+        }
+      } catch error {
+        log warn "星燈: 年越しカウントダウンの編集に失敗したため新規投稿します: {error.message}"
+      }
+    }
+    let sent = send target {
+      embed {
+        title heading
+        description body
+        color scene_color
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+    }
+    return sent.id
+  }
+
+  # 🎍 年越しの最終形へ編集（消えていたら新規投稿へ倒します）
+  fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
+    bot_permission read_message_history
+    let heading = "🎍 あけましておめでとうございます"
+    if preview {
+      heading = "【事前確認】🎍 あけましておめでとうございます"
+    }
+    let footprints_channel_id = env("NIGHTCALM_NEWYEAR_FOOTPRINTS_CHANNEL_ID")
+    let footprints_note = "0時30分ごろに「年越しの足跡」として記録します。"
+    if footprints_channel_id != "" and preview == false {
+      footprints_note = "0時30分ごろに <#{footprints_channel_id}> へ「年越しの足跡」として記録します。"
+    }
+    let body = "```\n{newyear_aa()}\n```\n開設して間もない夜凪で、みなさんと一緒に年を越せて嬉しいです。\n月明かりと夜桜のもと、新しい年がはじまりました。\n今年も夜凪を、どうぞよろしくお願いいたします。\n\n👣 一緒に年を越した印に、この投稿へ 🎍 リアクションをどうぞ。\n{footprints_note}"
+    if message_id != "" {
+      try {
+        let existing = fetch_message(target, message_id)
+        if existing exists {
+          edit_message existing {
+            embed {
+              title heading
+              description body
+              color "#1B2A4A"
+              footer "星燈 | 夜凪 • {now_jst_text()}"
+            }
+          }
+          try {
+            add_reaction existing "🎍"
+          } catch error {
+            log warn "星燈: 年越しの足跡用リアクションを付けられませんでした: {error.message}"
+          }
+          return message_id
+        }
+      } catch error {
+        log warn "星燈: 年越しメッセージの編集に失敗したため新規投稿します: {error.message}"
+      }
+    }
+    let sent = send target {
+      embed {
+        title heading
+        description body
+        color "#1B2A4A"
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+    }
+    try {
+      add_reaction sent "🎍"
+    } catch error {
+      log warn "星燈: 年越しの足跡用リアクションを付けられませんでした: {error.message}"
+    }
+    return sent.id
+  }
+
+  # 👣 年越しの足跡（最終形への🎍リアクションを集計して記録します）
+  # 💡 記録先チャンネル指定があればそこへ投稿し、無ければ最終形へ追記します
+  # 💡 Bot自身のリアクションは除きます。成功したらtrueを返します
+  fn newyear_collect_footprints(target: channel, message_id: string, preview: boolean, record_target: channel, record_channel_id: string) {
+    bot_permission read_message_history
+    if message_id == "" {
+      log warn "星燈: 年越しの足跡の集計先メッセージが記録されていません"
+      return false
+    }
+    try {
+      let existing = fetch_message(target, message_id)
+      if existing exists == false {
+        log warn "星燈: 年越しの最終形メッセージが見つからないため足跡を集計できません"
+        return false
+      }
+      let users = reaction_users(existing, "🎍", 100)
+      let names = []
+      for user in users {
+        if user.bot == false {
+          let shown = user.display_name
+          if shown == "" {
+            shown = user.name
+          }
+          if shown != "" and not (names contains shown) {
+            append(names, shown)
+          }
+        }
+      }
+      let names_text = "（🎍 リアクションはまだありませんでした）"
+      if count(names) > 0 {
+        names_text = join(names, " ・ ")
+        if count(users) >= 100 {
+          names_text = "{names_text} ほか"
+        }
+      }
+      if record_channel_id != "" {
+        let record_heading = "👣 年越しの足跡"
+        if preview {
+          record_heading = "【事前確認】👣 年越しの足跡"
+        }
+        send record_target {
+          embed {
+            title record_heading
+            description "開設して間もない夜凪で、一緒に年を越した人たちの記録です。"
+            color "#1B2A4A"
+            field "👣 一緒に年を越した人たち" truncate_text(names_text, 1000)
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+        }
+        log "星燈: 年越しの足跡を記録しました（{count(names)}人、記録先 {record_channel_id}）"
+        return true
+      }
+      let heading = "🎍 あけましておめでとうございます"
+      if preview {
+        heading = "【事前確認】🎍 あけましておめでとうございます"
+      }
+      let body = "```\n{newyear_aa()}\n```\n開設して間もない夜凪で、みなさんと一緒に年を越せて嬉しいです。\n月明かりと夜桜のもと、新しい年がはじまりました。\n今年も夜凪を、どうぞよろしくお願いいたします。"
+      edit_message existing {
+        embed {
+          title heading
+          description body
+          color "#1B2A4A"
+          field "👣 一緒に年を越した人たち" truncate_text(names_text, 1000)
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+      log "星燈: 年越しの足跡を記録しました（{count(names)}人）"
+      return true
+    } catch error {
+      log warn "星燈: 年越しの足跡の集計に失敗しました: {error.message}"
+      return false
+    }
+  }
+
+  # 🎍 23時59分50秒からの10秒刻み更新（リマインダーの秒指定で刻みます）
+  reminder newyear_tick(remaining: number, preview: boolean, channel_id: string) {
+    bot_permission read_message_history
+    # 💡 dry-runのダミー引数でも落ちないよう、数値と真偽へ寄せ直します
+    let remaining_value = 0
+    try {
+      remaining_value = parse_number("{remaining}")
+    } catch error {
+      remaining_value = 0
+    }
+    let is_preview = "{preview}" == "true"
+    let target = find_channel(guild, channel_id)
+    if target exists == false {
+      stop
+    }
+    if remaining_value > 0 {
+      if is_preview {
+        guild_store.newyear_preview_message_id = newyear_edit_countdown(target, guild_store.newyear_preview_message_id, true, remaining_value, "秒")
+        log "星燈: 年越し事前確認をあと{remaining_value}秒へ編集しました（{guild_store.newyear_preview_message_id}）"
+      } else {
+        guild_store.newyear_message_id = newyear_edit_countdown(target, guild_store.newyear_message_id, false, remaining_value, "秒")
+        log "星燈: 年越しカウントダウンをあと{remaining_value}秒へ編集しました（{guild_store.newyear_message_id}）"
+      }
+      remind newyear_tick(0, is_preview, channel_id) after remaining_value seconds
+      stop
+    }
+    if is_preview {
+      if guild_store.newyear_preview_opening_stage >= 5 {
+        stop
+      }
+      guild_store.newyear_preview_message_id = newyear_post_final(target, guild_store.newyear_preview_message_id, true)
+      guild_store.newyear_preview_stage = 3
+      guild_store.newyear_preview_opening_stage = 5
+      log "星燈: 年越し事前確認を最終形へ編集しました（{guild_store.newyear_preview_message_id}）"
+    } else {
+      if guild_store.newyear_finalized {
+        stop
+      }
+      guild_store.newyear_message_id = newyear_post_final(target, guild_store.newyear_message_id, false)
+      guild_store.newyear_finalized = true
+      log "星燈: 年越しの最終形を投稿しました（{guild_store.newyear_message_id}）"
+    }
+  }
+
+  # 🎍 年越しカウントダウン（23時50分に投稿し1分ごと、23時59分50秒から10秒ごと）
+  # 🔐 対象サーバーと投稿先はenvで指定し、未設定の間は何もしません。
+  # 🔐 事前確認はenvの確認用サーバー・チャンネルで、あと4分から全シーンを1回だけ行います
+  # 🔐 事前確認envへ本番対象を誤って入れても、本番側を優先します
+  schedule newyear_countdown {
+    every 1 minutes
+    bot_permission read_message_history
+    if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id and not (env_list("NIGHTCALM_NEWYEAR_GUILD_IDS") contains guild.id) {
+      let preview_channel_id = env("NIGHTCALM_NEWYEAR_PREVIEW_CHANNEL_ID")
+      if preview_channel_id == "" {
+        stop
+      }
+      let preview_target = find_channel(guild, preview_channel_id)
+      if preview_target exists == false {
+        stop
+      }
+      if guild_store.newyear_preview_opening_stage == 5 {
+        # 👣 事前確認でも最終形の翌分に足跡集計まで通します
+        if newyear_collect_footprints(preview_target, guild_store.newyear_preview_message_id, true, preview_target, preview_channel_id) {
+          guild_store.newyear_preview_opening_stage = 6
+        }
+      } else {
+        if guild_store.newyear_preview_opening_stage == 0 {
+          guild_store.newyear_preview_message_id = newyear_post_countdown(preview_target, true, 4)
+          guild_store.newyear_preview_stage = 1
+          guild_store.newyear_preview_opening_stage = 1
+          let sample = send preview_target {
+            embed {
+              title "【事前確認】🌅 初日の出おみくじ（元日限定）"
+              description omikuji_description("🌅 初日の出", false)
+              color "#E67E22"
+              field "運勢" "🌅 初日の出" inline
+              field "願い事" "夜明けとともに、叶う兆し" inline
+              field "待ち人" "朝の光と一緒にやってくる" inline
+              field "失せ物" "明るい場所で見つかる" inline
+              footer "星燈 | 夜凪 • {now_jst_text()}"
+            }
+          }
+          log "星燈: 年越し事前確認を投稿しました（あと4分 {guild_store.newyear_preview_message_id}、おみくじ {sample.id}）"
+        } else {
+          if guild_store.newyear_preview_opening_stage == 1 {
+            guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 3, "分")
+            guild_store.newyear_preview_opening_stage = 2
+            log "星燈: 年越し事前確認をあと3分へ編集しました（{guild_store.newyear_preview_message_id}）"
+          } else {
+            if guild_store.newyear_preview_opening_stage == 2 {
+              guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 2, "分")
+              guild_store.newyear_preview_opening_stage = 3
+              log "星燈: 年越し事前確認をあと2分へ編集しました（{guild_store.newyear_preview_message_id}）"
+            } else {
+              if guild_store.newyear_preview_opening_stage == 3 {
+                guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 1, "分")
+                guild_store.newyear_preview_stage = 2
+                guild_store.newyear_preview_opening_stage = 4
+                log "星燈: 年越し事前確認をあと1分へ編集しました（{guild_store.newyear_preview_message_id}）"
+                remind newyear_tick(10, true, preview_channel_id) after 50 seconds
+              }
+            }
+          }
+        }
+      }
+      stop
+    }
+    if not (env_list("NIGHTCALM_NEWYEAR_GUILD_IDS") contains guild.id) {
+      stop
+    }
+    if not guild_join_allowed() {
+      stop
+    }
+    let channel_id = env("NIGHTCALM_NEWYEAR_CHANNEL_ID")
+    if channel_id == "" {
+      stop
+    }
+    let current = now("Asia/Tokyo")
+    let is_countdown = current.month == 12 and current.day == 31 and current.hour == 23 and current.minute >= 50
+    # 🎍 最終形は0時0分〜29分（0時台前半に止まっていても復旧後に投稿します）
+    let is_final = current.month == 1 and current.day == 1 and current.hour == 0 and current.minute < 30
+    # 👣 足跡集計は元日0時30分から（失敗・停止時は2時59分まで再試行します）
+    let is_footprints = current.month == 1 and current.day == 1 and ((current.hour == 0 and current.minute >= 30) or current.hour == 1 or current.hour == 2)
+    if not is_countdown and not is_final and not is_footprints {
+      stop
+    }
+    let target = find_channel(guild, channel_id)
+    if target exists == false {
+      log warn "星燈: 年越し投稿先チャンネルが見つかりません"
+      stop
+    }
+    if is_countdown {
+      let minutes = 60 - current.minute
+      if guild_store.newyear_year != current.year + 1 {
+        guild_store.newyear_message_id = newyear_post_countdown(target, false, minutes)
+        guild_store.newyear_year = current.year + 1
+        guild_store.newyear_finalized = false
+        log "星燈: 年越しカウントダウンを投稿しました（あと{minutes}分、{guild_store.newyear_message_id}）"
+      } else {
+        guild_store.newyear_message_id = newyear_edit_countdown(target, guild_store.newyear_message_id, false, minutes, "分")
+        log "星燈: 年越しカウントダウンをあと{minutes}分へ編集しました（{guild_store.newyear_message_id}）"
+      }
+      if current.minute == 59 {
+        let remaining = 60 - current.second
+        if remaining > 10 {
+          let delay = remaining - 10
+          remind newyear_tick(10, false, channel_id) after delay seconds
+        } else {
+          remind newyear_tick(remaining, false, channel_id) after 1 seconds
+        }
+      }
+      stop
+    }
+    if is_footprints {
+      if guild_store.newyear_year != current.year or guild_store.newyear_finalized == false {
+        stop
+      }
+      if guild_store.newyear_footprints_year == current.year {
+        stop
+      }
+      let footprints_channel_id = env("NIGHTCALM_NEWYEAR_FOOTPRINTS_CHANNEL_ID")
+      let record_target = target
+      if footprints_channel_id != "" {
+        record_target = find_channel(guild, footprints_channel_id)
+        if record_target exists == false {
+          log warn "星燈: 年越しの足跡の記録先チャンネルが見つかりません"
+          stop
+        }
+      }
+      if newyear_collect_footprints(target, guild_store.newyear_message_id, false, record_target, footprints_channel_id) {
+        guild_store.newyear_footprints_year = current.year
+      }
+      stop
+    }
+    if guild_store.newyear_year == current.year and guild_store.newyear_finalized {
+      stop
+    }
+    guild_store.newyear_message_id = newyear_post_final(target, guild_store.newyear_message_id, false)
+    guild_store.newyear_year = current.year
+    guild_store.newyear_finalized = true
+    log "星燈: 年越しの最終形を投稿しました（{guild_store.newyear_message_id}）"
+  }
+}

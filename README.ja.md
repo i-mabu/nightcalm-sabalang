@@ -26,10 +26,12 @@ saba test .                  # 偽Discordでテスト（接続しません）
 | `tsuyu.saba` | 月結（tsuyu） | サイト連携通知Bot。通知先設定コマンド1件（サブコマンド3件）＋schedule 3件 |
 | `kotonoha.saba` | 言ノ葉（read_aloud_a） | 読み上げBot（A）。7コマンド |
 | `tsumugikoto.saba` | 紡言（read_aloud_b） | 読み上げBot（B）。言ノ葉と同一機能で、差分はbot名・表示名のみ |
+| `parts/seito/*.saba` | 星燈 | `seito.saba` から import する機能別ファイル（common / member_role / omikuji / ticket / tsukigakure / ai_invite / recruit / staff_owner / schedules / newyear） |
+| `parts/kagenui/*.saba` | 影縫 | `kagenui.saba` から import する機能別ファイル（common / log_format / log_mask / sticky / events / temp_vc / commands / schedules / ops） |
 | `*.test.json` | 各Bot | `saba test` 用の期待文字列 |
 | `MISSING_FEATURES.md` | — | 解消済み・残件・対象外と理由 |
 
-言ノ葉・紡言の共通部分は、import先ファイルが単体で検査・テスト対象になる懸念を避けるため、各ファイルへ複製しています。
+星燈・影縫は入口ファイルに bot 宣言・store・import だけを置き、残りは `parts/` 配下の `extension` ファイルへ機能ごとに分けています。宣言順は分割前と同じで、import 先は入口経由で検査され、単体ではテスト対象になりません。言ノ葉・紡言の共通部分は各ファイルへ複製しています。
 
 ## v0.20.1〜v0.21.0への追随（実接続監査修正・額縁生成）
 

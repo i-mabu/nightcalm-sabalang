@@ -13,10 +13,12 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+from bot_source import read_bot_source
+
 
 def commands(name: str) -> set[str]:
     """💡 トップレベルコマンド名を集める。"""
-    text = (ROOT / name).read_text(encoding="utf-8")
+    text = read_bot_source(name)
     return set(re.findall(r"^command(?:_group)? ([\w-]+) \{", text, re.M))
 
 
@@ -38,8 +40,8 @@ def main() -> None:
     assert not (kagenui & removed_kagenui), kagenui & removed_kagenui
     assert len(kagenui) == 6, sorted(kagenui)
 
-    seito_text = (ROOT / "seito.saba").read_text(encoding="utf-8")
-    kagenui_text = (ROOT / "kagenui.saba").read_text(encoding="utf-8")
+    seito_text = read_bot_source("seito.saba")
+    kagenui_text = read_bot_source("kagenui.saba")
     # 💡 既存データは削除せず残置する
     for field in ("points:", "plays:", "wins:", "owned_items:",
                   "shop_items:", "history shared game_logs"):

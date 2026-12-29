@@ -1,0 +1,281 @@
+# 📌 seito の分割ファイル: heartbeat・サイト問い合わせ・定期保守
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension seito_schedules {
+  # 💓 heartbeat（60秒ごと。接続先は環境変数、シークレットはbearer_envで渡します）
+  # 💡 YANAGI_API_BASE_URL未設定時は送信せず、無効である旨をログで案内します。
+  # 💡 実ホストはbot宣言のhttp allowにも合わせて差し替えてください
+  schedule heartbeat {
+    every 1 minutes
+    global
+    let site_base = env("YANAGI_API_BASE_URL")
+    if site_base == "" {
+      if not global_store.heartbeat_warned {
+        global_store.heartbeat_warned = true
+        log warn "星燈: YANAGI_API_BASE_URL未設定のためheartbeatは無効です（この警告は1回だけ出します）"
+      }
+      stop
+    }
+    if global_store.heartbeat_warned {
+      global_store.heartbeat_warned = false
+    }
+    try {
+      let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "general"}})
+      if response.ok {
+        global_store.heartbeat_count += 1
+        let recovered = global_store.heartbeat_failures > 0
+        global_store.heartbeat_failures = 0
+        if recovered or global_store.heartbeat_count % 60 == 0 {
+          log "星燈: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+        }
+      } else {
+        global_store.heartbeat_failures += 1
+        log warn "星燈: heartbeatに失敗しました（status {response.status}、連続{global_store.heartbeat_failures}回）"
+      }
+    } catch error {
+      global_store.heartbeat_failures += 1
+      log warn "星燈: heartbeat送信に失敗しました（YANAGI_HEARTBEAT_SECRETとhttp allowのホストを確認してください）: {error.message}"
+    }
+  }
+
+  # 📨 サイト問い合わせ取り込み（Discord IDのある問い合わせをチケット化します）
+  # 💡 IDの無い件・書き戻し済みの件は飛ばし、失敗は10回まで再試行します
+  # 🔐 取り込み対象はenv（NIGHTCALM_SITE_CONTACT_GUILD_IDS）で指定した
+  # 🔐 サーバーだけです。開発環境等でチケット受付を設定しても、サイト
+  # 🔐 問い合わせを取り込んだりチャンネルIDを書き戻したりしません
+  schedule site_contact_poll {
+    every 1 minutes
+    bot_permission manage_channels, manage_roles
+    let contact_guild_ids = env_list("NIGHTCALM_SITE_CONTACT_GUILD_IDS")
+    if not (contact_guild_ids contains guild.id) {
+      # 💡 対象未指定は設定漏れとして1回だけ警告し、対象外サーバーでは黙って止めます
+      if count(contact_guild_ids) == 0 and not guild_store.site_poll_warned {
+        guild_store.site_poll_warned = true
+        log warn "星燈: NIGHTCALM_SITE_CONTACT_GUILD_IDS未設定のためサイト問い合わせ取り込みは無効です（対象サーバーIDを設定してください）（この警告は1回だけ出します）"
+      }
+      stop
+    }
+    if not guild_join_allowed() {
+      stop
+    }
+    let site_base = env("YANAGI_API_BASE_URL")
+    if site_base == "" {
+      if not guild_store.site_poll_warned {
+        guild_store.site_poll_warned = true
+        log warn "星燈: YANAGI_API_BASE_URL未設定のためサイト問い合わせ取り込みは無効です（この警告は1回だけ出します）"
+      }
+      stop
+    }
+    if guild_store.ticket_category == "" {
+      if not guild_store.site_poll_warned {
+        guild_store.site_poll_warned = true
+        log warn "星燈: チケット受付が未設定のためサイト問い合わせを取り込めません（/ticket panelで設定してください）（この警告は1回だけ出します）"
+      }
+      stop
+    }
+    if guild_store.site_poll_warned {
+      guild_store.site_poll_warned = false
+    }
+    try {
+      let after = guild_store.site_contact_cursor
+      if after < 0 {
+        after = 0
+      }
+      let response = http_get("{site_base}/api/integration/contacts?after={after}", {bearer_env: "YANAGI_INTEGRATION_SECRET"})
+      if response.ok == false {
+        log warn "星燈: サイト問い合わせの取得に失敗しました（status {response.status}）"
+        stop
+      }
+      if guild_store.site_contact_cursor < 0 or response.json.latestId < guild_store.site_contact_cursor {
+        guild_store.site_contact_cursor = response.json.latestId
+        log "星燈: サイト問い合わせカーソルを初期化しました（過去分は取り込みません）"
+        stop
+      }
+      let processed = 0
+      for item in response.json.items {
+        if processed >= 10 {
+          log "星燈: サイト問い合わせは1回10件まで取り込みます。残りは次回に回します"
+          break
+        }
+        if item.id <= guild_store.site_contact_cursor {
+          continue
+        }
+        processed += 1
+        if item.discordId == "" or item.ticketChannelId != "" {
+          guild_store.site_contact_cursor = item.id
+          continue
+        }
+        # 🔐 非公開カテゴリーでない場合は取り込まず、カーソルも進めません
+        if not category_is_private(guild_store.ticket_category) {
+          log warn "星燈: チケット作成先カテゴリーの非公開設定が確認できないため、サイト問い合わせの取り込みを止めました"
+          stop
+        }
+        try {
+          let ticket_id = allocate_ticket_id()
+          let created = make_private_channel(ticket_channel_name("open", ticket_id), "text", guild_store.ticket_category, "サイト問い合わせ（{item.displayName}・受付番号 {item.number}）")
+          let contact_member = find_member(guild, item.discordId)
+          if contact_member exists {
+            set_channel_overwrite created contact_member allow view_channel, send_messages reason "問い合わせ本人の閲覧許可"
+          }
+          grant_all_staff_text(created, guild_store.ticket_staff_role, "チケット運営全員の閲覧許可")
+          let wants = "希望しない"
+          if item.wantsReply {
+            wants = "希望する"
+          }
+          send created {
+            content "<@{item.discordId}> さん（担当: {ticket_mention_text()}）"
+            silent
+            allow_mentions roles
+            embed {
+              title truncate_text("📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）", 200)
+              description "呼び名：{item.displayName}\n分類：{contact_category_label(item.category)}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{jst_text(item.createdAt)}（日本時間）\n\n{truncate_text(item.body, 3500)}"
+              color "#5865F2"
+              footer "星燈 | 夜凪 • {now_jst_text()}"
+            }
+            buttons {
+              button ticket_assign "担当する" style secondary persistent
+              button ticket_priority "優先度" style secondary persistent
+              button ticket_close_btn "閉じる" style danger persistent
+            }
+          }
+          let writeback = http_post("{site_base}/api/integration/contacts/{item.id}/ticket", {bearer_env: "YANAGI_INTEGRATION_SECRET", json: {channelId: created.id}})
+          if writeback.ok == false and writeback.status != 409 {
+            log warn "星燈: チケット書き戻しに失敗しました（status {writeback.status}、受付番号 {item.number}）"
+          }
+          let tickets = guild_store.ticket_channels
+          tickets[created.id] = {ticket_id: ticket_id, owner_id: item.discordId, owner_name: item.displayName, opened_at: now_text(), last_activity_at: now_text(), state: "open", priority: "通常", source: "site"}
+          guild_store.ticket_channels = tickets
+          guild_store.site_contact_cursor = item.id
+          let attempts = guild_store.site_contact_attempts
+          dict_remove(attempts, "{item.id}")
+          guild_store.site_contact_attempts = attempts
+        } catch error {
+          let attempts = guild_store.site_contact_attempts
+          let count = dict_get(attempts, "{item.id}", 0) + 1
+          attempts["{item.id}"] = count
+          guild_store.site_contact_attempts = attempts
+          log error "星燈: サイト問い合わせを取り込めませんでした（{count}回目、受付番号 {item.number}）: {error.message}"
+          if count >= 10 {
+            guild_store.site_contact_cursor = item.id
+            log error "星燈: サイト問い合わせの取り込みを諦めました（受付番号 {item.number}）。サイト管理画面に残っています"
+            continue
+          }
+          stop
+        }
+      }
+    } catch error {
+      log warn "星燈: サイト問い合わせ取り込みに失敗しました: {error.message}"
+    }
+  }
+
+  # ⛔ サーバーがブラックリストへ登録されたら退出します（参加後の登録にも追随）
+  schedule guild_blacklist_check {
+    every 1 minutes
+    if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+      log warn "{guild.name} はブラックリスト対象のため退出します"
+      leave_guild guild reason "ブラックリスト対象です"
+    }
+  }
+
+  # 🧹 古いロールパネル・募集の掃除（パネル30日・募集7日）
+  schedule cleanup_old_states {
+    every 1 days
+    prune_old_states()
+    log "古いロールパネル・募集の掃除を行いました"
+  }
+
+  on message {
+    guild_only
+    if not message.author.bot and dict_has(guild_store.ticket_channels, channel.id) {
+      let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
+      if dict_get(ticket, "state", "open") == "open" {
+        dict_set(ticket, "last_activity_at", now_text())
+        dict_set(ticket, "warned_at", "")
+        save_ticket(channel.id, ticket)
+      }
+    }
+  }
+
+  # 🎫 チケットの定期保守（1時間ごと）
+  # 🎫 closed・cancelledは7日後に削除、未担当は24時間で再通知、
+  # 🎫 放置は警告のうえ自動closeします（月隠れ相談は改名・保持の対象外）
+  schedule ticket_maintenance {
+    every 1 hours
+    bot_permission manage_channels, manage_roles, read_message_history, create_public_threads
+    for channel_id, ticket in guild_store.ticket_channels {
+      let target = find_channel(guild, channel_id)
+      if target exists == false {
+        let tickets = guild_store.ticket_channels
+        dict_remove(tickets, channel_id)
+        guild_store.ticket_channels = tickets
+        log "チケット保守: 消えたチャンネルの記録を除去しました（{channel_id}）"
+        continue
+      }
+      if dict_get(ticket, "kind", "") != "tsukigakure" {
+        let desired_name = ticket_channel_name(dict_get(ticket, "state", "open"), ticket_id_of(channel_id, ticket))
+        if target.name != desired_name {
+          rename_ticket_channel(target, ticket, dict_get(ticket, "state", "open"))
+          log "チケット保守: チャンネル名を{desired_name}へ統一しました"
+        }
+      }
+      if dict_get(ticket, "state", "open") != "open" {
+        let finished_at = dict_get(ticket, "closed_at", "")
+        if dict_get(ticket, "state", "open") == "cancelled" {
+          finished_at = dict_get(ticket, "cancelled_at", finished_at)
+        }
+        if finished_at != "" and days_between(finished_at, now_text()) >= 7 {
+          let tickets = guild_store.ticket_channels
+          dict_remove(tickets, channel_id)
+          guild_store.ticket_channels = tickets
+          delete_channel target reason "{dict_get(ticket, \"state\", \"closed\")}チケットの保持期間（7日）終了"
+          log "チケット保守: {dict_get(ticket, \"state\", \"closed\")}チケットを削除しました（{target.name}）"
+        }
+        continue
+      }
+      # 💡 未担当のまま24時間たったら担当ロールへ再通知します（1回だけ）
+      if dict_get(ticket, "assignee_id", "") == "" and dict_get(ticket, "reminded_at", "") == "" and hours_between(dict_get(ticket, "opened_at", now_text()), now_text()) >= 24 {
+        dict_set(ticket, "reminded_at", now_text())
+        save_ticket(channel_id, ticket)
+        send target {
+          content "まだ担当が付いていません。対応できる運営は「担当する」ボタンを押してください。（担当: {ticket_mention_text()}）"
+          silent
+          allow_mentions roles
+          embed {
+            title "🎫 未担当チケットの再通知"
+            description "開いてから24時間がたちました。"
+            color "#FEE75C"
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+          buttons {
+            button ticket_assign "担当する" style secondary persistent
+            button ticket_close_btn "閉じる" style danger persistent
+          }
+        }
+      }
+      let last_activity = dict_get(ticket, "last_activity_at", dict_get(ticket, "opened_at", now_text()))
+      if days_between(last_activity, now_text()) >= 7 {
+        if dict_get(ticket, "warned_at", "") == "" {
+          dict_set(ticket, "warned_at", now_text())
+          save_ticket(channel_id, ticket)
+          send target {
+            content "<@{dict_get(ticket, \"owner_id\", \"\")}> さん、しばらく発言がありません。"
+            silent
+            embed {
+              title "🎫 放置チケットの確認"
+              description "このまま1日発言が無い場合、このチケットは自動で閉じられます。続きが必要な場合は何か発言してください。"
+              color "#FEE75C"
+              footer "星燈 | 夜凪 • {now_jst_text()}"
+            }
+            buttons {
+              button ticket_close_btn "閉じる" style danger persistent
+            }
+          }
+        } else {
+          if days_between(dict_get(ticket, "warned_at", ""), now_text()) >= 1 {
+            close_ticket(target, ticket, "自動クローズ（放置）")
+            log "チケット保守: 放置チケットを自動で閉じました（{target.name}）"
+          }
+        }
+      }
+    }
+  }
+}

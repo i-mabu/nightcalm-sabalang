@@ -1,0 +1,266 @@
+# 📌 seito の分割ファイル: メンバー参加/退出・ping・ロールパネル
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension seito_member_role {
+  on member_join {
+    bot_permission manage_guild
+    let joined = invite_join()
+    append_record("invite_joins", member, {name: member.display_name, inviter_id: joined.inviter_id, code: joined.code, known: joined.known})
+    if joined.known {
+      log "{member.name} は {joined.inviter_id} の招待（{joined.code}）で参加しました"
+    }
+  }
+
+  on member_leave {
+    bot_permission manage_guild
+    let left = invite_leave()
+    if left.known {
+      log "{member.name} が退出しました（招待者: {left.inviter_id}、コード: {left.code}）"
+    }
+  }
+
+  # 📌 /ping 応答状態
+  command ping {
+    description "星燈の応答状態を確認します"
+    guild_only
+    reply ephemeral {
+      embed {
+        title "🏓 Pong! 星燈は正常に稼働しています"
+        description "応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)} / サーバー: {guild.name} / メンバー: {guild.member_count}人"
+        color "#5865F2"
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+    }
+  }
+
+  # 📌 /role-panel ロール付与パネル
+  command_group role-panel {
+    description "ロール付与パネルを投稿します"
+    guild_only
+
+    command create {
+      description "最大5個のロールボタンのパネルを作成します"
+      bot_permission manage_roles
+      guild_only
+
+      option channel: channel {
+        description "パネルの投稿先チャンネル"
+        required
+      }
+
+      option title: string {
+        description "パネルに表示する説明文"
+        required
+        max_length 500
+      }
+
+      option role1: role {
+        description "ロール1"
+        required
+      }
+
+      option label1: string {
+        description "ボタン1の表示名"
+        max_length 80
+        default ""
+      }
+
+      option role2: role {
+        description "ロール2"
+      }
+
+      option label2: string {
+        description "ボタン2の表示名"
+        max_length 80
+        default ""
+      }
+
+      option role3: role {
+        description "ロール3"
+      }
+
+      option label3: string {
+        description "ボタン3の表示名"
+        max_length 80
+        default ""
+      }
+
+      option role4: role {
+        description "ロール4"
+      }
+
+      option label4: string {
+        description "ボタン4の表示名"
+        max_length 80
+        default ""
+      }
+
+      option role5: role {
+        description "ロール5"
+      }
+
+      option label5: string {
+        description "ボタン5の表示名"
+        max_length 80
+        default ""
+      }
+
+      if not is_admin_staff() {
+        reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      let roles = [role1]
+      let labels = [label1]
+      if role2 exists {
+        append(roles, role2)
+        append(labels, label2)
+      }
+      if role3 exists {
+        append(roles, role3)
+        append(labels, label3)
+      }
+      if role4 exists {
+        append(roles, role4)
+        append(labels, label4)
+      }
+      if role5 exists {
+        append(roles, role5)
+        append(labels, label5)
+      }
+      for role in roles {
+        if not is_distributable_role_id(role.id) {
+          reply ephemeral "ロールパネルを作成できませんでした。「{role.name}」は運営役職・担当ロール（または@everyone）のため、パネルで配布できません。配布用ロールを指定してください。"
+          stop
+        }
+      }
+      let role_ids = []
+      let label_lines = []
+      let index = 0
+      for role in roles {
+        index += 1
+        append(role_ids, role.id)
+        let label_text = labels[index - 1]
+        if label_text == "" {
+          label_text = role.name
+        }
+        append(label_lines, "{index}: {label_text}（{role.name}）")
+      }
+      let sent = send channel {
+        embed {
+          title "🎭 ロールパネル"
+          description "{title}\n{join(label_lines, \"\\n\")}\nボタンを押すとロールの付け外しができます。"
+          color "#5865F2"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+        buttons {
+          button role_panel_1 "ロール1" style primary persistent
+          button role_panel_2 "ロール2" style primary persistent
+          button role_panel_3 "ロール3" style primary persistent
+          button role_panel_4 "ロール4" style primary persistent
+          button role_panel_5 "ロール5" style primary persistent
+        }
+      }
+      save_panel(sent.id, {title: title, role_ids: role_ids, labels: label_lines, channel_id: channel.id, created_by: author.id})
+      reply ephemeral "ロールパネルを {channel_link(channel.name, channel.id)} に投稿しました。"
+    }
+
+    command remove {
+      description "投稿済みのロールパネルを削除します"
+      bot_permission manage_messages, read_message_history
+      guild_only
+
+      option message_id: string {
+        description "削除するパネルメッセージのID"
+        required
+        max_length 32
+      }
+
+      option channel: channel {
+        description "パネルが投稿されているチャンネル"
+        required
+      }
+
+      if not is_admin_staff() {
+        reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      let target = fetch_message(channel, message_id)
+      if target exists {
+        delete_message target
+        session_delete("role_panel:" + message_id)
+        let panels = guild_store.role_panels
+        dict_remove(panels, message_id)
+        guild_store.role_panels = panels
+        reply ephemeral "ロールパネルを削除しました。"
+      } else {
+        reply ephemeral "削除できませんでした。指定のメッセージが見つかりません。チャンネルとメッセージIDを確認してください。"
+      }
+    }
+  }
+
+  fn toggle_panel_role(slot: number) {
+    bot_permission manage_roles
+    guild_only
+    if member_store.blacklisted {
+      reply ephemeral "ブラックリスト対象のため、ロールパネルは利用できません。運営に確認してください。"
+      return
+    }
+    let state = load_panel(message.id)
+    let role_ids = dict_get(state, "role_ids", [])
+    if count(role_ids) == 0 {
+      reply ephemeral "このパネルは古いため使えません。運営に作り直しを依頼してください。"
+      return
+    }
+    if slot > count(role_ids) {
+      reply ephemeral "このボタンに対応するロールは設定されていません。"
+      return
+    }
+    let role = find_role(guild, role_ids[slot - 1])
+    if role exists {
+      if member.has_role(role) {
+        remove_role member role
+        reply ephemeral "ロール「{role.name}」を外しました。"
+      } else {
+        # 💡 作成後に運営役職へ登録されたロールも、付与時点で防ぎます
+        if not is_distributable_role_id(role.id) {
+          reply ephemeral "ロール「{role.name}」は運営役職・担当ロールのため、パネルでは付けられません。運営に確認してください。"
+          return
+        }
+        add_role member role
+        log "ロールパネルでロール付与: {author.mention}（{author.id}）→ {role.name}（パネル作成者: {dict_get(state, \"created_by\", \"不明\")}）"
+        reply ephemeral "ロール「{role.name}」を付けました。"
+      }
+    } else {
+      reply ephemeral "対応するロールが見つかりません。運営に確認してください。"
+    }
+  }
+
+  on button role_panel_1 {
+    bot_permission manage_roles
+    guild_only
+    toggle_panel_role(1)
+  }
+
+  on button role_panel_2 {
+    bot_permission manage_roles
+    guild_only
+    toggle_panel_role(2)
+  }
+
+  on button role_panel_3 {
+    bot_permission manage_roles
+    guild_only
+    toggle_panel_role(3)
+  }
+
+  on button role_panel_4 {
+    bot_permission manage_roles
+    guild_only
+    toggle_panel_role(4)
+  }
+
+  on button role_panel_5 {
+    bot_permission manage_roles
+    guild_only
+    toggle_panel_role(5)
+  }
+}

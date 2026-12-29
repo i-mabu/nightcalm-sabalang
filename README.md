@@ -38,12 +38,17 @@ write values into code).
 | `tsuyu.saba` | Tsuyu | Site-integration notification bot. 1 command group (3 subcommands) + 3 schedules |
 | `kotonoha.saba` | Kotonoha (read_aloud_a) | Read-aloud bot (A). 7 commands |
 | `tsumugikoto.saba` | Tsumugikoto (read_aloud_b) | Read-aloud bot (B). Same features as Kotonoha; only the bot/display names differ |
+| `parts/seito/*.saba` | Seito | Feature files imported by `seito.saba` (common / member_role / omikuji / ticket / tsukigakure / ai_invite / recruit / staff_owner / schedules / newyear) |
+| `parts/kagenui/*.saba` | Kagenui | Feature files imported by `kagenui.saba` (common / log_format / log_mask / sticky / events / temp_vc / commands / schedules / ops) |
 | `*.test.json` | Each bot | Expected strings for `saba test` |
 | `MISSING_FEATURES.md` | — | Resolved items, remaining gaps, out-of-scope items and reasons (Japanese) |
 
-The shared parts of Kotonoha/Tsumugikoto are duplicated into each
-file, to avoid an import target becoming a standalone check/test
-target.
+Seito and Kagenui keep only the bot declaration, stores and imports
+in the entry file; the rest lives in `parts/` as `extension` files,
+in the same declaration order as before the split. Imported files
+are checked through the entry file and are not standalone test
+targets. The shared parts of Kotonoha/Tsumugikoto are duplicated
+into each file.
 
 ## Highlights
 

@@ -1,0 +1,319 @@
+# 📌 kagenui の分割ファイル: ログ文面の整形と送信
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension kagenui_log_format {
+  fn clip(text: string, max_len: number) {
+    if text == "" {
+      return "—"
+    }
+    return truncate_text(text, max_len)
+  }
+
+  fn jst_text(value: string) {
+    if value == "" {
+      return ""
+    }
+    try {
+      return format_datetime(value, "%Y-%m-%d %H:%M", "Asia/Tokyo")
+    } catch error {
+      return ""
+    }
+  }
+
+  fn now_jst_text() {
+    return format_datetime(now(), "%Y年 %m月%d日 %H時%M分", "Asia/Tokyo")
+  }
+
+  fn plain_label(text: string) {
+    let shown = replace(text, "\\", "\\\\")
+    shown = replace(shown, "*", "\\*")
+    shown = replace(shown, "_", "\\_")
+    shown = replace(shown, "`", "\\`")
+    shown = replace(shown, "~", "\\~")
+    shown = replace(shown, "|", "\\|")
+    return truncate_text(shown, 80)
+  }
+
+  fn user_label(display_name: string, name: string, user_id: string) {
+    let shown = display_name
+    if shown == "" {
+      shown = name
+    }
+    if shown == "" {
+      shown = "名前不明のユーザー（退会済み等の可能性）"
+    }
+    let parts = []
+    if name != "" and name != shown {
+      append(parts, "@{plain_label(name)}")
+    }
+    if user_id != "" {
+      append(parts, "<@{user_id}>")
+    }
+    if count(parts) == 0 {
+      return plain_label(shown)
+    }
+    return "{plain_label(shown)}（{join(parts, \"・\")}）"
+  }
+
+  fn user_id_label(user_id: string) {
+    if user_id != "" {
+      let found = find_member(guild, user_id)
+      if found exists {
+        return user_label(found.display_name, found.name, found.id)
+      }
+    }
+    return user_label("", "", user_id)
+  }
+
+  # 💡 名前が取れていないメンバー（キャッシュ外のBot自身等）はIDから引き直します
+  fn member_label(target_member: member) {
+    if target_member.display_name == "" and target_member.name == "" and target_member.id != "" {
+      return user_id_label(target_member.id)
+    }
+    return user_label(target_member.display_name, target_member.name, target_member.id)
+  }
+
+  fn channel_label(name: string, channel_id: string) {
+    let shown = name
+    if shown == "" {
+      shown = "名前不明のチャンネル（削除済み等の可能性）"
+    }
+    if channel_id == "" {
+      return plain_label(shown)
+    }
+    return "{plain_label(shown)}（<#{channel_id}>）"
+  }
+
+  fn quoted_body(text: string) {
+    let lines = []
+    for line in split(text, "\n") {
+      if line == "" {
+        append(lines, ">")
+      } else {
+        append(lines, "> {line}")
+      }
+    }
+    return join(lines, "\n")
+  }
+
+  fn log_title(kind: string) {
+    if kind == "member_join" {
+      return "👋 メンバー参加"
+    }
+    if kind == "invite_join" {
+      return "✉️ 招待経由の参加"
+    }
+    if kind == "member_leave" {
+      return "🚪 メンバー退出"
+    }
+    if kind == "invite_leave" {
+      return "✉️ 招待経由の退出"
+    }
+    if kind == "autorole_refused" {
+      return "⛔ 自動ロール付与の拒否"
+    }
+    if kind == "role_update" {
+      return "🏷️ ロール変更"
+    }
+    if kind == "message_edit" {
+      return "✏️ メッセージ編集"
+    }
+    if kind == "message_delete" {
+      return "🗑️ メッセージ削除"
+    }
+    if kind == "voice_join" {
+      return "🎙️ VC入室"
+    }
+    if kind == "voice_leave" {
+      return "🎙️ VC退出"
+    }
+    if kind == "voice_move" {
+      return "🎙️ VC移動"
+    }
+    if kind == "temp_vc_grace" {
+      return "🎙️ 一時VCの削除猶予"
+    }
+    if kind == "thread" {
+      return "🧵 スレッド作成"
+    }
+    if kind == "invite_create" {
+      return "✉️ 招待リンク作成"
+    }
+    if kind == "blacklist_add" {
+      return "⛔ ブラックリスト追加"
+    }
+    if kind == "blacklist_remove" {
+      return "✅ ブラックリスト解除"
+    }
+    if kind == "sticky_set" {
+      return "📌 固定メッセージ設定"
+    }
+    if kind == "sticky_remove" {
+      return "📌 固定メッセージ解除"
+    }
+    return "📋 イベントログ"
+  }
+
+  fn log_color(kind: string) {
+    if kind == "member_join" or kind == "invite_join" or kind == "voice_join" {
+      return "#57F287"
+    }
+    if kind == "member_leave" or kind == "message_delete" or kind == "blacklist_add" {
+      return "#ED4245"
+    }
+    if kind == "invite_leave" or kind == "voice_leave" or kind == "voice_move" or kind == "temp_vc_grace" or kind == "message_edit" or kind == "role_update" {
+      return "#E67E22"
+    }
+    if kind == "autorole_refused" {
+      return "#FEE75C"
+    }
+    if kind == "blacklist_remove" or kind == "sticky_set" or kind == "sticky_remove" {
+      return "#57F287"
+    }
+    return "#5865F2"
+  }
+
+  fn send_log(event: string, text: string) {
+    send_log_to(log_channel_id(event), text, event)
+  }
+
+  # 💡 送信に失敗しても呼び出し側の後続処理（自動ロール・歓迎・一時VC・
+  # 💡 スティッキー等）を止めないよう、失敗はここで受け止めます。
+  fn send_log_to(target_id: string, text: string, kind: string) {
+    let resolved_id = resolved_log_target_id(target_id)
+    if resolved_id != "" {
+      let target = find_channel(guild, resolved_id)
+      if target exists {
+        try {
+          send target {
+            embed {
+              title log_title(kind)
+              description clip(text, 4000)
+              color log_color(kind)
+              footer "影縫 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        } catch error {
+          warn_log_send(kind, error.message)
+        }
+      }
+    }
+  }
+
+  # ⚠️ ログ送信失敗の警告です（連発しないよう10分に1回へ間引きます）
+  fn warn_log_send(kind: string, message: string) {
+    if timestamp() - global_store.log_send_warned_at >= 600 {
+      global_store.log_send_warned_at = timestamp()
+      log warn "ログを送信できませんでした（種別: {kind}、送信先の権限やチャンネルの状態を確認してください。この警告は10分に1回だけ出します）: {message}"
+    }
+  }
+
+  fn role_mention_columns(mentions: list) {
+    let half = 0
+    while half * 2 < count(mentions) {
+      half += 1
+    }
+    let first = []
+    let second = []
+    let i = 0
+    while i < count(mentions) {
+      if i < half {
+        append(first, mentions[i])
+      } else {
+        append(second, mentions[i])
+      }
+      i += 1
+    }
+    let first_text = join(first, "\n")
+    let second_text = join(second, "\n")
+    if first_text == "" {
+      first_text = "​"
+    }
+    if second_text == "" {
+      second_text = "​"
+    }
+    return {first: clip(first_text, 1000), second: clip(second_text, 1000)}
+  }
+
+  # 💡 埋め込み内表示のためallow_mentions rolesを付けますが、本文が無いため
+  # 💡 ロール保持者へ通知は飛びません
+  fn send_role_log(member_shown: string, added: list, removed: list) {
+    let target_id = resolved_log_target_id(log_channel_id("role_update"))
+    if target_id == "" {
+      return
+    }
+    let target = find_channel(guild, target_id)
+    if not (target exists) {
+      return
+    }
+    try {
+      if count(removed) > 0 and count(added) == 0 {
+        let columns = role_mention_columns(removed)
+        send target {
+          allow_mentions roles
+          embed {
+            title "🏷️ ロールが外れました（{count(removed)}件）"
+            description member_shown
+            color "#ED4245"
+            field "​" columns.first inline
+            field "​" columns.second inline
+            footer "影縫 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      } else {
+        if count(added) > 0 and count(removed) == 0 {
+          let columns = role_mention_columns(added)
+          send target {
+            allow_mentions roles
+            embed {
+              title "🏷️ ロールが追加されました（{count(added)}件）"
+              description member_shown
+              color "#57F287"
+              field "​" columns.first inline
+              field "​" columns.second inline
+              footer "影縫 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        } else {
+          send target {
+            allow_mentions roles
+            embed {
+              title "🏷️ ロールが変更されました（追加{count(added)}件・削除{count(removed)}件）"
+              description member_shown
+              color "#E67E22"
+              field "追加（{count(added)}件）" clip(join(added, "\n"), 1000) inline
+              field "削除（{count(removed)}件）" clip(join(removed, "\n"), 1000) inline
+              footer "影縫 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        }
+      }
+    } catch error {
+      warn_log_send("role_update", error.message)
+    }
+  }
+
+  fn send_thread_log(target_id: string, thread_shown: string, parent_shown: string, owner_shown: string) {
+    let resolved_id = resolved_log_target_id(target_id)
+    if resolved_id == "" {
+      return
+    }
+    let target = find_channel(guild, resolved_id)
+    if not (target exists) {
+      return
+    }
+    try {
+      send target {
+        embed {
+          title "🧵 新しいスレッドができました"
+          color "#57F287"
+          field "スレッド" clip(thread_shown, 1000)
+          field "場所" clip(parent_shown, 1000) inline
+          field "作った人" clip(owner_shown, 1000) inline
+          footer "影縫 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    } catch error {
+      warn_log_send("thread", error.message)
+    }
+  }
+}

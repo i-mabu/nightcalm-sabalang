@@ -33,6 +33,8 @@ from sabalang.loader import load_program
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+from bot_source import read_bot_source
+
 
 def descriptions(result) -> list[str]:
     """💡 送信された埋め込みの説明を集める。"""
@@ -229,7 +231,7 @@ def check_kagenui() -> None:
 
 def check_seito() -> None:
     """💡 星燈のチケット作成時非公開化を検査する。"""
-    source = (ROOT / "seito.saba").read_text(encoding="utf-8")
+    source = read_bot_source("seito.saba")
     # 🔐 相談部屋の作成はすべて非公開カテゴリー確認つき経路を通る
     assert source.count("make_private_channel(") >= 6, (
         "make_private_channelの利用箇所が不足しています")
@@ -306,7 +308,7 @@ def check_seito() -> None:
 def check_read_aloud() -> None:
     """💡 言ノ葉・紡言の失敗捕捉がそろっているか検査する。"""
     for name in ("kotonoha", "tsumugikoto"):
-        source = (ROOT / f"{name}.saba").read_text(encoding="utf-8")
+        source = read_bot_source(f"{name}.saba")
         for phrase in (
                 "自動読み上げに失敗しました",
                 "speak_warned_at",

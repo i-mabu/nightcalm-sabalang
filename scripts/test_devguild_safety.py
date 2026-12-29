@@ -26,6 +26,8 @@ from sabalang.fake import FakeChannel, FakeDiscord, FakeGuild, FakeMember
 from sabalang.loader import load_program
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+from bot_source import read_bot_source
 BASE = "https://yanagisaba.pages.dev"
 PROD_GUILD = "300000000000000001"
 DEV_GUILD = "300000000000000002"
@@ -36,7 +38,7 @@ DEV_NOTIFY = "200000000000000002"
 # 💡 ソースの形そのものを確かめる静的確認
 def check_source() -> None:
     """💡 ガードと優先順位がコード上にあることを見る。"""
-    seito = (ROOT / "seito.saba").read_text(encoding="utf-8")
+    seito = read_bot_source("seito.saba")
     assert '"NIGHTCALM_SITE_CONTACT_GUILD_IDS"' in seito
     poll = seito.split("schedule site_contact_poll", 1)[1]
     # 💡 対象サーバー判定が、サイト取得（http_get）より前にある

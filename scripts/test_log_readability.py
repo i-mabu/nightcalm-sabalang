@@ -22,6 +22,8 @@ from sabalang.loader import load_program
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+from bot_source import read_bot_source
+
 
 def embeds(result) -> list[dict]:
     """💡 送信された埋め込みを集める。"""
@@ -46,8 +48,9 @@ def main() -> None:
         "tsumugikoto.saba": "紡言",
     }
     total_embeds = 0
-    for saba in sorted(ROOT.glob("*.saba")):
-        lines = saba.read_text(encoding="utf-8").splitlines()
+    for saba_name in sorted(bot_names):
+        # 💡 分割ファイル（parts/配下）も含めて数えます
+        lines = read_bot_source(saba_name).splitlines()
         embed_lines = [
             line for line in lines
             if re.search(r"\bembed\s*\{", line)
@@ -59,15 +62,15 @@ def main() -> None:
         total_embeds += len(embed_lines)
         # 💡 埋め込み1件につきフッター1件。付け忘れを数で検出します
         assert len(footers) == len(embed_lines), (
-            f"{saba.name}: embed={len(embed_lines)} footer={len(footers)}")
+            f"{saba_name}: embed={len(embed_lines)} footer={len(footers)}")
         assert not any(
             line.strip() == "timestamp now" for line in lines), (
-            f"{saba.name}: timestamp now が残っています")
+            f"{saba_name}: timestamp now が残っています")
         expected = (
-            f'footer "{bot_names[saba.name]} | 夜凪 • '
+            f'footer "{bot_names[saba_name]} | 夜凪 • '
             '{now_jst_text()}"')
         for footer in footers:
-            assert footer == expected, f"{saba.name}: {footer}"
+            assert footer == expected, f"{saba_name}: {footer}"
     # 🎙️ 言ノ葉・紡言の辞書ページ案内と文字起こし失敗案内が増えて108件
     assert total_embeds == 108, total_embeds
     program = load_program(ROOT / "kagenui.saba")

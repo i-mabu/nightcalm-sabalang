@@ -12,10 +12,12 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+from bot_source import read_bot_source
+
 
 def top_commands(name: str) -> set[str]:
     """💡 トップレベルコマンド名を集める。"""
-    text = (ROOT / name).read_text(encoding="utf-8")
+    text = read_bot_source(name)
     return set(re.findall(r"^command(?:_group)? ([\w-]+) \{", text, re.M))
 
 
@@ -25,7 +27,7 @@ def main() -> None:
     assert "recruit" in seito
     assert not (seito & {"recruit-panel", "recruit-route"})
     assert len(seito) == 10, sorted(seito)
-    seito_text = (ROOT / "seito.saba").read_text(encoding="utf-8")
+    seito_text = read_bot_source("seito.saba")
     for needle in ("command create {", "command panel {",
                    "command_group route {"):
         assert needle in seito_text, needle
@@ -34,7 +36,7 @@ def main() -> None:
     assert "ops" in kagenui
     assert not (kagenui & {"welcome", "goodbye"})
     assert len(kagenui) == 6, sorted(kagenui)
-    kagenui_text = (ROOT / "kagenui.saba").read_text(encoding="utf-8")
+    kagenui_text = read_bot_source("kagenui.saba")
     for needle in ("command welcome-channel {", "command welcome-disable {",
                    "command goodbye-channel {", "command goodbye-disable {"):
         assert needle in kagenui_text, needle
@@ -53,7 +55,7 @@ def main() -> None:
         cmds = top_commands(name)
         assert "config" in cmds and "guild-config" not in cmds
         assert len(cmds) == 7, sorted(cmds)
-        text = (ROOT / name).read_text(encoding="utf-8")
+        text = read_bot_source(name)
         assert "command_group user {" in text
         assert "command_group guild {" in text
         # 💡 サーバー設定の権限（夜衛以上表示・夜司以上変更）は維持する

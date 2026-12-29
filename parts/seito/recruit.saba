@@ -1,0 +1,1105 @@
+# 📌 seito の分割ファイル: 募集作成と参加ボタン
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension seito_recruit {
+  # 📌 募集ジャンルの送信先（ゲームチャンネル）対応
+  # 💡 永続化します。選択メニューは件数が構文上固定のため、登録上限は25件です
+  fn recruit_route_genres() {
+    return sort_list(keys(guild_store.recruit_routes))
+  }
+
+  fn recruit_genre_choices(current: string) {
+    let choices = []
+    for genre in recruit_route_genres() {
+      if current == "" or genre contains current {
+        if count(choices) < 25 {
+          append(choices, {name: genre, value: genre})
+        }
+      }
+    }
+    return choices
+  }
+
+  fn recruit_pending_key() {
+    return "recruit_genre:" + guild.id + ":" + author.id
+  }
+
+  # 📌 /recruit 募集作成（モーダル＋参加ボタン）
+  modal recruit_form {
+    title "募集を作成"
+    field recruit_title {
+      label "タイトル"
+      required
+      placeholder "例：VALORANT カスタム募集"
+      max_length 100
+    }
+    field recruit_schedule {
+      label "日時（任意）"
+      placeholder "例：今日 21:00〜"
+      max_length 100
+    }
+    field recruit_body {
+      label "募集内容"
+      style paragraph
+      required
+      placeholder "内容や参加条件を書いてください"
+      max_length 1000
+    }
+    field recruit_capacity {
+      label "募集人数（参加ボタンで入れる人数）"
+      required
+      placeholder "例：4（1〜50）"
+      max_length 2
+    }
+    field recruit_note {
+      label "備考（任意）"
+      placeholder "例：初心者歓迎、途中参加OK"
+      max_length 500
+    }
+  }
+
+  command_group recruit {
+    description "募集の作成・パネル設置・ジャンル対応設定"
+    guild_only
+
+    command create {
+      description "募集を作成します（テンプレート入力・参加ボタン・定員つき）"
+
+      option genre: string {
+        description "ゲームジャンル（指定すると対応するゲームチャンネルへ投稿します）"
+        max_length 100
+        autocomplete recruit_genre_choices
+      }
+
+      if member_store.blacklisted {
+        reply ephemeral "募集を作成できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+        stop
+      }
+      if genre exists and trim(genre) != "" {
+        if not dict_has(guild_store.recruit_routes, trim(genre)) {
+          reply ephemeral "そのジャンルは登録されていません。候補から選んでください。"
+          stop
+        }
+        session_set(recruit_pending_key(), trim(genre), {ttl_seconds: 900})
+      } else {
+        session_delete(recruit_pending_key())
+      }
+      show_modal recruit_form
+    }
+
+    # 📌 募集パネル（送信権限のないチャンネル用、旧 /recruit-panel）
+    # 💡 設置は他の受付パネル（ticket／tsukigakure／invite）と同格で近侍・月主のみ。
+    # 💡 重複設置しても募集の保存先は投稿ごとに分かれるため、別件を操作しません
+    command panel {
+      description "募集パネルを設置します（近侍・月主のみ）"
+      guild_only
+
+      option channel: channel {
+        description "設置先チャンネル（省略時はこのチャンネル）"
+      }
+
+      if not is_admin_staff() {
+        reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      if channel exists {
+        send channel {
+          embed {
+            title "📣 募集"
+            description "下の「募集を作る」ボタンから募集を作成できます。ゲームジャンルを選んでタイトル・日時・募集内容・募集人数（1〜50人）・備考を入力すると、対応するゲームチャンネルへ星燈名義で投稿されます。参加・辞退は募集投稿のボタンからどうぞ。"
+            color "#5865F2"
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+          buttons {
+            button recruit_create "募集を作る" style primary persistent
+          }
+        }
+        reply ephemeral "募集パネルを設置しました。"
+      } else {
+        reply {
+          embed {
+            title "📣 募集"
+            description "下の「募集を作る」ボタンから募集を作成できます。ゲームジャンルを選んでタイトル・日時・募集内容・募集人数（1〜50人）・備考を入力すると、対応するゲームチャンネルへ星燈名義で投稿されます。参加・辞退は募集投稿のボタンからどうぞ。"
+            color "#5865F2"
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+          buttons {
+            button recruit_create "募集を作る" style primary persistent
+          }
+        }
+      }
+    }
+
+    # 📌 ジャンル→ゲームチャンネルの対応設定（旧 /recruit-route）
+    command_group route {
+      description "募集ジャンルの投稿先チャンネルを設定します"
+      guild_only
+
+      command set {
+        description "ジャンルと投稿先チャンネルを登録・更新します（近侍・月主のみ）"
+
+        option genre: string {
+          description "ゲームジャンル名"
+          required
+          max_length 100
+        }
+
+        option channel: channel {
+          description "募集を投稿するゲームチャンネル"
+          required
+        }
+
+        if not is_admin_staff() {
+          reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+          stop
+        }
+        let name = trim(genre)
+        if name == "" {
+          reply ephemeral "ジャンル名を入力してください。"
+          stop
+        }
+        let routes = guild_store.recruit_routes
+        if not dict_has(routes, name) and count(routes) >= 25 {
+          reply ephemeral "ジャンルは25件までです。不要な対応を削除してから登録してください。"
+          stop
+        }
+        if ops_mention_denied(name) {
+          stop
+        }
+        let before_route = dict_get(routes, name, {})
+        routes[name] = {channel_id: channel.id, channel_name: channel.name}
+        guild_store.recruit_routes = routes
+        ops_record("recruit:{name}", "募集ジャンル投稿先", dict_get(before_route, "channel_id", ""), channel.id)
+        reply ephemeral "ジャンル「{name}」の募集投稿先を {channel_link(channel.name, channel.id)} に設定しました。"
+      }
+
+      command list {
+        description "登録済みのジャンルと投稿先を一覧します"
+
+        if not is_admin_staff() {
+          reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+          stop
+        }
+        let genres = recruit_route_genres()
+        if count(genres) == 0 {
+          reply ephemeral "ジャンル対応はまだ登録されていません。/recruit route set で登録してください。"
+          stop
+        }
+        let lines = []
+        for genre in genres {
+          let route = dict_get(guild_store.recruit_routes, genre, {})
+          let target = find_channel(guild, dict_get(route, "channel_id", ""))
+          if target exists {
+            append(lines, "・{genre} → {channel_link(target.name, target.id)}")
+          } else {
+            append(lines, "・{genre} → （チャンネルが見つかりません: {dict_get(route, \"channel_name\", \"\")}）")
+          }
+        }
+        reply ephemeral {
+          embed {
+            title "📣 募集ジャンル対応"
+            description join(lines, "\n")
+            color "#5865F2"
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      }
+
+      command remove {
+        description "ジャンルの対応を削除します（近侍・月主のみ）"
+
+        option genre: string {
+          description "削除するゲームジャンル名"
+          required
+          max_length 100
+          autocomplete recruit_genre_choices
+        }
+
+        if not is_admin_staff() {
+          reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+          stop
+        }
+        let routes = guild_store.recruit_routes
+        if not dict_has(routes, trim(genre)) {
+          reply ephemeral "そのジャンルは登録されていません。"
+          stop
+        }
+        let removed_route = dict_get(routes, trim(genre), {})
+        dict_remove(routes, trim(genre))
+        guild_store.recruit_routes = routes
+        ops_record("recruit:{trim(genre)}", "募集ジャンル投稿先", dict_get(removed_route, "channel_id", ""), "")
+        reply ephemeral "ジャンル「{trim(genre)}」の対応を削除しました。"
+      }
+
+      command rename {
+        description "募集ジャンルの名前を変更します（夜司以上、投稿先はそのまま）"
+
+        option genre: string {
+          description "今のジャンル名"
+          required
+          max_length 100
+          autocomplete recruit_genre_choices
+        }
+
+        option new_name: string {
+          description "新しいジャンル名"
+          required
+          max_length 100
+        }
+
+        option confirm: boolean {
+          description "変更前後を確認済みなら true"
+        }
+
+        if ops_channel_denied() {
+          stop
+        }
+        if staff_rank() < 2 {
+          reply ephemeral "実行できませんでした。この操作は夜司以上の運営役職（またはサーバー管理権限保持者）だけができます。"
+          stop
+        }
+        let old_name = trim(genre)
+        let next_name = trim(new_name)
+        if not dict_has(guild_store.recruit_routes, old_name) {
+          reply ephemeral "そのジャンルは登録されていません。/recruit route list で確認してください。"
+          stop
+        }
+        if ops_mention_denied(next_name) {
+          stop
+        }
+        if next_name == "" or dict_has(guild_store.recruit_routes, next_name) {
+          reply ephemeral "新しいジャンル名が空か、既に使われています。"
+          stop
+        }
+        if not (confirm exists and confirm) {
+          reply ephemeral "ジャンル名を「{old_name}」から「{next_name}」へ変更します（投稿先チャンネルは変わりません）。よければ、もう一度同じコマンドに confirm: true を付けて実行してください。"
+          stop
+        }
+        let routes = guild_store.recruit_routes
+        let route = dict_get(routes, old_name, {})
+        dict_remove(routes, old_name)
+        routes[next_name] = route
+        guild_store.recruit_routes = routes
+        ops_record("recruit:{old_name}", "募集ジャンル名", old_name, next_name)
+        reply ephemeral "ジャンル名を「{old_name}」から「{next_name}」へ変更しました。"
+      }
+
+      command undo {
+        description "履歴の募集ジャンル名変更を取り消します（夜司以上、式神設定チャンネル）"
+        option history_id: string {
+          description "/ops history に表示された履歴ID"
+          required
+        }
+        option confirm: boolean {
+          description "戻す内容を確認済みなら true"
+        }
+        if ops_channel_denied() {
+          stop
+        }
+        if staff_rank() < 2 {
+          reply ephemeral "夜司以上の運営役職（またはサーバー管理権限保持者）だけが変更できます。"
+          stop
+        }
+        let entries = dict_get(guild_store.ops_history, "entries", [])
+        let found = {}
+        for e in entries {
+          if dict_get(e, "id", "") == history_id {
+            found = e
+          }
+        }
+        if count(found) == 0 {
+          reply ephemeral "その履歴IDが見つかりません。/ops history で確認してください。"
+          stop
+        }
+        let item = dict_get(found, "item", "")
+        let before = dict_get(found, "before", "")
+        let after = dict_get(found, "after", "")
+        if dict_get(found, "label", "") != "募集ジャンル名" or not starts_with(item, "recruit:") {
+          reply ephemeral "この項目の取り消しは操作パネル、または対象のBotのコマンドから行ってください（項目: {item}）。"
+          stop
+        }
+        if ops_mention_denied(before) {
+          stop
+        }
+        if not dict_has(guild_store.recruit_routes, after) {
+          reply ephemeral "現在のジャンル名が見つからないため取り消せません。"
+          stop
+        }
+        if dict_has(guild_store.recruit_routes, before) {
+          reply ephemeral "戻す先のジャンル名が既に使われているため取り消せません。"
+          stop
+        }
+        if not (confirm exists and confirm) {
+          reply ephemeral "ジャンル名を「{after}」から「{before}」へ戻します。よければ、もう一度同じコマンドに confirm: true を付けて実行してください。"
+          stop
+        }
+        let routes = guild_store.recruit_routes
+        let route = dict_get(routes, after, {})
+        let rebuilt = {}
+        for genre, entry in routes {
+          if genre == after {
+            rebuilt[before] = entry
+          } else {
+            rebuilt[genre] = entry
+          }
+        }
+        guild_store.recruit_routes = rebuilt
+        ops_record("recruit:{after}", "募集ジャンル名", after, before)
+        reply ephemeral "ジャンル名を「{after}」から「{before}」へ戻しました。"
+      }
+    }
+  }
+
+  # 💡 選択メニューは件数が構文上固定のため、登録上限25件ぶん分岐を持ちます
+  on button recruit_create {
+    guild_only
+    if member_store.blacklisted {
+      reply ephemeral "募集を作成できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+      stop
+    }
+    let genres = recruit_route_genres()
+    if count(genres) == 0 {
+      session_delete(recruit_pending_key())
+      show_modal recruit_form
+      stop
+    }
+    if count(genres) == 1 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+        }
+      }
+      stop
+    }
+    if count(genres) == 2 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+        }
+      }
+      stop
+    }
+    if count(genres) == 3 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+        }
+      }
+      stop
+    }
+    if count(genres) == 4 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+        }
+      }
+      stop
+    }
+    if count(genres) == 5 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+        }
+      }
+      stop
+    }
+    if count(genres) == 6 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+        }
+      }
+      stop
+    }
+    if count(genres) == 7 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+        }
+      }
+      stop
+    }
+    if count(genres) == 8 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+        }
+      }
+      stop
+    }
+    if count(genres) == 9 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+        }
+      }
+      stop
+    }
+    if count(genres) == 10 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+        }
+      }
+      stop
+    }
+    if count(genres) == 11 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+        }
+      }
+      stop
+    }
+    if count(genres) == 12 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+        }
+      }
+      stop
+    }
+    if count(genres) == 13 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+        }
+      }
+      stop
+    }
+    if count(genres) == 14 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+        }
+      }
+      stop
+    }
+    if count(genres) == 15 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+          option genres[14] genres[14]
+        }
+      }
+      stop
+    }
+    if count(genres) == 16 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+          option genres[14] genres[14]
+          option genres[15] genres[15]
+        }
+      }
+      stop
+    }
+    if count(genres) == 17 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+          option genres[14] genres[14]
+          option genres[15] genres[15]
+          option genres[16] genres[16]
+        }
+      }
+      stop
+    }
+    if count(genres) == 18 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+          option genres[14] genres[14]
+          option genres[15] genres[15]
+          option genres[16] genres[16]
+          option genres[17] genres[17]
+        }
+      }
+      stop
+    }
+    if count(genres) == 19 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+          option genres[14] genres[14]
+          option genres[15] genres[15]
+          option genres[16] genres[16]
+          option genres[17] genres[17]
+          option genres[18] genres[18]
+        }
+      }
+      stop
+    }
+    if count(genres) == 20 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+          option genres[14] genres[14]
+          option genres[15] genres[15]
+          option genres[16] genres[16]
+          option genres[17] genres[17]
+          option genres[18] genres[18]
+          option genres[19] genres[19]
+        }
+      }
+      stop
+    }
+    if count(genres) == 21 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+          option genres[14] genres[14]
+          option genres[15] genres[15]
+          option genres[16] genres[16]
+          option genres[17] genres[17]
+          option genres[18] genres[18]
+          option genres[19] genres[19]
+          option genres[20] genres[20]
+        }
+      }
+      stop
+    }
+    if count(genres) == 22 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+          option genres[14] genres[14]
+          option genres[15] genres[15]
+          option genres[16] genres[16]
+          option genres[17] genres[17]
+          option genres[18] genres[18]
+          option genres[19] genres[19]
+          option genres[20] genres[20]
+          option genres[21] genres[21]
+        }
+      }
+      stop
+    }
+    if count(genres) == 23 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+          option genres[14] genres[14]
+          option genres[15] genres[15]
+          option genres[16] genres[16]
+          option genres[17] genres[17]
+          option genres[18] genres[18]
+          option genres[19] genres[19]
+          option genres[20] genres[20]
+          option genres[21] genres[21]
+          option genres[22] genres[22]
+        }
+      }
+      stop
+    }
+    if count(genres) == 24 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+          option genres[14] genres[14]
+          option genres[15] genres[15]
+          option genres[16] genres[16]
+          option genres[17] genres[17]
+          option genres[18] genres[18]
+          option genres[19] genres[19]
+          option genres[20] genres[20]
+          option genres[21] genres[21]
+          option genres[22] genres[22]
+          option genres[23] genres[23]
+        }
+      }
+      stop
+    }
+    if count(genres) == 25 {
+      reply ephemeral {
+        content "どのゲームジャンルの募集ですか？"
+        timeout 300
+        select recruit_genre "ゲームジャンルを選んでください" {
+          option genres[0] genres[0]
+          option genres[1] genres[1]
+          option genres[2] genres[2]
+          option genres[3] genres[3]
+          option genres[4] genres[4]
+          option genres[5] genres[5]
+          option genres[6] genres[6]
+          option genres[7] genres[7]
+          option genres[8] genres[8]
+          option genres[9] genres[9]
+          option genres[10] genres[10]
+          option genres[11] genres[11]
+          option genres[12] genres[12]
+          option genres[13] genres[13]
+          option genres[14] genres[14]
+          option genres[15] genres[15]
+          option genres[16] genres[16]
+          option genres[17] genres[17]
+          option genres[18] genres[18]
+          option genres[19] genres[19]
+          option genres[20] genres[20]
+          option genres[21] genres[21]
+          option genres[22] genres[22]
+          option genres[23] genres[23]
+          option genres[24] genres[24]
+        }
+      }
+      stop
+    }
+    reply ephemeral "ジャンルが多すぎます。運営に確認してください。"
+  }
+
+  on select recruit_genre {
+    guild_only
+    if member_store.blacklisted {
+      reply ephemeral "募集を作成できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+      stop
+    }
+    if not dict_has(guild_store.recruit_routes, selected) {
+      reply ephemeral "そのジャンルは削除されています。もう一度パネルから始めてください。"
+      stop
+    }
+    session_set(recruit_pending_key(), selected, {ttl_seconds: 900})
+    show_modal recruit_form
+  }
+
+  on modal recruit_form {
+    let capacity = parse_number(trim(recruit_capacity))
+    if trim(recruit_title) == "" or trim(recruit_body) == "" {
+      reply ephemeral "タイトルと募集内容は必須です。もう一度入力し直してください。"
+      stop
+    }
+    if capacity < 1 or capacity > 50 {
+      reply ephemeral "募集人数は1〜50人で入力してください。もう一度入力し直してください。"
+      stop
+    }
+    let genre = session_get(recruit_pending_key(), "")
+    session_delete(recruit_pending_key())
+    let state = {title: trim(recruit_title), schedule: trim(recruit_schedule), body: recruit_body, note: trim(recruit_note), capacity: capacity, creator_id: author.id, creator_name: author.display_name, closed: false, participants: [], participant_names: [], genre: genre}
+    if genre != "" {
+      let route = dict_get(guild_store.recruit_routes, genre, {})
+      let target = find_channel(guild, dict_get(route, "channel_id", ""))
+      if target exists {
+      } else {
+        reply ephemeral "ジャンル「{genre}」の投稿先チャンネルが見つかりませんでした。募集は投稿していません。運営に確認してください。"
+        stop
+      }
+      let sent = send target {
+        embed {
+          title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
+          description truncate_text(recruit_text(state), 3500)
+          color recruit_color(state)
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+        buttons {
+          button recruit_join "参加する" style success persistent
+          button recruit_leave "辞退する" style secondary persistent
+          button recruit_toggle "締切／再開" style danger persistent
+        }
+      }
+      save_recruit(sent.id, state)
+      reply ephemeral "募集を {channel_link(target.name, target.id)} へ投稿しました。"
+      stop
+    }
+    let sent = reply {
+      embed {
+        title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
+        description truncate_text(recruit_text(state), 3500)
+        color recruit_color(state)
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+      buttons {
+        button recruit_join "参加する" style success persistent
+        button recruit_leave "辞退する" style secondary persistent
+        button recruit_toggle "締切／再開" style danger persistent
+      }
+    }
+    save_recruit(sent.id, state)
+  }
+
+  on button recruit_join {
+    if member_store.blacklisted {
+      reply ephemeral "募集に参加できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+      stop
+    }
+    let state = load_recruit(message.id)
+    if count(state) == 0 {
+      reply ephemeral "この募集は見つかりませんでした。"
+      stop
+    }
+    if dict_get(state, "closed", false) {
+      reply ephemeral "この募集は締め切られています。"
+      stop
+    }
+    let participants = dict_get(state, "participants", [])
+    let names = dict_get(state, "participant_names", [])
+    if list_contains(participants, author.id) {
+      reply ephemeral "既にこの募集に参加しています。"
+      stop
+    }
+    if count(participants) >= dict_get(state, "capacity", 0) {
+      reply ephemeral "この募集は満員です。"
+      stop
+    }
+    append(participants, author.id)
+    append(names, author.display_name)
+    dict_set(state, "participants", participants)
+    dict_set(state, "participant_names", names)
+    save_recruit(dict_get(state, "_message_id", message.id), state)
+    update {
+      embed {
+        title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
+        description truncate_text(recruit_text(state), 3500)
+        color recruit_color(state)
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+      buttons {
+        button recruit_join "参加する" style success persistent
+        button recruit_leave "辞退する" style secondary persistent
+        button recruit_toggle "締切／再開" style danger persistent
+      }
+    }
+    reply ephemeral "募集に参加しました。"
+  }
+
+  on button recruit_leave {
+    let state = load_recruit(message.id)
+    if count(state) == 0 {
+      reply ephemeral "この募集は見つかりませんでした。"
+      stop
+    }
+    let participants = dict_get(state, "participants", [])
+    let names = dict_get(state, "participant_names", [])
+    if not list_contains(participants, author.id) {
+      reply ephemeral "この募集には参加していません。"
+      stop
+    }
+    let kept_ids = []
+    let kept_names = []
+    let index = 0
+    for participant_id in participants {
+      index += 1
+      if participant_id != author.id {
+        append(kept_ids, participant_id)
+        if index <= count(names) {
+          append(kept_names, names[index - 1])
+        }
+      }
+    }
+    dict_set(state, "participants", kept_ids)
+    dict_set(state, "participant_names", kept_names)
+    save_recruit(dict_get(state, "_message_id", message.id), state)
+    update {
+      embed {
+        title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
+        description truncate_text(recruit_text(state), 3500)
+        color recruit_color(state)
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+      buttons {
+        button recruit_join "参加する" style success persistent
+        button recruit_leave "辞退する" style secondary persistent
+        button recruit_toggle "締切／再開" style danger persistent
+      }
+    }
+    reply ephemeral "辞退しました。"
+  }
+
+  on button recruit_toggle {
+    let state = load_recruit(message.id)
+    if count(state) == 0 {
+      reply ephemeral "この募集は見つかりませんでした。"
+      stop
+    }
+    if author.id != dict_get(state, "creator_id", "") and not is_staff() {
+      reply ephemeral "締切と再開は募集者本人（または夜衛以上の役職・サーバー管理権限の保持者）だけができます。"
+      stop
+    }
+    dict_set(state, "closed", not dict_get(state, "closed", false))
+    save_recruit(dict_get(state, "_message_id", message.id), state)
+    update {
+      embed {
+        title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
+        description truncate_text(recruit_text(state), 3500)
+        color recruit_color(state)
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+      buttons {
+        button recruit_join "参加する" style success persistent
+        button recruit_leave "辞退する" style secondary persistent
+        button recruit_toggle "締切／再開" style danger persistent
+      }
+    }
+    if dict_get(state, "closed", false) {
+      reply ephemeral "募集を締め切りました。参加者はこのまま残ります。"
+    } else {
+      reply ephemeral "募集を再開しました。"
+    }
+  }
+}

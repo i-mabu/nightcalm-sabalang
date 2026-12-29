@@ -24,6 +24,8 @@ from sabalang.loader import load_program
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+from bot_source import read_bot_source
+
 
 def descriptions(result) -> list[str]:
     """💡 送信された埋め込みの説明を集める。"""
@@ -37,7 +39,7 @@ def descriptions(result) -> list[str]:
 def main() -> None:
     """💡 削除ログの名前表示と本文・補足の切り分けを検査する。"""
     # 💡 静的検査: ログ送信文面にメンション単独表示が残っていないこと
-    source = (ROOT / "kagenui.saba").read_text(encoding="utf-8")
+    source = read_bot_source("kagenui.saba")
     for line in source.splitlines():
         if "send_log" in line:
             assert ".mention}" not in line, (

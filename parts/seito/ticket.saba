@@ -1,0 +1,453 @@
+# 📌 seito の分割ファイル: チケット受付とボタン操作
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension seito_ticket {
+  # 📌 /ticket チケット（個別相談）受付
+  command_group ticket {
+    description "チケット（個別相談）受付を設定します"
+    guild_only
+
+    command panel {
+      description "チケット受付パネルを投稿します"
+
+      option channel: channel {
+        description "パネルの投稿先チャンネル"
+        required
+      }
+
+      option category: channel {
+        description "チケットチャンネルの作成先カテゴリー"
+        required
+      }
+
+      option staff_role: role {
+        description "チケットに対応する運営ロール"
+        required
+      }
+
+      option record_channel: channel {
+        description "チケットを閉じたときの記録先フォーラム（任意）"
+      }
+
+      option closed_category: channel {
+        description "closedチケットの移動先カテゴリー（任意）"
+      }
+
+      option mention_role: role {
+        description "作成時にメンションする専用ロール（任意）"
+      }
+
+      if not is_admin_staff() {
+        reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      # 🔐 @everyoneを担当にすると全員がチケットを見られるため拒否します
+      if staff_role.id == guild.id {
+        reply ephemeral "チケット受付パネルは設置されませんでした。@everyoneはチケット担当ロールに指定できません。運営専用のロールを指定してください。"
+        stop
+      }
+      if mention_role exists and mention_role.id == guild.id {
+        reply ephemeral "チケット受付パネルは設置されませんでした。@everyoneはメンション先ロールに指定できません。運営専用のロールを指定してください。"
+        stop
+      }
+      # 🔐 作成時点から非公開にするため、カテゴリー自体の閲覧拒否が必須です
+      if not category_is_private(category.id) {
+        reply ephemeral "チケット受付パネルは設置されませんでした。作成先カテゴリーの@everyone閲覧を拒否してから、もう一度設置してください（新規チケットはカテゴリーの権限を同期して作られるためです）。"
+        stop
+      }
+      guild_store.ticket_category = category.id
+      guild_store.ticket_staff_role = staff_role.id
+      if record_channel exists {
+        guild_store.ticket_record_channel = record_channel.id
+      } else {
+        guild_store.ticket_record_channel = ""
+      }
+      if closed_category exists {
+        guild_store.ticket_closed_category = closed_category.id
+      } else {
+        guild_store.ticket_closed_category = ""
+      }
+      if mention_role exists {
+        guild_store.ticket_mention_role = mention_role.id
+      } else {
+        guild_store.ticket_mention_role = ""
+      }
+      send channel {
+        embed {
+          title "🎫 チケット受付"
+          description "運営への個別相談は、下のボタンからチケットを開いてください。\n押すと確認画面が出るので、誤って押しても大丈夫です。チケット内はあなたと運営だけが見られます（同時に開けるのは1人1件まで）。\n閉じたチケットは閲覧のみで7日間残り、再オープンもできます。誤って開いた場合は、5分以内で発言が無ければ取り消せます。"
+          color "#5865F2"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+        buttons {
+          button ticket_open "チケットを開く" style primary persistent
+        }
+      }
+      reply ephemeral "チケット受付パネルを設置しました。"
+    }
+
+    command close {
+      description "このチケットを閉じます（通常はclosed化、月隠れは削除）"
+      bot_permission manage_channels, manage_roles, read_message_history, create_public_threads
+      guild_only
+
+      let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
+      let owner_id = dict_get(ticket, "owner_id", "")
+      if owner_id == "" {
+        reply ephemeral "チケットを閉じられませんでした。このチャンネルはチケットではありません。チケットのチャンネルで実行してください。"
+        stop
+      }
+      if author.id != owner_id and not is_staff() {
+        reply ephemeral "チケットを閉じられませんでした。閉じられるのは、開いた本人と運営だけです。本人または運営に依頼してください。"
+        stop
+      }
+      if dict_get(ticket, "state", "open") != "open" {
+        reply ephemeral "このチケットはすでに閉じられているか、取り消されています。closedチケットを再オープンする場合は「再オープンする」ボタンか /ticket reopen を使ってください。"
+        stop
+      }
+      let result = close_ticket(channel, ticket, author.mention)
+      if result == "deleted" {
+        reply ephemeral "月隠れ相談を閉じました（記録は残しません）。"
+      } else {
+        reply ephemeral "チケットを閉じました。このチャンネルは閲覧のみになり、7日後に自動で削除されます。"
+      }
+    }
+
+    command reopen {
+      description "closedチケットを再オープンします"
+      bot_permission manage_channels, manage_roles
+      guild_only
+
+      let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
+      let owner_id = dict_get(ticket, "owner_id", "")
+      if owner_id == "" or dict_get(ticket, "kind", "") == "tsukigakure" {
+        reply ephemeral "再オープンできませんでした。このチャンネルは再オープンできるチケットではありません。"
+        stop
+      }
+      if author.id != owner_id and not is_staff() {
+        reply ephemeral "再オープンできませんでした。再オープンできるのは、開いた本人と運営だけです。"
+        stop
+      }
+      if dict_get(ticket, "state", "open") != "closed" {
+        reply ephemeral "再オープンできるのはclosedチケットだけです（取り消されたチケットは再オープンできません）。"
+        stop
+      }
+      reopen_ticket(channel, ticket)
+      reply ephemeral "チケットを再オープンしました。"
+    }
+
+    command list {
+      description "開いているチケットとclosed・cancelledチケットの一覧（運営用）"
+      guild_only
+
+      if not is_staff() {
+        reply ephemeral "実行できませんでした。この操作は運営役職（またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      let lines = []
+      for channel_id, ticket in guild_store.ticket_channels {
+        if dict_get(ticket, "kind", "") != "tsukigakure" {
+          append(lines, "{channel_link_by_id(channel_id)} / 状態: {dict_get(ticket, \"state\", \"open\")} / 番号: {dict_get(ticket, \"ticket_id\", \"未採番\")} / 開いた人: <@{dict_get(ticket, \"owner_id\", \"\")}> / 担当: {dict_get(ticket, \"assignee_name\", \"未担当\")} / 優先度: {dict_get(ticket, \"priority\", \"通常\")}")
+        }
+      }
+      if count(lines) == 0 {
+        reply ephemeral "チケットはありません。"
+      } else {
+        reply ephemeral "チケット一覧（全{count(lines)}件）:\n{join(lines, \"\\n\")}"
+      }
+    }
+  }
+
+  # 💡 チケットを開くボタン。誤操作対策として、まず本人だけに見える
+  # 💡 確認画面を出し、「開く」を押した場合だけチャンネルを作ります
+  on button ticket_open {
+    guild_only
+    if guild_store.ticket_category == "" or guild_store.ticket_staff_role == "" {
+      reply ephemeral "チケットを開けませんでした。受付の設定がまだ完了していません。運営に連絡してください。"
+      stop
+    }
+    let existing = open_ticket_channel_id(author.id, "")
+    if existing != "" {
+      reply ephemeral "すでに開いているチケットがあります（{channel_link_by_id(existing)}）。そちらで相談を続けてください。"
+      stop
+    }
+    let left = ticket_cooldown_left(author.id, "")
+    if left > 0 {
+      reply ephemeral "チケットを開けませんでした。前のチケットを閉じた直後のため、あと約{left}分待ってから開いてください。"
+      stop
+    }
+    reply ephemeral {
+      embed {
+        title "🎫 チケットを開きますか？"
+        description "あなたと運営だけが見られる個別相談チャンネルを作ります。誤って押した場合は「やめる」を押してください。"
+        color "#5865F2"
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+      buttons {
+        button ticket_open_confirm "開く" style primary persistent
+        button ticket_open_cancel "やめる" style secondary persistent
+      }
+    }
+  }
+
+  on button ticket_open_cancel {
+    guild_only
+    reply ephemeral "チケットは開きませんでした。"
+  }
+
+  on button ticket_open_confirm {
+    bot_permission manage_channels, manage_roles
+    guild_only
+    if guild_store.ticket_category == "" or guild_store.ticket_staff_role == "" {
+      reply ephemeral "チケットを開けませんでした。受付の設定がまだ完了していません。運営に連絡してください。"
+      stop
+    }
+    let existing = open_ticket_channel_id(author.id, "")
+    if existing != "" {
+      reply ephemeral "すでに開いているチケットがあります（{channel_link_by_id(existing)}）。そちらで相談を続けてください。"
+      stop
+    }
+    let left = ticket_cooldown_left(author.id, "")
+    if left > 0 {
+      reply ephemeral "チケットを開けませんでした。前のチケットを閉じた直後のため、あと約{left}分待ってから開いてください。"
+      stop
+    }
+    if not category_is_private(guild_store.ticket_category) {
+      reply ephemeral "チケットを開けませんでした。作成先カテゴリーの非公開設定が確認できないため、安全のため作成を止めました。運営に連絡してください。"
+      stop
+    }
+    let ticket_id = allocate_ticket_id()
+    let created = make_private_channel(ticket_channel_name("open", ticket_id), "text", guild_store.ticket_category, "チケット（{author.display_name}）")
+    let ticket = {ticket_id: ticket_id, owner_id: author.id, owner_name: author.display_name, opened_at: now_text(), last_activity_at: now_text(), state: "open", priority: "通常"}
+    set_ticket_overwrites(created, ticket, true)
+    save_ticket(created.id, ticket)
+    send created {
+      content "{author.mention} さん、チケットを開きました。（担当: {ticket_mention_text()}）"
+      silent
+      allow_mentions roles
+      embed {
+        title "🎫 チケット受付"
+        description "相談内容を書いてください。操作は下のボタンが基本です。誤って開いた場合は、5分以内でまだ発言が無ければ「取り消す」で取り消せます（cancelledチャンネルとして7日間残ります）。"
+        color "#57F287"
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+      buttons {
+        button ticket_assign "担当する" style secondary persistent
+        button ticket_priority "優先度" style secondary persistent
+        button ticket_cancel_create "取り消す" style secondary persistent
+        button ticket_close_btn "閉じる" style danger persistent
+      }
+    }
+    reply ephemeral "チケット {channel_link(created.name, created.id)} を開きました。"
+  }
+
+  on button ticket_close_btn {
+    guild_only
+    let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
+    let owner_id = dict_get(ticket, "owner_id", "")
+    if owner_id == "" {
+      reply ephemeral "このチャンネルはチケットではありません。"
+      stop
+    }
+    if author.id != owner_id and not is_staff() {
+      reply ephemeral "閉じられるのは、開いた本人と運営だけです。"
+      stop
+    }
+    if dict_get(ticket, "state", "open") != "open" {
+      reply ephemeral "このチケットはすでに閉じられているか、取り消されています。"
+      stop
+    }
+    if dict_get(ticket, "kind", "") == "tsukigakure" {
+      reply ephemeral {
+        embed {
+          title "🌙 月隠れ相談を閉じますか？"
+          description "閉じるとこの部屋は記録なしに削除されます。元に戻せません。"
+          color "#ED4245"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+        buttons {
+          button ticket_close_confirm "閉じて削除する" style danger persistent
+          button ticket_close_cancel "やめる" style secondary persistent
+        }
+      }
+    } else {
+      reply ephemeral {
+        embed {
+          title "🎫 チケットを閉じますか？"
+          description "閉じると閲覧のみのclosedチャンネルになり、7日後に自動で削除されます。再オープンもできます。"
+          color "#5865F2"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+        buttons {
+          button ticket_close_confirm "閉じる" style danger persistent
+          button ticket_close_cancel "やめる" style secondary persistent
+        }
+      }
+    }
+  }
+
+  on button ticket_close_cancel {
+    guild_only
+    reply ephemeral "チケットは閉じませんでした。"
+  }
+
+  on button ticket_close_confirm {
+    bot_permission manage_channels, manage_roles, read_message_history, create_public_threads
+    guild_only
+    let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
+    let owner_id = dict_get(ticket, "owner_id", "")
+    if owner_id == "" {
+      reply ephemeral "このチャンネルはチケットではありません。"
+      stop
+    }
+    if author.id != owner_id and not is_staff() {
+      reply ephemeral "閉じられるのは、開いた本人と運営だけです。"
+      stop
+    }
+    if dict_get(ticket, "state", "open") != "open" {
+      reply ephemeral "このチケットはすでに閉じられているか、取り消されています。"
+      stop
+    }
+    let result = close_ticket(channel, ticket, author.mention)
+    if result == "deleted" {
+      reply ephemeral "月隠れ相談を閉じました（記録は残しません）。"
+    } else {
+      reply ephemeral "チケットを閉じました。閲覧のみになり、7日後に自動で削除されます。"
+    }
+  }
+
+  on button ticket_reopen {
+    bot_permission manage_channels, manage_roles
+    guild_only
+    let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
+    let owner_id = dict_get(ticket, "owner_id", "")
+    if owner_id == "" or dict_get(ticket, "kind", "") == "tsukigakure" {
+      reply ephemeral "このチャンネルは再オープンできるチケットではありません。"
+      stop
+    }
+    if author.id != owner_id and not is_staff() {
+      reply ephemeral "再オープンできるのは、開いた本人と運営だけです。"
+      stop
+    }
+    if dict_get(ticket, "state", "open") != "closed" {
+      reply ephemeral "再オープンできるのはclosedチケットだけです（取り消されたチケットは再オープンできません）。"
+      stop
+    }
+    reopen_ticket(channel, ticket)
+    reply ephemeral "チケットを再オープンしました。"
+  }
+
+  # 💡 運営の「担当する」ボタンです（二重対応と放置を防ぎます）
+  on button ticket_assign {
+    guild_only
+    let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
+    if dict_get(ticket, "owner_id", "") == "" {
+      reply ephemeral "このチャンネルはチケットではありません。"
+      stop
+    }
+    if not is_staff() {
+      reply ephemeral "担当できるのは運営だけです。"
+      stop
+    }
+    if dict_get(ticket, "state", "open") != "open" {
+      reply ephemeral "このチケットはすでに閉じられているか、取り消されています。"
+      stop
+    }
+    dict_set(ticket, "assignee_id", author.id)
+    dict_set(ticket, "assignee_name", author.display_name)
+    save_ticket(channel.id, ticket)
+    send channel {
+      content "担当は {author.mention} さんになりました。"
+      silent
+      embed {
+        title "🎫 担当が決まりました"
+        description "担当: {author.display_name}"
+        color "#5865F2"
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+    }
+    reply ephemeral "このチケットの担当になりました。"
+  }
+
+  on button ticket_priority {
+    guild_only
+    let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
+    if dict_get(ticket, "owner_id", "") == "" {
+      reply ephemeral "このチャンネルはチケットではありません。"
+      stop
+    }
+    if not is_staff() {
+      reply ephemeral "優先度を変えられるのは運営だけです。"
+      stop
+    }
+    if dict_get(ticket, "state", "open") != "open" {
+      reply ephemeral "このチケットはすでに閉じられているか、取り消されています。"
+      stop
+    }
+    let current = dict_get(ticket, "priority", "通常")
+    let next_priority = "優先"
+    if current == "優先" {
+      next_priority = "緊急"
+    }
+    if current == "緊急" {
+      next_priority = "通常"
+    }
+    dict_set(ticket, "priority", next_priority)
+    save_ticket(channel.id, ticket)
+    if next_priority == "緊急" {
+      # 💡 緊急だけは通知が届く通常メンションにします
+      send channel {
+        content "優先度が「緊急」になりました。（担当: {ticket_mention_text()}）"
+        allow_mentions roles
+        embed {
+          title "🚨 優先度: 緊急"
+          description "このチケットは緊急対応として扱います。"
+          color "#ED4245"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    } else {
+      send channel {
+        embed {
+          title "🎫 優先度: {next_priority}"
+          description "このチケットの優先度を「{next_priority}」にしました。"
+          color "#5865F2"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+    reply ephemeral "優先度を「{next_priority}」にしました。"
+  }
+
+  # 💡 誤って開いたチケットの取り消しです（5分以内・発言なし・本人だけ）
+  # 💡 即時削除せず cancelled-<id> として閲覧のみで残し、7日後に自動削除します
+  on button ticket_cancel_create {
+    bot_permission manage_channels, manage_roles, read_message_history
+    guild_only
+    let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
+    let owner_id = dict_get(ticket, "owner_id", "")
+    if owner_id == "" or dict_get(ticket, "kind", "") == "tsukigakure" {
+      reply ephemeral "このチャンネルは取り消せるチケットではありません。"
+      stop
+    }
+    if author.id != owner_id {
+      reply ephemeral "取り消せるのは、開いた本人だけです。"
+      stop
+    }
+    if dict_get(ticket, "state", "open") != "open" {
+      reply ephemeral "このチケットはすでに閉じられているか、取り消されています。"
+      stop
+    }
+    if minutes_between(dict_get(ticket, "opened_at", now_text()), now_text()) >= 5 {
+      reply ephemeral "取り消し猶予（5分）を過ぎています。閉じる場合は「閉じる」ボタンを使ってください。"
+      stop
+    }
+    for entry in fetch_messages(channel, 50) {
+      if not entry.author.bot {
+        reply ephemeral "すでに発言があるため取り消せません。閉じる場合は「閉じる」ボタンを使ってください。"
+        stop
+      }
+    }
+    cancel_ticket(channel, ticket)
+    reply ephemeral "チケットを取り消しました。cancelledチャンネルとして閲覧のみになり、7日後に自動で削除されます。"
+  }
+}

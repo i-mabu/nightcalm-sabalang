@@ -1,0 +1,645 @@
+# 📌 kagenui の分割ファイル: 秘匿マスキング・削除ログ・ログ送信先設定
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension kagenui_log_mask {
+  # 🔐 編集・削除ログへ本文・添付を残してはいけない場所かどうかです
+  # 🔐 月隠れ相談は「記録には残しません」と案内しているため、部屋の
+  # 🔐 カテゴリー（log_excluded_targetsへ登録）・プライベートスレッド・
+  # 🔐 チケット／月隠れの命名（ticket-/closed-/cancelled-/tsukigakure-）を
+  # 🔐 すべて対象外にします。登録漏れがあっても命名で拾える二重の守りです
+  fn log_excluded_channel(target_channel: channel) {
+    if target_channel.type == "private_thread" {
+      return true
+    }
+    if dict_has(guild_store.log_excluded_targets, target_channel.id) {
+      return true
+    }
+    if target_channel.category_id != "" and dict_has(guild_store.log_excluded_targets, target_channel.category_id) {
+      return true
+    }
+    if (target_channel.type == "public_thread" or target_channel.type == "news_thread") and target_channel.parent exists and dict_has(guild_store.log_excluded_targets, target_channel.parent.id) {
+      return true
+    }
+    let name = lower(target_channel.name)
+    return starts_with(name, "ticket-") or starts_with(name, "closed-") or starts_with(name, "cancelled-") or starts_with(name, "tsukigakure-")
+  }
+
+  fn format_bytes(size: number) {
+    if size >= 1048576 {
+      let mb = round_number(size / 1048576, 1)
+      return "{mb} MB"
+    }
+    if size >= 1024 {
+      let kb = round_number(size / 1024, 1)
+      return "{kb} KB"
+    }
+    return "{size} B"
+  }
+
+  fn attachment_kind(att: attachment) {
+    if att.is_gif {
+      return "🖼️ GIF"
+    }
+    if att.is_image {
+      return "🖼️ 画像"
+    }
+    if att.is_video {
+      return "🎬 動画"
+    }
+    if att.is_audio {
+      return "🎵 音声"
+    }
+    return "📎 ファイル"
+  }
+
+  fn attachment_line(att: attachment) {
+    let name = truncate_text(mask_secrets(att.filename), 80)
+    let size = format_bytes(att.size)
+    let line = "・{attachment_kind(att)} {name}（{size}"
+    if att.width > 0 and att.height > 0 {
+      line = "{line}、{att.width}×{att.height}"
+    }
+    if att.duration_seconds > 0 {
+      let seconds = round_number(att.duration_seconds, 1)
+      line = "{line}、{seconds}秒"
+    }
+    if att.spoiler {
+      line = "{line}、スポイラー"
+    }
+    line = "{line}）"
+    if att.description != "" {
+      let note = truncate_text(mask_secrets(att.description), 120)
+      line = "{line} 説明: {note}"
+    }
+    return line
+  }
+
+  fn attachment_summary(msg: message) {
+    if msg.attachment_count == 0 {
+      return ""
+    }
+    let lines = ["**添付**"]
+    let shown = 0
+    for att in msg.attachments {
+      if shown < 5 {
+        append(lines, attachment_line(att))
+        shown += 1
+      }
+    }
+    if msg.attachment_count > shown {
+      let rest = msg.attachment_count - shown
+      append(lines, "・…ほか{rest}件")
+    }
+    return join(lines, "\n")
+  }
+
+  # 💡 URLに秘匿らしいクエリがあれば、クエリ部分を伏せて表示します
+  # 💡 Webhook URLはそのものが秘密のため、全体を伏せます
+  fn mask_url(link: string) {
+    if link == "" {
+      return ""
+    }
+    let lowered = lower(link)
+    if index_of(lowered, "discord.com/api/webhooks/") >= 0 or index_of(lowered, "discordapp.com/api/webhooks/") >= 0 {
+      return "（Webhook URLのため省略）"
+    }
+    for key in ["token=", "secret=", "password=", "passwd=", "api_key=", "apikey=", "access_key=", "auth=", "signature=", "sig="] {
+      if index_of(lowered, key) >= 0 {
+        let query_at = index_of(link, "?")
+        if query_at >= 0 {
+          return "{substring(link, 0, query_at)}?…（秘匿のため省略）"
+        }
+        return "（秘匿のため省略）"
+      }
+    }
+    return link
+  }
+
+  # 🔐 抜粋中の秘匿らしい文字列を伏せます（通常文はそのまま残します）
+  fn secret_char_kind(ch: string) {
+    if index_of("0123456789", ch) >= 0 {
+      return "digit"
+    }
+    if index_of("abcdefghijklmnopqrstuvwxyz", ch) >= 0 {
+      return "lower"
+    }
+    if index_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ", ch) >= 0 {
+      return "upper"
+    }
+    return "other"
+  }
+
+  # 🔐 文字列が英数字と記号だけのトークンらしい形か調べます
+  fn token_charset_only(word: string) {
+    let i = 0
+    # 💡 長い語でも命令数上限に当たらないよう走査は256文字まで
+    while i < word.length and i < 256 {
+      let ch = substring(word, i, i + 1)
+      if secret_char_kind(ch) == "other" and index_of("-._~+/=", ch) < 0 {
+        return false
+      }
+      i += 1
+    }
+    return true
+  }
+
+  # 🔐 長く、数字・大文字・小文字が混ざる英数字列か調べます
+  # 💡 通常の英単語・日本語・短いID・URLのホスト名は対象にしません
+  fn looks_like_long_secret(word: string) {
+    if word.length < 32 or not token_charset_only(word) {
+      return false
+    }
+    let has_digit = false
+    let has_lower = false
+    let has_upper = false
+    let i = 0
+    while i < word.length {
+      let kind = secret_char_kind(substring(word, i, i + 1))
+      if kind == "digit" {
+        has_digit = true
+      }
+      if kind == "lower" {
+        has_lower = true
+      }
+      if kind == "upper" {
+        has_upper = true
+      }
+      i += 1
+    }
+    if not (has_digit and has_lower and has_upper) {
+      return false
+    }
+    if word.length >= 40 {
+      return true
+    }
+    return index_of(word, "_") >= 0 or index_of(word, "-") >= 0 or index_of(word, "+") >= 0 or index_of(word, "/") >= 0
+  }
+
+  # 🔐 秘匿の見出し語か調べます（直後の値を伏せる判定に使います）
+  fn is_secret_label(word: string) {
+    # 💡 見出し語は最長でも13文字程度。長い語・日本語の語は調べません
+    # 💡 （語数が多い長文で命令数上限に当たらないための近道です）
+    if word.length < 5 or word.length > 20 or secret_char_kind(substring(word, 0, 1)) == "other" {
+      return false
+    }
+    let label_text = lower(word)
+    label_text = replace(label_text, ":", "")
+    label_text = replace(label_text, "=", "")
+    label_text = replace(label_text, "-", "_")
+    for known in ["token", "access_token", "refresh_token", "bot_token", "api_key", "apikey", "secret", "client_secret", "password", "passwd", "private_key", "authorization", "bearer", "webhook", "credential", "credentials"] {
+      if label_text == known {
+        return true
+      }
+    }
+    return false
+  }
+
+  # 🔐 単語1件を調べ、秘匿らしい場合だけ伏せた形を返します
+  fn mask_secret_word(word: string, after_label: boolean) {
+    # 💡 英数字で始まる200文字超の語は秘匿として伏せ、走査も省きます
+    # 💡 （長いURLは省略表示になります。日本語の長文は対象外です）
+    if word.length > 200 and secret_char_kind(substring(word, 0, 1)) != "other" {
+      return "（秘匿のため省略）"
+    }
+    # 💡 括弧などにくっついた秘匿も拾えるよう前後を剥がして調べます
+    # 💡 （剥がした中身が秘匿でなければ元の語をそのまま返します）
+    let trim_chars = "()[]<>\"'`|^*;,、。．！？；"
+    # 💡 記号だけの長い語でも命令数上限に当たらないよう剥がしは8文字まで
+    let start_at = 0
+    while start_at < word.length and start_at < 8 and index_of(trim_chars, substring(word, start_at, start_at + 1)) >= 0 {
+      start_at += 1
+    }
+    let end_at = word.length
+    while end_at > start_at and word.length - end_at < 8 and index_of(trim_chars, substring(word, end_at - 1, end_at)) >= 0 {
+      end_at -= 1
+    }
+    if start_at > 0 or end_at < word.length {
+      let core = substring(word, start_at, end_at)
+      if core != "" {
+        let masked_core = mask_secret_word(core, after_label)
+        if masked_core != core {
+          return "{substring(word, 0, start_at)}{masked_core}{substring(word, end_at, word.length)}"
+        }
+        return word
+      }
+    }
+    # 💡 短い語・日本語で始まる語（=を含まない）は秘匿判定を省きます
+    # 💡 （語数が多い長文で命令数上限に当たらないための近道です。
+    # 💡 見出し直後の値は after_label で従来どおり調べます）
+    if word.length < 8 and not after_label {
+      return word
+    }
+    if secret_char_kind(substring(word, 0, 1)) == "other" and index_of(word, "=") < 0 {
+      return word
+    }
+    let lowered = lower(word)
+    if index_of(lowered, "api/webhooks/") >= 0 and index_of(lowered, "discord") >= 0 {
+      return "（Webhook URLのため省略）"
+    }
+    if starts_with(lowered, "mfa.") and word.length >= 60 {
+      return "（秘匿のため省略）"
+    }
+    if word.length >= 16 and index_of("gxsrp", substring(lowered, 0, 1)) >= 0 {
+      for prefix in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-", "sk_live_", "rk_live_", "pk_live_"] {
+        if starts_with(lowered, prefix) {
+          return "（秘匿のため省略）"
+        }
+      }
+    }
+    if starts_with(lowered, "sk-") and word.length >= 20 {
+      return "（秘匿のため省略）"
+    }
+    if starts_with(word, "AKIA") and word.length == 20 {
+      return "（秘匿のため省略）"
+    }
+    if starts_with(word, "AIza") and word.length >= 30 {
+      return "（秘匿のため省略）"
+    }
+    let parts = split(word, ".")
+    if count(parts) == 3 and token_charset_only(word) {
+      let first_len = parts[0].length
+      let second_len = parts[1].length
+      let third_len = parts[2].length
+      if starts_with(parts[0], "eyJ") and first_len >= 10 and second_len >= 10 and third_len >= 10 {
+        return "（秘匿のため省略）"
+      }
+      if first_len >= 20 and second_len >= 5 and third_len >= 20 {
+        return "（秘匿のため省略）"
+      }
+    }
+    let eq_at = index_of(word, "=")
+    if eq_at > 0 and word.length - eq_at - 1 >= 4 {
+      let key = lower(substring(word, 0, eq_at))
+      for known in ["token", "secret", "password", "passwd", "api_key", "apikey", "access_key", "private_key", "client_secret", "auth", "signature", "sig"] {
+        if index_of(key, known) >= 0 {
+          if index_of(word, "://") >= 0 {
+            let query_at = index_of(word, "?")
+            if query_at >= 0 {
+              return "{substring(word, 0, query_at)}?…（秘匿のため省略）"
+            }
+          }
+          return "{substring(word, 0, eq_at + 1)}（秘匿のため省略）"
+        }
+      }
+    }
+    if index_of(word, "://") >= 0 {
+      let masked = word
+      for segment in split(word, "/") {
+        if looks_like_long_secret(segment) {
+          masked = replace(masked, segment, "（秘匿のため省略）")
+        }
+      }
+      return masked
+    }
+    if after_label and word.length >= 8 and token_charset_only(word) {
+      return "（秘匿のため省略）"
+    }
+    if looks_like_long_secret(word) {
+      return "（秘匿のため省略）"
+    }
+    return word
+  }
+
+  # 🔐 本文抜粋全体へマスキングを適用します（区切りと改行は保ちます）
+  fn mask_secrets(text: string) {
+    return mask_secrets_upto(text, 520)
+  }
+
+  # 🔐 表示上限に合わせて先に切ってからマスキングします
+  # 💡 切った先は表示されないので秘匿漏れにはならず、長文でも
+  # 💡 命令数上限に当たりにくくなります
+  fn mask_secrets_upto(text: string, cap: number) {
+    if text.length > cap {
+      text = substring(text, 0, cap)
+    }
+    let lowered = lower(text)
+    if index_of(lowered, "begin") >= 0 and index_of(lowered, "private key") >= 0 {
+      return "（秘密鍵のため省略）"
+    }
+    # 💡 1文字ずつの走査は長文で命令数上限に当たるため、語単位で
+    # 💡 調べます
+    let padded = replace(text, "\t", " ")
+    # 💡 表示を崩さないよう区切り記号は空白で挟まず、語の前後を
+    # 💡 剥がして調べる形（mask_secret_word側）に任せます
+    let out_lines = []
+    let after_label = false
+    for line in split(padded, "\n") {
+      let out_tokens = []
+      for token in split(line, " ") {
+        if token == "" {
+          append(out_tokens, "")
+          continue
+        }
+        append(out_tokens, mask_secret_word(token, after_label))
+        after_label = is_secret_label(token)
+      }
+      append(out_lines, join(out_tokens, " "))
+    }
+    return join(out_lines, "\n")
+  }
+
+  fn embed_summary(msg: message) {
+    if msg.embed_count == 0 {
+      return ""
+    }
+    let lines = []
+    let shown = 0
+    for emb in msg.embeds {
+      if shown < 3 {
+        shown += 1
+        let emb_title = truncate_text(mask_secrets_upto(dict_get(emb, "title", ""), 120), 100)
+        let emb_body = truncate_text(mask_secrets_upto(dict_get(emb, "description", ""), 260), 240)
+        let emb_fields = dict_get(emb, "fields", [])
+        let parts = []
+        if emb_title != "" {
+          append(parts, emb_title)
+        }
+        if emb_body != "" and emb_body != emb_title {
+          append(parts, emb_body)
+        }
+        let field_shown = 0
+        for item in emb_fields {
+          let field_name = truncate_text(mask_secrets_upto(dict_get(item, "name", ""), 60), 40)
+          let field_value = truncate_text(mask_secrets_upto(dict_get(item, "value", ""), 140), 120)
+          if field_name != "種別" and field_value != "" and field_shown < 3 {
+            field_shown += 1
+            if field_name != "" {
+              append(parts, "{field_name}: {field_value}")
+            } else {
+              append(parts, field_value)
+            }
+          }
+        }
+        if dict_get(emb, "image", "") != "" or dict_get(emb, "thumbnail", "") != "" {
+          append(parts, "画像あり")
+        }
+        if dict_get(emb, "video", "") != "" {
+          append(parts, "動画あり")
+        }
+        if count(parts) == 0 {
+          append(parts, "（内容なし）")
+        }
+        let joined = join(parts, "／")
+        append(lines, "**埋め込み** {joined}")
+        let emb_url = truncate_text(mask_secrets(mask_url(dict_get(emb, "url", ""))), 160)
+        if emb_url != "" {
+          append(lines, emb_url)
+        }
+      }
+    }
+    if msg.embed_count > shown {
+      let rest = msg.embed_count - shown
+      append(lines, "**埋め込み** …ほか{rest}件")
+    }
+    return join(lines, "\n")
+  }
+
+  fn message_extra_summary(msg: message) {
+    let lines = []
+    if msg.sticker_count > 0 {
+      let names = []
+      for sticker in msg.stickers {
+        if count(names) < 3 {
+          append(names, plain_label(sticker.name))
+        }
+      }
+      append(lines, "**スタンプ** {join(names, \"、\")}")
+    }
+    if msg.reference_id != "" {
+      if msg.reference exists {
+        let ref_excerpt = truncate_text(mask_secrets(msg.reference.content), 100)
+        let ref_author = user_label(msg.reference.author.display_name, msg.reference.author.name, msg.reference.author.id)
+        append(lines, "**返信元** {ref_author}「{ref_excerpt}」")
+      } else {
+        append(lines, "**返信元** 返信メッセージでした（元は取得できません）")
+      }
+    }
+    if msg.mention_count > 0 {
+      let names = []
+      for mentioned in msg.mentions {
+        if count(names) < 5 {
+          append(names, user_label(mentioned.display_name, mentioned.name, mentioned.id))
+        }
+      }
+      append(lines, "**メンション** {join(names, \"、\")}")
+    }
+    if count(msg.role_mentions) > 0 {
+      let names = []
+      for mentioned_role in msg.role_mentions {
+        if count(names) < 5 {
+          append(names, plain_label(mentioned_role.name))
+        }
+      }
+      append(lines, "**ロールメンション** {join(names, \"、\")}")
+    }
+    if count(msg.channel_mentions) > 0 {
+      let names = []
+      for mentioned_channel in msg.channel_mentions {
+        if count(names) < 5 {
+          append(names, channel_label(mentioned_channel.name, mentioned_channel.id))
+        }
+      }
+      append(lines, "**チャンネルメンション** {join(names, \"、\")}")
+    }
+    if msg.mention_everyone {
+      append(lines, "**全体メンション** @everyone／@here あり")
+    }
+    if msg.reaction_count > 0 {
+      let marks = []
+      for reaction in msg.reactions {
+        if count(marks) < 5 {
+          let mark = dict_get(reaction, "emoji", "")
+          let total = dict_get(reaction, "count", 0)
+          append(marks, "{mark}×{total}")
+        }
+      }
+      append(lines, "**リアクション** {join(marks, \" \")}")
+    }
+    if msg.pinned {
+      append(lines, "**ピン留め** されていたメッセージです")
+    }
+    if msg.edited {
+      append(lines, "**編集** 編集済みのメッセージでした")
+    }
+    if msg.webhook_id != "" {
+      append(lines, "**投稿種別** Webhook投稿です")
+    }
+    return join(lines, "\n")
+  }
+
+  # 💡 削除ログへ再添付するメディアを選びます（1件8MB・合計16MB・最大4件）
+  fn reattach_files(msg: message) {
+    let files = []
+    let total = 0
+    for att in msg.attachments {
+      if att.is_image or att.is_video or att.is_audio {
+        if att.size <= 8388608 and total + att.size <= 16777216 and count(files) < 4 {
+          append(files, att)
+          total += att.size
+        }
+      }
+    }
+    return files
+  }
+
+  # 💡 投稿時にメディアを一時保存します（削除後は元ファイルを取得できないため）
+  fn cache_delete_media(msg: message) {
+    let selected = reattach_files(msg)
+    if count(selected) == 0 {
+      return
+    }
+    let entries = []
+    let index = 0
+    for att in selected {
+      index += 1
+      let ext = att.extension
+      if ext == "" {
+        ext = "bin"
+      }
+      let path = "delete-log-cache/{msg.id}-{index}.{ext}"
+      try {
+        download_attachment(att, path, {max_size: 8388608, overwrite: true})
+        append(entries, {path: path, filename: att.filename, description: att.description, spoiler: att.spoiler})
+      } catch error {
+        log warn "削除ログ用の一時保存に失敗しました: {error.message}"
+      }
+    }
+    if count(entries) == 0 {
+      return
+    }
+    let cache = guild_store.delete_log_cache
+    let now_epoch = timestamp()
+    let expired = []
+    for key, value in cache {
+      if now_epoch - dict_get(value, "cached_at", 0) > 259200 {
+        append(expired, key)
+      }
+    }
+    for key in expired {
+      dict_remove(cache, key)
+    }
+    cache[msg.id] = {cached_at: now_epoch, files: entries}
+    guild_store.delete_log_cache = cache
+  }
+
+  fn cached_delete_files(msg: message) {
+    let cache = guild_store.delete_log_cache
+    let entry = dict_get(cache, msg.id, {})
+    let saved = dict_get(entry, "files", [])
+    if count(saved) > 0 {
+      dict_remove(cache, msg.id)
+      guild_store.delete_log_cache = cache
+      try {
+        let files = []
+        for item in saved {
+          append(files, local_file(dict_get(item, "path", ""), {filename: dict_get(item, "filename", ""), description: dict_get(item, "description", ""), spoiler: dict_get(item, "spoiler", false)}))
+        }
+        return files
+      } catch error {
+        log warn "一時保存したメディアを取り出せませんでした: {error.message}"
+      }
+    }
+    return reattach_files(msg)
+  }
+
+  fn send_delete_log(text: string, files: list) {
+    bot_permission attach_files
+    let target_id = resolved_log_target_id(log_channel_id("message_delete"))
+    if target_id != "" {
+      let target = find_channel(guild, target_id)
+      if target exists {
+        if count(files) > 0 {
+          try {
+            send target {
+              embed {
+                title log_title("message_delete")
+                description clip(text, 4000)
+                color log_color("message_delete")
+                footer "影縫 | 夜凪 • {now_jst_text()}"
+              }
+              attach files
+            }
+          } catch error {
+            log warn "削除ログの添付再送に失敗しました: {error.message}"
+            send_log_to(target_id, "{text}\n（添付の再送に失敗したため、情報のみ記録します）", "message_delete")
+          }
+        } else {
+          send_log_to(target_id, text, "message_delete")
+        }
+      }
+    }
+  }
+
+  fn log_needs_target(event: string) {
+    return event == "voice_category" or event == "voice_category_join" or event == "voice_category_leave" or event == "voice_channel" or event == "thread_category"
+  }
+
+  fn set_log(event: string, channel_id: string, target_id: string) {
+    if log_needs_target(event) and target_id == "" {
+      return false
+    }
+    let channels = guild_store.log_channels
+    if log_needs_target(event) {
+      channels["{event}:{target_id}"] = channel_id
+    } else {
+      channels[event] = channel_id
+    }
+    guild_store.log_channels = channels
+    return true
+  }
+
+  fn clear_log(event: string, target_id: string) {
+    if log_needs_target(event) and target_id == "" {
+      return false
+    }
+    let channels = guild_store.log_channels
+    if log_needs_target(event) {
+      dict_remove(channels, "{event}:{target_id}")
+      if dict_get(channels, "{event}_target", "") == target_id {
+        dict_remove(channels, event)
+        dict_remove(channels, "{event}_target")
+      }
+    } else {
+      dict_remove(channels, event)
+      dict_remove(channels, "{event}_target")
+    }
+    guild_store.log_channels = channels
+    return true
+  }
+
+  fn voice_log_target(kind: string, channel_id: string, category_id: string) {
+    let channel_log = targeted_log_channel_id("voice_channel", channel_id)
+    if channel_log != "" {
+      return channel_log
+    }
+    if kind == "join" {
+      let category_join_log = targeted_log_channel_id("voice_category_join", category_id)
+      if category_join_log != "" {
+        return category_join_log
+      }
+    }
+    if kind == "leave" {
+      let category_leave_log = targeted_log_channel_id("voice_category_leave", category_id)
+      if category_leave_log != "" {
+        return category_leave_log
+      }
+    }
+    let category_log = targeted_log_channel_id("voice_category", category_id)
+    if category_log != "" {
+      return category_log
+    }
+    if category_id != "" {
+      # 🔐 カテゴリーがあるのに録が未登録の入退室は全体の録へ流しません
+      # 🔐 （全体の入室録・退出録は@everyone閲覧可のため、見えない
+      # 🔐 カテゴリーのVC名・参加者が全体へ漏れる経路を塞ぎます）
+      return ""
+    }
+    if kind == "join" and raw_log_channel_id("voice_join") != "" {
+      return raw_log_channel_id("voice_join")
+    }
+    if kind == "leave" and raw_log_channel_id("voice_leave") != "" {
+      return raw_log_channel_id("voice_leave")
+    }
+    # 💡 共通も未定なら式神設定へ（カテゴリー無しのVCのみここへ来ます）
+    return log_channel_id("voice")
+  }
+}
