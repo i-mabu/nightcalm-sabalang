@@ -1759,23 +1759,24 @@ fn vc_temp_count_for(key: string, category_id: string, base_name: string) {
 }
 
 # 🎙️ 一時VC削除の猶予秒数です（対象サーバー以外は0＝従来どおり即時削除）
-# 💡 証拠保全のため空になっても少し残す形を、まず開発環境だけで試します。
-# 💡 対象はenvのサーバーID一覧、秒数はenv（既定600秒）で切り替えます
+# 💡 証拠保全のため空になっても3〜4日残し、問題行動が発覚しなければ
+# 💡 自動削除します。まず開発環境だけで試します
+# 💡 対象はenvのサーバーID一覧、秒数はenv（既定3日）で切り替えます
 fn vc_delete_grace_seconds() {
   if not (env_list("NIGHTCALM_VC_DELETE_GRACE_GUILD_IDS") contains guild.id) {
     return 0
   }
   try {
-    let seconds = parse_number(env("NIGHTCALM_VC_DELETE_GRACE_SECONDS", "600"))
+    let seconds = parse_number(env("NIGHTCALM_VC_DELETE_GRACE_SECONDS", "259200"))
     if seconds < 0 {
       return 0
     }
-    if seconds > 86400 {
-      return 86400
+    if seconds > 604800 {
+      return 604800
     }
     return seconds
   } catch error {
-    return 600
+    return 259200
   }
 }
 
@@ -1859,14 +1860,20 @@ fn temp_vc_snapshot(channel_id: string, grace_seconds: number) {
   if count(lines) == 0 {
     append(lines, "・（参加者の記録なし）")
   }
-  let grace_minutes = round_number(grace_seconds / 60, 1)
+  let grace_text = "約{round_number(grace_seconds / 60, 1)}分"
+  if grace_seconds >= 3600 {
+    grace_text = "約{round_number(grace_seconds / 3600, 1)}時間"
+  }
+  if grace_seconds >= 86400 {
+    grace_text = "約{round_number(grace_seconds / 86400, 1)}日"
+  }
   let participants_text = join(lines, "\n")
   let snapshot_target = voice_log_target("leave", target.id, target.category_id)
   if snapshot_target == "" {
     # 🔐 録が未登録のカテゴリー分は全体へ流さず、式神設定へ残します
     snapshot_target = guild_store.ops_channel_id
   }
-  send_log_to(snapshot_target, "**チャンネル** {channel_label(target.name, target.id)}\n**参加者**\n{participants_text}\n**削除猶予** 空になってから約{grace_minutes}分残してから削除します（再入室で猶予は取り消されます）", "temp_vc_grace")
+  send_log_to(snapshot_target, "**チャンネル** {channel_label(target.name, target.id)}\n**参加者**\n{participants_text}\n**削除猶予** 空になってから{grace_text}残してから削除します（再入室で猶予は取り消されます）", "temp_vc_grace")
 }
 
 # 🎙️ 空の一時VCを削除します。記録は削除に成功してから消します
@@ -2684,8 +2691,9 @@ schedule sticky_reconcile {
 }
 
 # 🎙️ 削除猶予が過ぎた空の一時VCを定期的に削除します（猶予有効サーバーだけ）
+# 💡 猶予は日単位なので、掃除は10分ごとで十分です
 schedule temp_vc_grace_sweep {
-  every 1 minutes
+  every 10 minutes
   bot_permission manage_channels
   if vc_delete_grace_seconds() > 0 {
     sweep_temp_vcs("")

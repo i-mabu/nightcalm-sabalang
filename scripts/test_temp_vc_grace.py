@@ -90,6 +90,26 @@ def check_grace() -> None:
         fake.close()
 
 
+# 💡 既定の猶予は3日（envの秒数未設定でも日単位で残る）
+def check_default_grace() -> None:
+    """💡 秒数未設定では3日残り、経過後に定期掃除で消える。"""
+    fake, guild, member, temp, operator = build({
+        "NIGHTCALM_VC_DELETE_GRACE_GUILD_IDS": GRACE_GUILD_ID,
+    })
+    try:
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        fake.set_clock(fake.clock + timedelta(days=2, hours=23))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, "既定3日の猶予前に一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(hours=2))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.deleted, "既定3日の猶予経過後に一時VCが消えていません"
+        print("temp vc grace default 3days ok")
+    finally:
+        fake.close()
+
+
 # 💡 猶予無効サーバー: 従来どおり即時削除
 def check_no_grace() -> None:
     """💡 対象サーバー以外では空になったらすぐ消える。"""
@@ -106,6 +126,7 @@ def check_no_grace() -> None:
 def main() -> None:
     """💡 猶予あり・なしの両方を流す。"""
     check_grace()
+    check_default_grace()
     check_no_grace()
 
 
