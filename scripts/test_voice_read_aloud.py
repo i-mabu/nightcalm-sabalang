@@ -192,6 +192,12 @@ def main() -> None:
         text = (ROOT / name).read_text(encoding="utf-8")
         assert "max_chars 200" in text, name
         assert "max 10000" in text and "max 100000" not in text, name
+        # 💡 結果処理中はpendingを保持し、投稿先は冒頭で固定します
+        assert "let result_channel_id = guild_store.transcribe_channel" in text, name
+        assert "clear_transcribe_pending(pending_since)" in text, name
+        # 💡 メンバー向け表示に内部の環境変数名を出しません
+        assert "whisper実接続" not in text, name
+        assert "SABA_STT_URL（または" not in text, name
         check_bot(name)
     print("voice read-aloud/transcribe: ok")
 

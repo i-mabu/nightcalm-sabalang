@@ -1211,7 +1211,7 @@ command speakers {
     reply ephemeral {
       embed {
         title "利用できる話者の一覧です（ID：キャラクター（スタイル））。"
-        description "0：四国めたん（あまあま）\n1：ずんだもん（あまあま）\n2：四国めたん（ノーマル）\n3：ずんだもん（ノーマル）\n8：春日部つむぎ（ノーマル）\n※エンジン未設定・取得失敗のため固定リストによる近似です。SABA_TTS_URLを設定すると実取得します。"
+        description "0：四国めたん（あまあま）\n1：ずんだもん（あまあま）\n2：四国めたん（ノーマル）\n3：ずんだもん（ノーマル）\n8：春日部つむぎ（ノーマル）\n※話者一覧を取得できなかったため、代表的な話者だけを表示しています。"
         color "#FEE75C"
         footer "紡言 | 夜凪 • {now_jst_text()}"
       }
@@ -1383,7 +1383,7 @@ command_group transcribe {
       } }
     reply ephemeral {
       embed {
-        title "文字起こし：whisper実接続（SABA_STT_URL設定時）"
+        title "🎙️ 文字起こし"
         description "開始要求：{requested}\n投稿先：{destination}\n受信状態：{receiving}"
         color "#5865F2"
         footer "紡言 | 夜凪 • {now_jst_text()}"
@@ -1394,31 +1394,44 @@ command_group transcribe {
 
 on recording_end {
   bot_permission connect
+  # 💡 投稿先・告知先は冒頭で固定します（処理中に次の録音が始まっても
+  # 💡 結果の投稿先がずれないようにするためです）
+  let result_channel_id = guild_store.transcribe_channel
+  let notice_channel_id = guild_store.transcribe_notice_channel
+  let discard_recording = guild_store.transcribe_discard
   guild_store.transcribe_requested = false
   guild_store.transcribe_started_by = ""
-  guild_store.transcribe_pending = false
-  guild_store.transcribe_pending_since = 0
+  guild_store.transcribe_discard = false
+  # 💡 結果の投稿が終わるまでpendingを保持し、次の録音開始を止めます
+  # 💡 （自動停止ではstopコマンドを通らないため、ここで立てます）
+  if guild_store.transcribe_pending == false {
+    guild_store.transcribe_pending = true
+    guild_store.transcribe_pending_since = timestamp()
+  }
+  let pending_since = guild_store.transcribe_pending_since
   # 💡 全員退出で自動退出した録音は、文字起こしも投稿もせず破棄します
-  if guild_store.transcribe_discard {
-    guild_store.transcribe_discard = false
+  if discard_recording {
     log "全員退出のため、文字起こし結果を投稿せず録音を破棄しました"
     delete_kept_recording(recording.path, recording.filename)
     restore_normal_voice()
+    clear_transcribe_pending(pending_since)
     stop
   }
-  if guild_store.transcribe_channel == "" {
+  if result_channel_id == "" {
     log warn "文字起こしの投稿先が未設定のため、結果を送れませんでした"
-    send_transcribe_failure("投稿先が未設定だったため、文字起こし結果を投稿できませんでした。録音は削除しました。")
+    send_transcribe_failure("投稿先が未設定だったため、文字起こし結果を投稿できませんでした。録音は削除しました。", result_channel_id, notice_channel_id)
     delete_kept_recording(recording.path, recording.filename)
     restore_normal_voice()
+    clear_transcribe_pending(pending_since)
     stop
   }
-  let target = find_channel(guild, guild_store.transcribe_channel)
+  let target = find_channel(guild, result_channel_id)
   if target == none {
     log warn "文字起こしの投稿先チャンネルが見つからないため、結果を送れませんでした"
-    send_transcribe_failure("投稿先チャンネルが見つからなかったため、文字起こし結果を投稿できませんでした。録音は削除しました。")
+    send_transcribe_failure("投稿先チャンネルが見つからなかったため、文字起こし結果を投稿できませんでした。録音は削除しました。", result_channel_id, notice_channel_id)
     delete_kept_recording(recording.path, recording.filename)
     restore_normal_voice()
+    clear_transcribe_pending(pending_since)
     stop
   }
   try {
@@ -1459,20 +1472,30 @@ on recording_end {
     }
   } catch error {
     log error "文字起こしに失敗しました: {error.message}"
-    send_transcribe_failure("SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{truncate_text(error.message, 1000)}）")
+    send_transcribe_failure("文字起こしエンジンへ接続できませんでした。時間をおいて再度お試しください。（{truncate_text(error.message, 1000)}）", result_channel_id, notice_channel_id)
   }
   # 💡 成功・失敗のどちらでも、保持した録音は残さず削除します（再試行の経路は
   # 💡 無く、同意は文字起こし目的のためです）
   delete_kept_recording(recording.path, recording.filename)
   restore_normal_voice()
+  clear_transcribe_pending(pending_since)
+}
+
+# 💡 自分の処理分のpendingだけを解除します（復旧操作で状態を戻して
+# 💡 次の録音が始まっていた場合は、そちらの状態に触れません）
+fn clear_transcribe_pending(pending_since: number) {
+  if guild_store.transcribe_pending and guild_store.transcribe_pending_since == pending_since {
+    guild_store.transcribe_pending = false
+    guild_store.transcribe_pending_since = 0
+  }
 }
 
 # 💡 失敗案内は投稿先へ、送れなければ実行チャンネルへ送ります
 # 💡 （結果そのものは投稿先以外へ出しません）
-fn send_transcribe_failure(detail: string) {
+fn send_transcribe_failure(detail: string, result_channel_id: string, notice_channel_id: string) {
   let sent = false
-  if guild_store.transcribe_channel != "" {
-    let target = find_channel(guild, guild_store.transcribe_channel)
+  if result_channel_id != "" {
+    let target = find_channel(guild, result_channel_id)
     if target exists {
       try {
         send target {
@@ -1489,8 +1512,8 @@ fn send_transcribe_failure(detail: string) {
       }
     }
   }
-  if sent == false and guild_store.transcribe_notice_channel != "" and guild_store.transcribe_notice_channel != guild_store.transcribe_channel {
-    let notice_target = find_channel(guild, guild_store.transcribe_notice_channel)
+  if sent == false and notice_channel_id != "" and notice_channel_id != result_channel_id {
+    let notice_target = find_channel(guild, notice_channel_id)
     if notice_target exists {
       try {
         send notice_target {
@@ -1512,6 +1535,10 @@ fn send_transcribe_failure(detail: string) {
 fn restore_normal_voice() {
   bot_permission connect
   guild_only
+  # 💡 次の録音がすでに始まっている場合は受信参加を維持します
+  if guild_store.transcribe_requested or voice.recording {
+    return
+  }
   if voice.connected and voice.listening {
     let humans = 0
     for vc_member in voice.channel.members {
