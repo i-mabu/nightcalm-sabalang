@@ -163,6 +163,13 @@ def main() -> None:
         assert len(found) == 1, found
         assert chunk not in found[0], found
 
+        # 💡 記号だけの長い語でも落ちない
+        result = fake.dispatch_message_delete(
+            "。" * 500 + " 通常文 " + "、" * 500,
+            author=author, channel=chat, guild=guild)
+        found = descriptions(result)
+        assert len(found) == 1, found
+
         print("vc move and mask ok")
     finally:
         fake.close()
