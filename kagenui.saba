@@ -744,6 +744,11 @@ fn looks_like_long_secret(word: string) {
 
 # 🔐 秘匿の見出し語か調べます（直後の値を伏せる判定に使います）
 fn is_secret_label(word: string) {
+  # 💡 見出し語は最長でも13文字程度。長い語・日本語の語は調べません
+  # 💡 （語数が多い長文で命令数上限に当たらないための近道です）
+  if word.length > 20 or secret_char_kind(substring(word, 0, 1)) == "other" {
+    return false
+  }
   let label_text = lower(word)
   label_text = replace(label_text, ":", "")
   label_text = replace(label_text, "=", "")
@@ -785,6 +790,15 @@ fn mask_secret_word(word: string, after_label: boolean) {
       return word
     }
   }
+  # 💡 短い語・日本語で始まる語（=を含まない）は秘匿判定を省きます
+  # 💡 （語数が多い長文で命令数上限に当たらないための近道です。
+  # 💡 見出し直後の値は after_label で従来どおり調べます）
+  if word.length < 8 and not after_label {
+    return word
+  }
+  if secret_char_kind(substring(word, 0, 1)) == "other" and index_of(word, "=") < 0 {
+    return word
+  }
   let lowered = lower(word)
   if index_of(lowered, "api/webhooks/") >= 0 and index_of(lowered, "discord") >= 0 {
     return "（Webhook URLのため省略）"
@@ -792,9 +806,11 @@ fn mask_secret_word(word: string, after_label: boolean) {
   if starts_with(lowered, "mfa.") and word.length >= 60 {
     return "（秘匿のため省略）"
   }
-  for prefix in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-", "sk_live_", "rk_live_", "pk_live_"] {
-    if starts_with(lowered, prefix) and word.length >= 16 {
-      return "（秘匿のため省略）"
+  if word.length >= 16 and index_of("gxsrp", substring(lowered, 0, 1)) >= 0 {
+    for prefix in ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "xoxa-", "xoxr-", "xoxs-", "sk_live_", "rk_live_", "pk_live_"] {
+      if starts_with(lowered, prefix) {
+        return "（秘匿のため省略）"
+      }
     }
   }
   if starts_with(lowered, "sk-") and word.length >= 20 {
