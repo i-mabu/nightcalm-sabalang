@@ -14,6 +14,10 @@
 - 最終形への🎍リアクションは元日0時30分台に集計され、記録先
   チャンネル（本番は新宵語り）へ「一緒に年を越した人たち」として
   投稿される（Botは除く・重複なし）
+- 0時台前半に止まっていても最終形は0時29分まで復旧投稿され、
+  足跡集計は失敗・停止時も2時59分まで再試行される
+- env未設定・投稿先チャンネル不在では何も投稿されず、
+  事前確認envへ本番対象を誤って入れても事前確認投稿は出ない
 
 使い方:
     python scripts/test_newyear.py
@@ -258,11 +262,120 @@ def check_other_guild() -> None:
         fake.close()
 
 
+def check_recovery() -> None:
+    """💡 停止・再起動を挟んでも最終形と足跡集計が復旧する。"""
+    # 💡 0時6分に復旧しても最終形が投稿される
+    fake, guild, channel, omikuji = build(base_environ(), PROD_GUILD)
+    try:
+        fake.set_clock(datetime(2027, 1, 1, 0, 6, tzinfo=JST))
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        texts = embed_texts(result)
+        assert any("あけましておめでとう" in text
+                   for text in texts), texts
+        # 💡 足跡集計は0時30分台に止まっていても1時台に再試行される
+        add_footprint_reactions(channel)
+        fake.set_clock(datetime(2027, 1, 1, 1, 30, tzinfo=JST))
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        texts = embed_texts(result)
+        assert any("一緒に年を越した人たち" in text
+                   for text in texts), texts
+        assert any("あかり" in text and "そら" in text
+                   for text in texts), texts
+        # 💡 集計済みのあとは再集計されない
+        fake.set_clock(datetime(2027, 1, 1, 2, 30, tzinfo=JST))
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        assert not embed_texts(result), embed_texts(result)
+        print("newyear recovery ok")
+    finally:
+        fake.close()
+
+
+def check_env_safety() -> None:
+    """💡 env未設定・投稿先不在・事前確認env誤設定では投稿されない。"""
+    # 💡 年越しenvが未設定なら本番・事前確認とも何もしない
+    environ = {
+        "NIGHTCALM_ALLOWED_GUILD_IDS":
+            f"{PROD_GUILD},{PREVIEW_GUILD}",
+        "YANAGI_API_BASE_URL": "https://yanagisaba.pages.dev",
+        "NIGHTCALM_OMIKUJI_CHANNEL_IDS": OMIKUJI_CHANNEL,
+    }
+    for guild_id in (PROD_GUILD, PREVIEW_GUILD):
+        fake, guild, channel, omikuji = build(environ, guild_id)
+        try:
+            fake.set_clock(datetime(2026, 12, 31, 23, 55, tzinfo=JST))
+            result = fake.dispatch_schedule(
+                "newyear_countdown", guild=guild)
+            assert not embed_texts(result), embed_texts(result)
+        finally:
+            fake.close()
+
+    # 💡 投稿先チャンネルが見つからなければ投稿しない
+    environ = base_environ()
+    environ["NIGHTCALM_NEWYEAR_CHANNEL_ID"] = "200000000000000999"
+    fake, guild, channel, omikuji = build(environ, PROD_GUILD)
+    try:
+        fake.set_clock(datetime(2026, 12, 31, 23, 50, tzinfo=JST))
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        assert not embed_texts(result), embed_texts(result)
+    finally:
+        fake.close()
+
+    # 💡 事前確認envへ本番対象を誤って入れても事前確認投稿は出ない
+    environ = base_environ()
+    environ["NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS"] = PROD_GUILD
+    fake, guild, channel, omikuji = build(environ, PROD_GUILD)
+    try:
+        fake.set_clock(datetime(2026, 12, 29, 20, 0, tzinfo=JST))
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        assert not embed_texts(result), embed_texts(result)
+        # 💡 おみくじも期間外は通常表示のまま（初日の出扱いにならない）
+        result = fake.run_command(
+            "omikuji", {}, channel=omikuji, guild=guild)
+        texts = embed_texts(result)
+        assert any("今日のおみくじ" in text for text in texts), texts
+        assert not any("初日の出" in text for text in texts), texts
+        print("newyear env safety ok")
+    finally:
+        fake.close()
+
+
+def check_omikuji_periods() -> None:
+    """💡 おみくじの期間判定（12月31日・1月1日〜3日・1月4日）。"""
+    cases = [
+        (datetime(2026, 12, 31, 12, 0, tzinfo=JST), False),
+        (datetime(2027, 1, 1, 12, 0, tzinfo=JST), True),
+        (datetime(2027, 1, 3, 23, 59, tzinfo=JST), True),
+        (datetime(2027, 1, 4, 0, 1, tzinfo=JST), False),
+    ]
+    for moment, limited in cases:
+        fake, guild, channel, omikuji = build(
+            base_environ(), PROD_GUILD)
+        try:
+            fake.set_clock(moment)
+            result = fake.run_command(
+                "omikuji", {}, channel=omikuji, guild=guild)
+            texts = embed_texts(result)
+            has_limited = any(
+                "年越し限定おみくじ" in text
+                or "初日の出おみくじ" in text for text in texts)
+            assert has_limited == limited, (moment, texts)
+            # 💡 元日以外では初日の出は出ない
+            if not (moment.month == 1 and moment.day == 1):
+                assert not any(
+                    "初日の出" in text for text in texts), texts
+        finally:
+            fake.close()
+    print("newyear omikuji periods ok")
+
+
 def main() -> None:
     """💡 全ての確認を回す。"""
     check_preview()
     check_production()
     check_other_guild()
+    check_recovery()
+    check_env_safety()
+    check_omikuji_periods()
     print("newyear: ok")
 
 

@@ -1140,7 +1140,8 @@ fn newyear_countdown_aa(value: number) {
 
 # 🎍 年越し限定おみくじの期間か（1月1日〜3日、事前確認サーバーでは常時）
 fn newyear_omikuji_active() {
-  if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id {
+  # 🔐 事前確認envへ本番対象を誤って入れても、本番側を優先します
+  if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id and not (env_list("NIGHTCALM_NEWYEAR_GUILD_IDS") contains guild.id) {
     return true
   }
   let current = now("Asia/Tokyo")
@@ -1149,7 +1150,7 @@ fn newyear_omikuji_active() {
 
 # 🌅 元日か（事前確認サーバーでは初日の出おみくじを確認できるよう元日扱い）
 fn omikuji_is_newyear_day() {
-  if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id {
+  if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id and not (env_list("NIGHTCALM_NEWYEAR_GUILD_IDS") contains guild.id) {
     return true
   }
   let current = now("Asia/Tokyo")
@@ -4057,11 +4058,13 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
 fn newyear_collect_footprints(target: channel, message_id: string, preview: boolean, record_target: channel, record_channel_id: string) {
   bot_permission read_message_history
   if message_id == "" {
+    log warn "星燈: 年越しの足跡の集計先メッセージが記録されていません"
     return false
   }
   try {
     let existing = fetch_message(target, message_id)
     if existing exists == false {
+      log warn "星燈: 年越しの最終形メッセージが見つからないため足跡を集計できません"
       return false
     }
     let users = reaction_users(existing, "🎍", 100)
@@ -4170,10 +4173,11 @@ reminder newyear_tick(remaining: number, preview: boolean, channel_id: string) {
 # 🎍 年越しカウントダウン（23時50分に投稿し1分ごと、23時59分50秒から10秒ごと）
 # 🔐 対象サーバーと投稿先はenvで指定し、未設定の間は何もしません。
 # 🔐 事前確認はenvの確認用サーバー・チャンネルで、あと4分から全シーンを1回だけ行います
+# 🔐 事前確認envへ本番対象を誤って入れても、本番側を優先します
 schedule newyear_countdown {
   every 1 minutes
   bot_permission read_message_history
-  if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id {
+  if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id and not (env_list("NIGHTCALM_NEWYEAR_GUILD_IDS") contains guild.id) {
     let preview_channel_id = env("NIGHTCALM_NEWYEAR_PREVIEW_CHANNEL_ID")
     if preview_channel_id == "" {
       stop
@@ -4188,44 +4192,44 @@ schedule newyear_countdown {
         guild_store.newyear_preview_opening_stage = 6
       }
     } else {
-    if guild_store.newyear_preview_opening_stage == 0 {
-      guild_store.newyear_preview_message_id = newyear_post_countdown(preview_target, true, 4)
-      guild_store.newyear_preview_stage = 1
-      guild_store.newyear_preview_opening_stage = 1
-      let sample = send preview_target {
-        embed {
-          title "【事前確認】🌅 初日の出おみくじ（元日限定）"
-          description omikuji_description("🌅 初日の出", false)
-          color "#E67E22"
-          field "運勢" "🌅 初日の出" inline
-          field "願い事" "夜明けとともに、叶う兆し" inline
-          field "待ち人" "朝の光と一緒にやってくる" inline
-          field "失せ物" "明るい場所で見つかる" inline
-          footer "星燈 | 夜凪 • {now_jst_text()}"
+      if guild_store.newyear_preview_opening_stage == 0 {
+        guild_store.newyear_preview_message_id = newyear_post_countdown(preview_target, true, 4)
+        guild_store.newyear_preview_stage = 1
+        guild_store.newyear_preview_opening_stage = 1
+        let sample = send preview_target {
+          embed {
+            title "【事前確認】🌅 初日の出おみくじ（元日限定）"
+            description omikuji_description("🌅 初日の出", false)
+            color "#E67E22"
+            field "運勢" "🌅 初日の出" inline
+            field "願い事" "夜明けとともに、叶う兆し" inline
+            field "待ち人" "朝の光と一緒にやってくる" inline
+            field "失せ物" "明るい場所で見つかる" inline
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
         }
-      }
-      log "星燈: 年越し事前確認を投稿しました（あと4分 {guild_store.newyear_preview_message_id}、おみくじ {sample.id}）"
-    } else {
-      if guild_store.newyear_preview_opening_stage == 1 {
-        guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 3, "分")
-        guild_store.newyear_preview_opening_stage = 2
-        log "星燈: 年越し事前確認をあと3分へ編集しました（{guild_store.newyear_preview_message_id}）"
+        log "星燈: 年越し事前確認を投稿しました（あと4分 {guild_store.newyear_preview_message_id}、おみくじ {sample.id}）"
       } else {
-        if guild_store.newyear_preview_opening_stage == 2 {
-          guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 2, "分")
-          guild_store.newyear_preview_opening_stage = 3
-          log "星燈: 年越し事前確認をあと2分へ編集しました（{guild_store.newyear_preview_message_id}）"
+        if guild_store.newyear_preview_opening_stage == 1 {
+          guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 3, "分")
+          guild_store.newyear_preview_opening_stage = 2
+          log "星燈: 年越し事前確認をあと3分へ編集しました（{guild_store.newyear_preview_message_id}）"
         } else {
-          if guild_store.newyear_preview_opening_stage == 3 {
-            guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 1, "分")
-            guild_store.newyear_preview_stage = 2
-            guild_store.newyear_preview_opening_stage = 4
-            log "星燈: 年越し事前確認をあと1分へ編集しました（{guild_store.newyear_preview_message_id}）"
-            remind newyear_tick(10, true, preview_channel_id) after 50 seconds
+          if guild_store.newyear_preview_opening_stage == 2 {
+            guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 2, "分")
+            guild_store.newyear_preview_opening_stage = 3
+            log "星燈: 年越し事前確認をあと2分へ編集しました（{guild_store.newyear_preview_message_id}）"
+          } else {
+            if guild_store.newyear_preview_opening_stage == 3 {
+              guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 1, "分")
+              guild_store.newyear_preview_stage = 2
+              guild_store.newyear_preview_opening_stage = 4
+              log "星燈: 年越し事前確認をあと1分へ編集しました（{guild_store.newyear_preview_message_id}）"
+              remind newyear_tick(10, true, preview_channel_id) after 50 seconds
+            }
           }
         }
       }
-    }
     }
     stop
   }
@@ -4241,9 +4245,10 @@ schedule newyear_countdown {
   }
   let current = now("Asia/Tokyo")
   let is_countdown = current.month == 12 and current.day == 31 and current.hour == 23 and current.minute >= 50
-  let is_final = current.month == 1 and current.day == 1 and current.hour == 0 and current.minute <= 5
-  # 👣 足跡集計は元日0時30分台（失敗したら同時間帯に再試行します）
-  let is_footprints = current.month == 1 and current.day == 1 and current.hour == 0 and current.minute >= 30
+  # 🎍 最終形は0時0分〜29分（0時台前半に止まっていても復旧後に投稿します）
+  let is_final = current.month == 1 and current.day == 1 and current.hour == 0 and current.minute < 30
+  # 👣 足跡集計は元日0時30分から（失敗・停止時は2時59分まで再試行します）
+  let is_footprints = current.month == 1 and current.day == 1 and ((current.hour == 0 and current.minute >= 30) or current.hour == 1 or current.hour == 2)
   if not is_countdown and not is_final and not is_footprints {
     stop
   }
