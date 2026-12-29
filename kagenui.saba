@@ -766,12 +766,13 @@ fn mask_secret_word(word: string, after_label: boolean) {
   # 💡 括弧などにくっついた秘匿も拾えるよう前後を剥がして調べます
   # 💡 （剥がした中身が秘匿でなければ元の語をそのまま返します）
   let trim_chars = "()[]<>\"'`|^*;,、。．！？；"
+  # 💡 記号だけの長い語でも命令数上限に当たらないよう剥がしは8文字まで
   let start_at = 0
-  while start_at < word.length and index_of(trim_chars, substring(word, start_at, start_at + 1)) >= 0 {
+  while start_at < word.length and start_at < 8 and index_of(trim_chars, substring(word, start_at, start_at + 1)) >= 0 {
     start_at += 1
   }
   let end_at = word.length
-  while end_at > start_at and index_of(trim_chars, substring(word, end_at - 1, end_at)) >= 0 {
+  while end_at > start_at and word.length - end_at < 8 and index_of(trim_chars, substring(word, end_at - 1, end_at)) >= 0 {
     end_at -= 1
   }
   if start_at > 0 or end_at < word.length {
