@@ -147,6 +147,14 @@ def main() -> None:
         assert chunk not in found[0], found
         assert "通常文" in found[0], found
 
+        # 💡 長文（4000文字）の削除でもマスキングが落ちずログが出る
+        long_body = "あ" * 2000 + " token=" + chunk + " " + "い" * 2000
+        result = fake.dispatch_message_delete(
+            long_body, author=author, channel=chat, guild=guild)
+        found = descriptions(result)
+        assert len(found) == 1, found
+        assert chunk not in found[0], found
+
         print("vc move and mask ok")
     finally:
         fake.close()

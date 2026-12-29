@@ -825,6 +825,12 @@ fn mask_secret_word(word: string, after_label: boolean) {
 
 # 🔐 本文抜粋全体へマスキングを適用します（区切りと改行は保ちます）
 fn mask_secrets(text: string) {
+  # 💡 呼び出し側は最大800文字までしか表示しないため、先に切って
+  # 💡 長文（削除ログの埋め込み要約など）で命令数上限に当たらない
+  # 💡 ようにします。切った先は表示されないので秘匿漏れにはなりません
+  if text.length > 1000 {
+    text = substring(text, 0, 1000)
+  }
   let lowered = lower(text)
   if index_of(lowered, "begin") >= 0 and index_of(lowered, "private key") >= 0 {
     return "（秘密鍵のため省略）"
@@ -1568,7 +1574,7 @@ on message {
 on message_edit {
   # 🔐 チケット・月隠れ等の部屋の編集は編集録へ残しません
   if log_excluded_channel(channel) {
-    return
+    stop
   }
   let content_changed = before.content != after.content
   let attachment_changed = before.attachment_count != after.attachment_count
@@ -1614,12 +1620,12 @@ on message_delete {
   # 💡 （ここで再投稿すると、進行中の再投稿と重なって重複が残留します）
   let sticky_before = dict_get(guild_store.sticky_messages, channel.id, {})
   if message.id != "" and message.id == dict_get(sticky_before, "deleting_id", "") {
-    return
+    stop
   }
   # 💡 重複掃除・再投稿で影縫自身が消した固定コピー（deleting_ids集合と
   # 💡 同文の自前投稿）は削除ログの対象外です。名乗り等の固定文が
   if message.id != "" and (dict_get(sticky_before, "deleting_ids", []) contains message.id) {
-    return
+    stop
   }
   # 💡 集合に無い同文の自前投稿は、他人に消された現行固定の可能性が
   # 💡 あるため、削除ログだけ抑止して末尾の再投稿判定へ進めます
@@ -1635,7 +1641,7 @@ on message_delete {
       dict_remove(cache, message.id)
       guild_store.delete_log_cache = cache
     }
-    return
+    stop
   }
   let excerpt = ""
   if message.content != "" {
@@ -1695,7 +1701,7 @@ on message_delete {
 on message_bulk_delete {
   # 🔐 チケット・月隠れ等の部屋の一括削除も削除録へ残しません
   if log_excluded_channel(channel) {
-    return
+    stop
   }
   let attachment_total = 0
   let embed_total = 0
