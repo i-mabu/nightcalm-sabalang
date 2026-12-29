@@ -66,6 +66,10 @@ store guild {
   ops_channel_id: string default "" shared
   # 💡 削除ログ再添付用の一時保存（メッセージID→{cached_at, files}、3日で失効）
   delete_log_cache: dict default {}
+  # 💡 削除ログ投稿者用の一時保存（メッセージID→投稿者情報、最大1000件・3日で失効）
+  # 💡 実行系のメッセージキャッシュは再起動で消えるため、投稿者だけ永続化します
+  # 💡 （本文は保存しません。チケット・月隠れ等の部屋は記録しません）
+  delete_log_authors: dict default {}
   # 🔐 編集・削除ログへ本文を残さない対象（カテゴリーID／チャンネルID→true）
   # 🔐 チケット・月隠れ相談の部屋が入るカテゴリーを本番storeへ登録します
   log_excluded_targets: dict default {}

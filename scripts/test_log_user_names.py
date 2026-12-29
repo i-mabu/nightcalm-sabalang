@@ -110,7 +110,7 @@ def main() -> None:
             "（@operator・<@100000000000000001>）" in supplement), text
         assert "チャンネルメンション 1件" not in text, text
 
-        # 💡 名前が取れない投稿者は退会済み等の可能性を明記する
+        # 💡 名前が取れない投稿者は理由を断定せず、IDだけを出す
         unknown = FakeMember(
             id="100000000000000003", name="", display_name="")
         result = fake.dispatch_message_delete(
@@ -119,8 +119,54 @@ def main() -> None:
         found = descriptions(result)
         assert len(found) == 1, found
         assert found[0].splitlines()[0] == (
-            "**投稿者** 名前不明のユーザー（退会済み等の可能性）"
+            "**投稿者** 名前不明のユーザー"
             "（<@100000000000000003>）"), found[0]
+        assert "退会済み" not in found[0], found[0]
+
+        # 💡 投稿時に記録した投稿者は、削除時に作者情報が無くても補える
+        # 💡 （実行系キャッシュが再起動で消えた場合の再現）
+        recorded_message = FakeMessage(
+            content="再起動前の投稿", author=author, channel=channel,
+            guild=guild, id="400000000000000777")
+        fake.dispatch_event(
+            "message",
+            {"message": recorded_message, "author": author,
+             "member": author, "channel": channel, "guild": guild},
+            member=author, guild=guild)
+        nobody = FakeMember(id="", name="", display_name="")
+        deleted_message = FakeMessage(
+            content="", author=nobody, channel=channel, guild=guild,
+            id="400000000000000777", deleted=True, created_at="")
+        result = fake.dispatch_event(
+            "message_delete",
+            {"message": deleted_message, "author": nobody,
+             "member": nobody, "channel": channel, "guild": guild},
+            member=nobody, guild=guild)
+        found = descriptions(result)
+        assert len(found) == 1, found
+        assert found[0].splitlines()[0] == (
+            "**投稿者** 🌙月猫ぜっと🐈‍⬛"
+            "（@tukineko\\_zetto・<@100000000000000002>）"), found[0]
+        assert "メッセージID" not in found[0], found[0]
+        assert "**投稿時刻** " in found[0], found[0]
+
+        # 💡 記録も無い削除は理由を正しく書き、メッセージIDを残す
+        orphan_message = FakeMessage(
+            content="", author=nobody, channel=channel, guild=guild,
+            id="400000000000000888", deleted=True, created_at="")
+        result = fake.dispatch_event(
+            "message_delete",
+            {"message": orphan_message, "author": nobody,
+             "member": nobody, "channel": channel, "guild": guild},
+            member=nobody, guild=guild)
+        found = descriptions(result)
+        assert len(found) == 1, found
+        assert found[0].splitlines()[0] == (
+            "**投稿者** 不明"
+            "（Botの再起動前など、記録が無い投稿です）"), found[0]
+        assert "**メッセージID** 400000000000000888" in found[0], (
+            found[0])
+        assert "退会済み" not in found[0], found[0]
 
         # 💡 表示名とユーザー名が同じなら重ねて出さない
         same = FakeMember(
