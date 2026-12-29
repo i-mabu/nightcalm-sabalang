@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pathlib
 
+from sabalang.errors import SabaError
 from sabalang.fake import FakeChannel, FakeDiscord, FakeGuild, FakeMember
 from sabalang.loader import load_program
 
@@ -158,6 +159,34 @@ def check_behavior() -> None:
 
         # 💡 ユーザー名方式は従来どおり採番しない
         assert join(lobby_c).name.endswith("の部屋")
+
+        # 💡 削除に失敗しても記録が残り、次の退出で再試行して消える
+        # 💡 （先に記録を消すと空の一時VCが残り続ける不具合の回帰検査）
+        retry_vc = join(lobby_a)
+        original_delete = fake.adapter.delete_channel
+
+        def failing_delete(channel, options):
+            raise SabaError("削除できませんでした（テスト）")
+
+        fake.adapter.delete_channel = failing_delete
+        try:
+            fake.dispatch_voice_state(
+                new_member(), before_channel=retry_vc,
+                after_channel=None, guild=guild)
+        finally:
+            fake.adapter.delete_channel = original_delete
+        assert not retry_vc.deleted, "削除失敗のはずが消えています"
+        result = fake.run_command(
+            "vc-auto list", {}, member=operator, guild=guild)
+        descriptions = [
+            embed.get("description", "")
+            for action in result.actions
+            for embed in action.embeds
+        ]
+        assert "生成中の一時VC: 0件" not in descriptions[0], \
+            f"削除失敗後に記録が消えています: {descriptions}"
+        # 💡 もう一度入って退出すると、残っていた記録で再試行される
+        leave(retry_vc)
 
         print("temp vc numbering ok")
     finally:
