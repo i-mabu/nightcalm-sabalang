@@ -12,7 +12,7 @@ bot "星燈" {
   # 💡 非秘密の設定だけを許可リストで読みます。シークレットはbearer_env経由で渡し、
   # 💡 ここへは書きません。サイトAPIのホストはhttp allowと合わせて実ホストへ差し替えます
   env {
-    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_AI_MODEL", "NIGHTCALM_SITE_CONTACT_GUILD_IDS", "NIGHTCALM_OMIKUJI_CHANNEL_IDS"
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_AI_MODEL", "NIGHTCALM_SITE_CONTACT_GUILD_IDS", "NIGHTCALM_OMIKUJI_CHANNEL_IDS", "NIGHTCALM_NEWYEAR_GUILD_IDS", "NIGHTCALM_NEWYEAR_CHANNEL_ID", "NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS", "NIGHTCALM_NEWYEAR_PREVIEW_CHANNEL_ID"
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
   }
   http {
@@ -80,6 +80,13 @@ store guild {
   site_contact_cursor: number default -1
   site_contact_attempts: dict default {}
   site_poll_warned: boolean default false
+  # 🎍 年越しカウントダウンの投稿先メッセージと対象年（重複投稿防止）
+  newyear_message_id: string default ""
+  newyear_year: number default 0
+  newyear_finalized: boolean default false
+  # 🎍 事前確認用（開発環境だけ。0=未投稿 1=カウントダウン投稿済み 2=最終形へ編集済み）
+  newyear_preview_stage: number default 0
+  newyear_preview_message_id: string default ""
 }
 
 # 💡 Bot全体: heartbeatの記録だけです。許可・ブラックリストはenv overrideで
@@ -1057,6 +1064,86 @@ on button role_panel_5 {
   toggle_panel_role(5)
 }
 
+# 🎍 年越しの月と夜桜AA（コードブロック内で崩れない等幅想定）
+fn newyear_aa() {
+  return join(["        _..._", "      .:::::::.        *  .  *", "     :::::::::::    .     *", "     :::::::::::       *", "      `:::::::'   *       .", "        `'``'`", "   *        .        *        .", "        /\\", "       /  \\      🌸", "      / /\\ \\   🌸    🌸", "     / /  \\ \\     🌸", "    /_/    \\_\\  🌸", "       |  |", "       |  |", "    ___|  |___"], "\n")
+}
+
+# 🎍 カウントダウン数字のAA（0〜10、5行の等幅想定）
+fn newyear_digit_rows(digit: number) {
+  if digit == 0 {
+    return ["###", "# #", "# #", "# #", "###"]
+  }
+  if digit == 1 {
+    return [" # ", "## ", " # ", " # ", "###"]
+  }
+  if digit == 2 {
+    return ["## ", "  #", " # ", "#  ", "###"]
+  }
+  if digit == 3 {
+    return ["## ", "  #", " # ", "  #", "## "]
+  }
+  if digit == 4 {
+    return ["# #", "# #", "###", "  #", "  #"]
+  }
+  if digit == 5 {
+    return ["###", "#  ", "## ", "  #", "## "]
+  }
+  if digit == 6 {
+    return [" # ", "#  ", "## ", "# #", " # "]
+  }
+  if digit == 7 {
+    return ["###", "  #", " # ", " # ", " # "]
+  }
+  if digit == 8 {
+    return [" # ", "# #", " # ", "# #", " # "]
+  }
+  return [" # ", "# #", " ##", "  #", " # "]
+}
+
+fn newyear_countdown_aa(value: number) {
+  if value < 10 {
+    return join(newyear_digit_rows(value), "\n")
+  }
+  let tens = newyear_digit_rows(1)
+  let ones = newyear_digit_rows(value - 10)
+  let rows = []
+  let index = 0
+  while index < 5 {
+    append(rows, "{tens[index]}  {ones[index]}")
+    index += 1
+  }
+  return join(rows, "\n")
+}
+
+# 🎍 年越し限定おみくじの期間か（1月1日〜3日、事前確認サーバーでは常時）
+fn newyear_omikuji_active() {
+  if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id {
+    return true
+  }
+  let current = now("Asia/Tokyo")
+  return current.month == 1 and current.day <= 3
+}
+
+# 🎍 おみくじ表示（年越し期間だけAA付き限定表示にします）
+fn omikuji_title() {
+  if newyear_omikuji_active() {
+    return "🎍 年越し限定おみくじ"
+  }
+  return "🎴 今日のおみくじ"
+}
+
+fn omikuji_description(fortune: string, drawn: boolean) {
+  let suffix = ""
+  if drawn {
+    suffix = "（本日分は引き済みです）"
+  }
+  if newyear_omikuji_active() {
+    return "今日のおみくじは **{fortune}** です。{suffix}\n```\n{newyear_aa()}\n```\n月明かりと夜桜が、よい一年を運びますように。"
+  }
+  return "今日のおみくじは **{fortune}** です。{suffix}"
+}
+
 # 💡 許可チャンネルはenv NIGHTCALM_OMIKUJI_CHANNEL_IDS（カンマ区切り）で
 # 💡 チャンネルを入れます。未設定の間はどこでも引けません（設定漏れで
 # 💡 全チャンネルへ広がらないようにするため）
@@ -1087,8 +1174,8 @@ command omikuji {
   if member_store.omikuji_date == today() {
     reply ephemeral {
       embed {
-        title "🎴 今日のおみくじ"
-        description "今日のおみくじは **{member_store.omikuji_result}** です。（本日分は引き済みです）"
+        title omikuji_title()
+        description omikuji_description(member_store.omikuji_result, true)
         color "#5865F2"
         timestamp now
       }
@@ -1100,8 +1187,8 @@ command omikuji {
   member_store.omikuji_result = fortune
   reply ephemeral {
     embed {
-      title "🎴 今日のおみくじ"
-      description "今日のおみくじは **{fortune}** です。"
+      title omikuji_title()
+      description omikuji_description(fortune, false)
       color "#5865F2"
       timestamp now
     }
@@ -3754,4 +3841,216 @@ schedule ticket_maintenance {
       }
     }
   }
+}
+
+# 🎍 年越しカウントダウン投稿（対象サーバー・投稿先はenvで指定）
+fn newyear_countdown_heading(preview: boolean, text: string) {
+  if preview {
+    return "🎍 【事前確認】年越しまで、{text}"
+  }
+  return "🎍 年越しまで、{text}"
+}
+
+fn newyear_post_countdown(target: channel, preview: boolean, minutes: number) {
+  let sent = send target {
+    embed {
+      title newyear_countdown_heading(preview, "あと{minutes}分")
+      description "```\n{newyear_countdown_aa(minutes)}\n```\nまもなく新しい年がはじまります。"
+      color "#5865F2"
+      timestamp now
+    }
+  }
+  return sent.id
+}
+
+# 🎍 カウントダウン表示を編集（消えていたら新規投稿へ倒します）
+fn newyear_edit_countdown(target: channel, message_id: string, preview: boolean, value: number, unit: string) {
+  bot_permission read_message_history
+  let heading = newyear_countdown_heading(preview, "あと{value}{unit}")
+  let body = "```\n{newyear_countdown_aa(value)}\n```\nまもなく新しい年がはじまります。"
+  if message_id != "" {
+    try {
+      let existing = fetch_message(target, message_id)
+      if existing exists {
+        edit_message existing {
+          embed {
+            title heading
+            description body
+            color "#5865F2"
+            timestamp now
+          }
+        }
+        return message_id
+      }
+    } catch error {
+      log warn "星燈: 年越しカウントダウンの編集に失敗したため新規投稿します: {error.message}"
+    }
+  }
+  let sent = send target {
+    embed {
+      title heading
+      description body
+      color "#5865F2"
+      timestamp now
+    }
+  }
+  return sent.id
+}
+
+# 🎍 年越しの最終形へ編集（消えていたら新規投稿へ倒します）
+fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
+  bot_permission read_message_history
+  let heading = "🎍 あけましておめでとうございます"
+  if preview {
+    heading = "🎍 【事前確認】あけましておめでとうございます"
+  }
+  let body = "```\n{newyear_aa()}\n```\n月明かりと夜桜のもと、新しい年がはじまりました。\n本年も夜凪をよろしくお願いいたします。"
+  if message_id != "" {
+    try {
+      let existing = fetch_message(target, message_id)
+      if existing exists {
+        edit_message existing {
+          embed {
+            title heading
+            description body
+            color "#FEE75C"
+            timestamp now
+          }
+        }
+        return message_id
+      }
+    } catch error {
+      log warn "星燈: 年越しメッセージの編集に失敗したため新規投稿します: {error.message}"
+    }
+  }
+  let sent = send target {
+    embed {
+      title heading
+      description body
+      color "#FEE75C"
+      timestamp now
+    }
+  }
+  return sent.id
+}
+
+# 🎍 23時59分50秒からの10秒刻み更新（リマインダーの秒指定で刻みます）
+reminder newyear_tick(remaining: number, preview: boolean, channel_id: string) {
+  bot_permission read_message_history
+  let target = find_channel(guild, channel_id)
+  if target exists == false {
+    stop
+  }
+  if remaining > 0 {
+    if preview {
+      guild_store.newyear_preview_message_id = newyear_edit_countdown(target, guild_store.newyear_preview_message_id, true, remaining, "秒")
+      log "星燈: 年越し事前確認をあと{remaining}秒へ編集しました（{guild_store.newyear_preview_message_id}）"
+    } else {
+      guild_store.newyear_message_id = newyear_edit_countdown(target, guild_store.newyear_message_id, false, remaining, "秒")
+      log "星燈: 年越しカウントダウンをあと{remaining}秒へ編集しました（{guild_store.newyear_message_id}）"
+    }
+    remind newyear_tick(0, preview, channel_id) after remaining seconds
+    stop
+  }
+  if preview {
+    guild_store.newyear_preview_message_id = newyear_post_final(target, guild_store.newyear_preview_message_id, true)
+    guild_store.newyear_preview_stage = 3
+    log "星燈: 年越し事前確認を最終形へ編集しました（{guild_store.newyear_preview_message_id}）"
+  } else {
+    if guild_store.newyear_finalized {
+      stop
+    }
+    guild_store.newyear_message_id = newyear_post_final(target, guild_store.newyear_message_id, false)
+    guild_store.newyear_finalized = true
+    log "星燈: 年越しの最終形を投稿しました（{guild_store.newyear_message_id}）"
+  }
+}
+
+# 🎍 年越しカウントダウン（23時50分に投稿し1分ごと、23時59分50秒から10秒ごと）
+# 🔐 対象サーバーと投稿先はenvで指定し、未設定の間は何もしません。
+# 🔐 事前確認はenvの確認用サーバー・チャンネルで、あと2分から同じ間隔で1回だけ行います
+schedule newyear_countdown {
+  every 1 minutes
+  bot_permission read_message_history
+  if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id {
+    let preview_channel_id = env("NIGHTCALM_NEWYEAR_PREVIEW_CHANNEL_ID")
+    if preview_channel_id == "" {
+      stop
+    }
+    let preview_target = find_channel(guild, preview_channel_id)
+    if preview_target exists == false {
+      stop
+    }
+    if guild_store.newyear_preview_stage == 0 {
+      guild_store.newyear_preview_message_id = newyear_post_countdown(preview_target, true, 2)
+      guild_store.newyear_preview_stage = 1
+      let sample = send preview_target {
+        embed {
+          title "🎍 【事前確認】年越し限定おみくじ"
+          description omikuji_description("大吉", false)
+          color "#5865F2"
+          timestamp now
+        }
+      }
+      log "星燈: 年越し事前確認を投稿しました（カウントダウン {guild_store.newyear_preview_message_id}、おみくじ {sample.id}）"
+    } else {
+      if guild_store.newyear_preview_stage == 1 {
+        guild_store.newyear_preview_message_id = newyear_edit_countdown(preview_target, guild_store.newyear_preview_message_id, true, 1, "分")
+        guild_store.newyear_preview_stage = 2
+        log "星燈: 年越し事前確認をあと1分へ編集しました（{guild_store.newyear_preview_message_id}）"
+        remind newyear_tick(10, true, preview_channel_id) after 50 seconds
+      }
+    }
+    stop
+  }
+  if not (env_list("NIGHTCALM_NEWYEAR_GUILD_IDS") contains guild.id) {
+    stop
+  }
+  if not guild_join_allowed() {
+    stop
+  }
+  let channel_id = env("NIGHTCALM_NEWYEAR_CHANNEL_ID")
+  if channel_id == "" {
+    stop
+  }
+  let current = now("Asia/Tokyo")
+  let is_countdown = current.month == 12 and current.day == 31 and current.hour == 23 and current.minute >= 50
+  let is_final = current.month == 1 and current.day == 1 and current.hour == 0 and current.minute <= 5
+  if not is_countdown and not is_final {
+    stop
+  }
+  let target = find_channel(guild, channel_id)
+  if target exists == false {
+    log warn "星燈: 年越し投稿先チャンネルが見つかりません"
+    stop
+  }
+  if is_countdown {
+    let minutes = 60 - current.minute
+    if guild_store.newyear_year != current.year + 1 {
+      guild_store.newyear_message_id = newyear_post_countdown(target, false, minutes)
+      guild_store.newyear_year = current.year + 1
+      guild_store.newyear_finalized = false
+      log "星燈: 年越しカウントダウンを投稿しました（あと{minutes}分、{guild_store.newyear_message_id}）"
+    } else {
+      guild_store.newyear_message_id = newyear_edit_countdown(target, guild_store.newyear_message_id, false, minutes, "分")
+      log "星燈: 年越しカウントダウンをあと{minutes}分へ編集しました（{guild_store.newyear_message_id}）"
+    }
+    if current.minute == 59 {
+      let remaining = 60 - current.second
+      if remaining > 10 {
+        let delay = remaining - 10
+        remind newyear_tick(10, false, channel_id) after delay seconds
+      } else {
+        remind newyear_tick(remaining, false, channel_id) after 1 seconds
+      }
+    }
+    stop
+  }
+  if guild_store.newyear_year == current.year and guild_store.newyear_finalized {
+    stop
+  }
+  guild_store.newyear_message_id = newyear_post_final(target, guild_store.newyear_message_id, false)
+  guild_store.newyear_year = current.year
+  guild_store.newyear_finalized = true
+  log "星燈: 年越しの最終形を投稿しました（{guild_store.newyear_message_id}）"
 }
