@@ -92,6 +92,12 @@ def main() -> None:
             "🏷️ ロールが追加されました（1件）"), added_embed
         assert str(added_embed.get("color")) in (
             "#57F287", "5763719"), added_embed
+        # 💡 追加のみは空白フィールド名の余白を出さず、説明へ直接並べる
+        assert not added_embed.get("fields"), added_embed
+        assert added_embed.get("description") == (
+            "<@100000000000000002>（@tester）\n"
+            "<@&600000000000000091>"), added_embed
+        assert "\u200b" not in str(added_embed), added_embed
         removed_only = fake.dispatch_member_update(
             after, FakeMember(
                 id="100000000000000002", roles=common),
@@ -101,6 +107,11 @@ def main() -> None:
             "🏷️ ロールが外れました（1件）"), removed_embed
         assert str(removed_embed.get("color")) in (
             "#ED4245", "15548997"), removed_embed
+        assert not removed_embed.get("fields"), removed_embed
+        assert removed_embed.get("description") == (
+            "<@100000000000000002>（@tester）\n"
+            "<@&600000000000000091>"), removed_embed
+        assert "\u200b" not in str(removed_embed), removed_embed
         unchanged = fake.dispatch_member_update(
             after, after, guild=guild)
         assert descriptions(unchanged) == [], (
