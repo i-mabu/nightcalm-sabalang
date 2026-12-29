@@ -36,11 +36,17 @@ jobs:
           fail=0
           for bot in seito kagenui tsuyu kotonoha tsumugikoto; do
             echo "== $bot main"
-            (cd /tmp/main-tree && saba compile "$bot.saba" \
-              --out "/tmp/ir-main/$bot.ir.json") || fail=1
+            if ! (cd /tmp/main-tree && saba compile "$bot.saba" \
+              --out "/tmp/ir-main/$bot.ir.json") > "/tmp/$bot-main.log" 2>&1; then
+              fail=1
+              echo "::error title=$bot main compile::$(head -c 600 "/tmp/$bot-main.log" | tr '\n' ' ')"
+            fi
             echo "== $bot branch"
-            saba compile "$bot.saba" \
-              --out "/tmp/ir-branch/$bot.ir.json" || fail=1
+            if ! saba compile "$bot.saba" \
+              --out "/tmp/ir-branch/$bot.ir.json" > "/tmp/$bot-branch.log" 2>&1; then
+              fail=1
+              echo "::error title=$bot branch compile::$(head -c 600 "/tmp/$bot-branch.log" | tr '\n' ' ')"
+            fi
           done
           if [ "$fail" -ne 0 ]; then
             echo "::error::IR変換に失敗したBotがあります（上のログ参照）"
