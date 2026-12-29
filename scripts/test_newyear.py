@@ -1,0 +1,171 @@
+# 📌 年越しカウントダウンと年越し限定おみくじの回帰検査
+"""星燈の年越し企画を偽Discordで確かめる。
+
+- 事前確認サーバーでは、あと2分→あと1分→あと10秒→最終形の順に
+  同じメッセージが編集更新され、おみくじサンプルも投稿される
+- 本番想定サーバーでは12月31日23時50分にあと10分で投稿され、
+  1分ごとに編集され、23時59分50秒であと10秒、0時0分で最終形になる
+- 対象外サーバー・期間外では何も投稿されない
+- 年越し期間（1月1日〜3日）と事前確認サーバーでは、おみくじが
+  AA付き限定表示になる
+
+使い方:
+    python scripts/test_newyear.py
+"""
+
+from __future__ import annotations
+
+import os
+import pathlib
+from datetime import datetime, timedelta, timezone
+
+# 💡 bearer_envは実環境変数を見るため、検査用のダミーを入れておく
+os.environ.setdefault("YANAGI_INTEGRATION_SECRET", "test-secret")
+
+from sabalang.fake import FakeChannel, FakeDiscord, FakeGuild
+from sabalang.loader import load_program
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+JST = timezone(timedelta(hours=9))
+PROD_GUILD = "300000000000000001"
+PREVIEW_GUILD = "300000000000000002"
+OTHER_GUILD = "300000000000000003"
+CHANNEL = "200000000000000101"
+OMIKUJI_CHANNEL = "200000000000000102"
+
+
+def embed_texts(result) -> list[str]:
+    """💡 アクションの埋め込みタイトルと説明を集める。"""
+    texts = []
+    for action in result.actions:
+        for embed in getattr(action, "embeds", []) or []:
+            texts.append(embed.get("title", ""))
+            texts.append(embed.get("description", ""))
+    return texts
+
+
+def build(environ: dict[str, str], guild_id: str):
+    """💡 偽Discordとサーバーを用意する。"""
+    channel = FakeChannel(id=CHANNEL, name="announce")
+    omikuji = FakeChannel(id=OMIKUJI_CHANNEL, name="omikuji")
+    guild = FakeGuild(id=guild_id, name="夜凪",
+                      channels=[channel, omikuji])
+    fake = FakeDiscord(load_program(ROOT / "seito.saba"),
+                       environ=environ)
+    return fake, guild, channel, omikuji
+
+
+def base_environ() -> dict[str, str]:
+    """💡 共通の環境変数。"""
+    return {
+        "NIGHTCALM_ALLOWED_GUILD_IDS":
+            f"{PROD_GUILD},{PREVIEW_GUILD},{OTHER_GUILD}",
+        "YANAGI_API_BASE_URL": "https://yanagisaba.pages.dev",
+        "NIGHTCALM_OMIKUJI_CHANNEL_IDS": OMIKUJI_CHANNEL,
+        "NIGHTCALM_NEWYEAR_GUILD_IDS": PROD_GUILD,
+        "NIGHTCALM_NEWYEAR_CHANNEL_ID": CHANNEL,
+        "NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS": PREVIEW_GUILD,
+        "NIGHTCALM_NEWYEAR_PREVIEW_CHANNEL_ID": CHANNEL,
+    }
+
+
+def check_preview() -> None:
+    """💡 事前確認: あと2分→1分→10秒→最終形とおみくじサンプル。"""
+    fake, guild, channel, omikuji = build(base_environ(), PREVIEW_GUILD)
+    try:
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        texts = embed_texts(result)
+        assert any("あと2分" in text for text in texts), texts
+        assert any("年越し限定おみくじ" in text for text in texts), texts
+        assert any("🌸" in text for text in texts), texts
+
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        texts = embed_texts(result)
+        assert any("あと1分" in text for text in texts), texts
+
+        # 💡 50秒後のリマインダーであと10秒、さらに10秒で最終形
+        result = fake.advance_time(50)
+        texts = embed_texts(result)
+        assert any("あと10秒" in text for text in texts), texts
+        result = fake.advance_time(10)
+        texts = embed_texts(result)
+        assert any("あけましておめでとう" in text
+                   for text in texts), texts
+
+        # 💡 事前確認サーバーではおみくじもAA付き限定表示
+        result = fake.run_command(
+            "omikuji", {}, channel=omikuji, guild=guild)
+        texts = embed_texts(result)
+        assert any("年越し限定おみくじ" in text for text in texts), texts
+        assert any("🌸" in text for text in texts), texts
+        print("newyear preview ok")
+    finally:
+        fake.close()
+
+
+def check_production() -> None:
+    """💡 本番想定: 23時50分から1分ごと、59分50秒から10秒ごと。"""
+    fake, guild, channel, omikuji = build(base_environ(), PROD_GUILD)
+    try:
+        # 💡 期間外は何も投稿されない
+        fake.set_clock(datetime(2026, 12, 29, 20, 0, tzinfo=JST))
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        assert not embed_texts(result), embed_texts(result)
+
+        fake.set_clock(datetime(2026, 12, 31, 23, 50, tzinfo=JST))
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        texts = embed_texts(result)
+        assert any("あと10分" in text for text in texts), texts
+        assert not any("事前確認" in text for text in texts), texts
+
+        for minute in range(51, 60):
+            fake.set_clock(
+                datetime(2026, 12, 31, 23, minute, tzinfo=JST))
+            result = fake.dispatch_schedule(
+                "newyear_countdown", guild=guild)
+            texts = embed_texts(result)
+            assert any(f"あと{60 - minute}分" in text
+                       for text in texts), (minute, texts)
+
+        # 💡 23時59分50秒であと10秒、0時0分で最終形
+        result = fake.advance_time(50)
+        texts = embed_texts(result)
+        assert any("あと10秒" in text for text in texts), texts
+        result = fake.advance_time(10)
+        texts = embed_texts(result)
+        assert any("あけましておめでとう" in text
+                   for text in texts), texts
+
+        # 💡 1月1日はおみくじがAA付き限定表示
+        fake.set_clock(datetime(2027, 1, 1, 12, 0, tzinfo=JST))
+        result = fake.run_command(
+            "omikuji", {}, channel=omikuji, guild=guild)
+        texts = embed_texts(result)
+        assert any("年越し限定おみくじ" in text for text in texts), texts
+        print("newyear production ok")
+    finally:
+        fake.close()
+
+
+def check_other_guild() -> None:
+    """💡 対象外サーバーでは年越し時刻でも何も投稿されない。"""
+    fake, guild, channel, omikuji = build(base_environ(), OTHER_GUILD)
+    try:
+        fake.set_clock(datetime(2026, 12, 31, 23, 55, tzinfo=JST))
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        assert not embed_texts(result), embed_texts(result)
+        print("newyear other guild ok")
+    finally:
+        fake.close()
+
+
+def main() -> None:
+    """💡 全ての確認を回す。"""
+    check_preview()
+    check_production()
+    check_other_guild()
+    print("newyear: ok")
+
+
+if __name__ == "__main__":
+    main()

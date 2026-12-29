@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+- 星燈に年越しカウントダウンと年越し限定おみくじを追加した。
+  対象サーバー・投稿先はenv（`NIGHTCALM_NEWYEAR_GUILD_IDS` /
+  `NIGHTCALM_NEWYEAR_CHANNEL_ID`）で指定し、未設定の間は何もしない。
+  12月31日23時50分にAA数字で投稿して1分ごとに編集更新し、
+  23時59分50秒から10秒ごとに更新して、0時0分に月と夜桜のAAへ
+  最終更新する。おみくじは1月1日〜3日だけAA付き限定表示になる。
+  事前確認用env（`NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS` /
+  `NIGHTCALM_NEWYEAR_PREVIEW_CHANNEL_ID`）のサーバーでは、あと2分から
+  同じ間隔で1回だけ確認投稿する。回帰検査は
+  `scripts/test_newyear.py`。
+
 - 影縫の秘匿マスキングの入力上限を1000文字から520文字へ下げ、
   埋め込み要約では表示上限に合わせた上限で切るようにした。
   編集ログの抜粋も800文字から500文字へそろえた。語数が多い
