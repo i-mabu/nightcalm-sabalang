@@ -190,7 +190,7 @@ def check_bot(name: str) -> None:
 def main() -> None:
     for name in ("kotonoha.saba", "tsumugikoto.saba"):
         text = (ROOT / name).read_text(encoding="utf-8")
-        assert "max_chars 200" in text, name
+        assert "max_chars 100" in text, name
         assert "max 10000" in text and "max 100000" not in text, name
         # 💡 結果処理中はpendingを保持し、投稿先は冒頭で固定します
         assert "let result_channel_id = guild_store.transcribe_channel" in text, name
