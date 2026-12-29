@@ -155,6 +155,14 @@ def main() -> None:
         assert len(found) == 1, found
         assert chunk not in found[0], found
 
+        # 💡 括弧にくっついた秘匿も伏せる
+        result = fake.dispatch_message_delete(
+            "確認 [ghp_" + chunk + "abcdefABCD] と (token=" + chunk + ")",
+            author=author, channel=chat, guild=guild)
+        found = descriptions(result)
+        assert len(found) == 1, found
+        assert chunk not in found[0], found
+
         print("vc move and mask ok")
     finally:
         fake.close()
