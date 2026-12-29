@@ -1,0 +1,46 @@
+# 📌 kotonoha の分割ファイル: ブラックリスト確認とheartbeat
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension kotonoha_schedules {
+  # ⛔ サーバーがブラックリストへ登録されたら退出します（参加後の登録にも追随）
+  schedule guild_blacklist_check {
+    every 1 minutes
+    if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+      log warn "{guild.name} はブラックリスト対象のため退出します"
+      leave_guild guild reason "ブラックリスト対象です"
+    }
+  }
+
+  # 💓 heartbeat（60秒ごと。接続先は環境変数、シークレットはbearer_envで渡します）
+  schedule heartbeat {
+    every 1 minutes
+    global
+    let site_base = env("YANAGI_API_BASE_URL")
+    if site_base == "" {
+      if not global_store.heartbeat_warned {
+        global_store.heartbeat_warned = true
+        log warn "言ノ葉: YANAGI_API_BASE_URL未設定のためheartbeatは無効です（この警告は1回だけ出します）"
+      }
+      stop
+    }
+    if global_store.heartbeat_warned {
+      global_store.heartbeat_warned = false
+    }
+    try {
+      let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "read_aloud_a"}})
+      if response.ok {
+        global_store.heartbeat_count += 1
+        let recovered = global_store.heartbeat_failures > 0
+        global_store.heartbeat_failures = 0
+        if recovered or global_store.heartbeat_count % 60 == 0 {
+          log "言ノ葉: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+        }
+      } else {
+        global_store.heartbeat_failures += 1
+        log warn "言ノ葉: heartbeatに失敗しました（status {response.status}、連続{global_store.heartbeat_failures}回）"
+      }
+    } catch error {
+      global_store.heartbeat_failures += 1
+      log warn "言ノ葉: heartbeat送信に失敗しました（YANAGI_HEARTBEAT_SECRETとhttp allowのホストを確認してください）: {error.message}"
+    }
+  }
+}

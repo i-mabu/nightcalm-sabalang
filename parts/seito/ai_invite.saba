@@ -1,0 +1,275 @@
+# 📌 seito の分割ファイル: ローカルAIと招待リンク
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension seito_ai_invite {
+  # 📌 /ai ローカルAI（同一マシンのllamaへallow_localで接続）
+  # 💡 接続先はbot宣言のallow_local "127.0.0.1:8083"（llama-server）。
+  command ai {
+    description "ローカルAIに質問します"
+    guild_only
+    cooldown 10 seconds per user
+
+    option prompt: string {
+      description "AIへの質問・お題"
+      required
+      max_length 500
+    }
+
+    if member_store.blacklisted {
+      reply ephemeral "ローカルAIは利用できません。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+      stop
+    }
+    # 💡 本体の自動deferは非ephemeralの「考え中」のため、質問と回答を
+    # 💡 本人だけに見せる目的で明示のdefer ephemeralを残します
+    defer ephemeral
+    try {
+      let model = env("NIGHTCALM_AI_MODEL", "local-model")
+      let response = http_post("http://127.0.0.1:8083/v1/chat/completions", {json: {model: model, stream: false, messages: [{role: "user", content: prompt}]}})
+      if response.ok {
+        let answer = response.json.choices[0].message.content
+        followup ephemeral {
+          embed {
+            title "🤖 ローカルAI"
+            description truncate_text(answer, 3500)
+            color "#5865F2"
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      } else {
+        followup ephemeral {
+          embed {
+            title "🤖 ローカルAI"
+            description "ローカルAIから応答がありませんでした（状態コード {response.status}）。llamaが起動しているか確認してください。"
+            color "#ED4245"
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      }
+    } catch error {
+      log error "ローカルAIへの接続に失敗しました: {error.message}"
+      followup ephemeral {
+        embed {
+          title "🤖 ローカルAI"
+          description truncate_text("ローカルAIに接続できませんでした。llamaが起動しているか確認してください。（{error.message}）", 3500)
+          color "#ED4245"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+  }
+
+  # 📌 /invite 招待リンクと実績
+  command_group invite {
+    description "招待リンクを作成し、招待の記録と実績を確認します"
+    guild_only
+
+    command create {
+      description "招待リンク発行パネルを開きます（宵守・月司以上のみ、発行はボタンで行います）"
+      cooldown 60 seconds per user
+
+      option channel: channel {
+        description "招待先チャンネル（省略時はこのチャンネル）"
+      }
+
+      if staff_rank() < 3 {
+        reply ephemeral "招待リンクを発行できませんでした。発行は宵守・月司以上の運営だけができます。参加希望の方は、公式サイトの参加申請から申し込んでください。"
+        stop
+      }
+      if channel exists {
+        member_store.invite_channel_id = channel.id
+      } else {
+        member_store.invite_channel_id = ""
+      }
+      reply ephemeral {
+        embed {
+          title "🔗 招待リンク"
+          description "下のボタンで、審査を通過した方への招待リンクを発行します（1回だけ・24時間有効）。"
+          color "#5865F2"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+        buttons {
+          button invite_issue "招待リンクを作成" style primary persistent
+        }
+      }
+    }
+
+    command stats {
+      description "招待の実績を表示します"
+      bot_permission manage_guild
+      guild_only
+
+      option user: member {
+        description "対象メンバー（省略時は自分）"
+      }
+
+      let target = member
+      if user exists {
+        target = user
+      }
+      if target.id != author.id and not is_staff() {
+        reply ephemeral "他のメンバーの招待実績は、運営（夜衛以上）だけが確認できます。"
+        stop
+      }
+      let data = member_store_for(target)
+      let stats = invite_stats_for(target)
+      data.invite_uses = stats.current
+      let link_text = "未作成（/invite create から作成できます）"
+      if data.invite_code != "" {
+        link_text = data.invite_code
+        for invite in list_invites(guild) {
+          if invite.code == data.invite_code {
+            link_text = "{invite.code}（使用 {invite.uses}回）"
+          }
+        }
+      }
+      reply ephemeral {
+        embed {
+          title "🔗 {target.display_name} さんの招待実績"
+          description "招待で参加: {stats.joins}人 / 退出: {stats.leaves}人 / 現在: {stats.current}人\n招待リンク: {link_text}"
+          color "#5865F2"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+
+    command ranking {
+      description "招待ランキング（上位10人）を表示します（運営のみ）"
+      bot_permission manage_guild
+      guild_only
+      if not is_staff() {
+        reply ephemeral "招待ランキングは運営（夜衛以上）だけが確認できます。"
+        stop
+      }
+      let lines = []
+      for row in invite_stats() {
+        if row.inviter_id != "" and count(lines) < 10 {
+          let inviter = find_member(guild, row.inviter_id)
+          let inviter_name = row.inviter_id
+          if inviter exists {
+            inviter_name = inviter.display_name
+          }
+          append(lines, "{count(lines) + 1}位 {inviter_name}: 現在 {row.current}人（参加 {row.joins}人 / 退出 {row.leaves}人）")
+        }
+      }
+      if count(lines) == 0 {
+        reply ephemeral {
+          embed {
+            title "🔗 招待ランキング"
+            description "招待ランキングはまだありません。（招待経由の参加が記録されると載ります）"
+            color "#99AAB5"
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+        }
+        stop
+      }
+      reply ephemeral {
+        embed {
+          title "🔗 招待ランキング"
+          description truncate_text(join(lines, "\n") + missing_staff_roles_text(), 3500)
+          color "#FEE75C"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+
+    command recent {
+      description "最近の参加記録を表示します（運営役職が必要です）"
+      if not is_staff() {
+        reply ephemeral "実行できませんでした。この操作は運営（夜衛以上またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      let lines = []
+      for entry in recent_records("invite_joins", 10) {
+        if dict_get(entry, "known", false) {
+          append(lines, "{entry.name}（招待者: <@{dict_get(entry, \"inviter_id\", \"\")}>、{jst_text(entry.created_at)}（日本時間））")
+        } else {
+          append(lines, "{entry.name}（招待者不明、{jst_text(entry.created_at)}（日本時間））")
+        }
+      }
+      if count(lines) == 0 {
+        reply ephemeral {
+          embed {
+            title "🔗 最近の参加記録"
+            description "最近の参加記録はまだありません。"
+            color "#99AAB5"
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+        }
+        stop
+      }
+      reply ephemeral {
+        embed {
+          title "🔗 最近の参加記録"
+          description truncate_text(join(lines, "\n") + missing_staff_roles_text(), 3500)
+          color "#5865F2"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+
+    command panel {
+      description "招待リンク発行パネルをチャンネルに設置します（近侍・月主のみ）"
+
+      option channel: channel {
+        description "設置先チャンネル（省略時はこのチャンネル）"
+      }
+
+      if staff_rank() < 4 {
+        reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      if channel exists {
+        send channel {
+          embed {
+            title "🔗 招待リンク発行"
+            description "審査を通過した方への招待リンクを発行します（宵守・月司以上のみ、1回だけ・24時間有効）。"
+            color "#5865F2"
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+          buttons {
+            button invite_issue "招待リンクを作成" style primary persistent
+          }
+        }
+        reply ephemeral "招待リンク発行パネルを設置しました。"
+      } else {
+        reply {
+          embed {
+            title "🔗 招待リンク発行"
+            description "審査を通過した方への招待リンクを発行します（宵守・月司以上のみ、1回だけ・24時間有効）。"
+            color "#5865F2"
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+          buttons {
+            button invite_issue "招待リンクを作成" style primary persistent
+          }
+        }
+      }
+    }
+  }
+
+  on button invite_issue {
+    bot_permission create_instant_invite
+    guild_only
+    if staff_rank() < 3 {
+      reply ephemeral "招待リンクを発行できませんでした。発行は宵守・月司以上の運営だけができます。参加希望の方は、公式サイトの参加申請から申し込んでください。"
+      stop
+    }
+    let destination = channel
+    if member_store.invite_channel_id != "" {
+      let found = find_channel(guild, member_store.invite_channel_id)
+      if found exists {
+        destination = found
+      }
+    }
+    let invite = create_invite(destination, {max_age: 86400, max_uses: 1, unique: true, reason: "招待リンク発行: {author.id}"})
+    member_store.invite_code = invite.code
+    log "招待リンク発行: {author.mention}（{author.id}）→ {channel_link(destination.name, destination.id)} コード {invite.code}（1回だけ・24時間有効）"
+    reply ephemeral {
+      embed {
+        title "🔗 招待リンク"
+        description "招待リンクです: {invite.url}\nこのリンクは1回だけ・24時間有効です。審査を通過した本人にだけ渡してください。"
+        color "#57F287"
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+    }
+  }
+}

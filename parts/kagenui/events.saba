@@ -1,0 +1,293 @@
+# 📌 kagenui の分割ファイル: 参加・退出・ロール・メッセージ系イベント
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension kagenui_events {
+  # 📌 起動ログ
+  on ready {
+    let allowed_count = count(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"))
+    log "影縫が起動しました（環境変数の許可サーバー {allowed_count} 件）"
+  }
+
+  # 💡 許可判定: env overrideで上書きされた許可リストにあり、
+  # 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
+  fn guild_join_allowed() {
+    if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+      return false
+    }
+    return env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild.id
+  }
+
+  # 💡 （guild_leave enabled の明示opt-inと leave_guild 明示文がそろった場合だけ）
+  on guild_join {
+    if guild_join_allowed() {
+      try {
+        let snapshot = invite_snapshot()
+        log "{guild.name} は許可サーバーです（招待の基準 {snapshot.invite_count} 件を取得しました）"
+      } catch error {
+        log warn "招待の基準を取得できませんでした: {error.message}"
+      }
+    } else {
+      log warn "{guild.name} は許可リストに無い、またはブラックリスト対象のため退出します"
+      leave_guild guild reason "許可サーバーではありません"
+    }
+  }
+
+  # 💡 ブラックリスト対象には自動ロールを付与せず、拒否ログを残します
+  on member_join {
+    bot_permission manage_roles, manage_guild
+    let joined = invite_join()
+    if joined.known {
+      send_log("invite_join", "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**招待者** {user_id_label(joined.inviter_id)}\n**コード** {joined.code}")
+    }
+    if member.bot {
+      if guild_store.autorole_bot_role_id != "" and is_distributable_role_id(guild_store.autorole_bot_role_id) {
+        let bot_role = find_role(guild, guild_store.autorole_bot_role_id)
+        if bot_role exists {
+          add_role member bot_role
+        }
+      }
+    } else {
+      if member_store.blacklisted {
+        send_log("autorole_refused", "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**理由** ブラックリスト対象のため")
+      } else {
+        if guild_store.autorole_user_role_id != "" {
+          if is_distributable_role_id(guild_store.autorole_user_role_id) {
+            let user_role = find_role(guild, guild_store.autorole_user_role_id)
+            if user_role exists {
+              add_role member user_role
+            }
+          } else {
+            send_log("autorole_refused", "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**理由** 設定ロールが運営役職ロールのため")
+          }
+        }
+      }
+      if not member_store.blacklisted and guild_store.welcome_channel_id != "" and guild_store.welcome_message != "" {
+        let target = find_channel(guild, guild_store.welcome_channel_id)
+        if target exists {
+          send target truncate_text(render_template(guild_store.welcome_message, member.mention, member.id, member.name, guild.name), 1900)
+        }
+      }
+    }
+    if not (joined.known and log_channel_id("invite_join") != "" and log_channel_id("invite_join") == log_channel_id("member_join")) {
+      send_log("member_join", "**メンバー** {user_label(member.display_name, member.name, member.id)}")
+    }
+  }
+
+  on member_leave {
+    bot_permission manage_guild
+    # 💡 退出した人の一時VC参加者記録は閉じます（空判定の誤りを防ぎます）
+    temp_vc_close_participant_elsewhere(member.id, "")
+    let left = invite_leave()
+    if left.known {
+      send_log("invite_leave", "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**招待者** {user_id_label(left.inviter_id)}\n**コード** {left.code}")
+    }
+    if not member.bot {
+      if guild_store.goodbye_channel_id != "" and guild_store.goodbye_message != "" {
+        let target = find_channel(guild, guild_store.goodbye_channel_id)
+        if target exists {
+          send target truncate_text(render_template(guild_store.goodbye_message, member.mention, member.id, member.name, guild.name), 1900)
+        }
+      }
+    }
+    if not (left.known and log_channel_id("invite_leave") != "" and log_channel_id("invite_leave") == log_channel_id("member_leave")) {
+      send_log("member_leave", "**メンバー** {user_label(member.display_name, member.name, member.id)}")
+    }
+  }
+
+  # 💡 同名ロールを取り違えないよう、差分はロール名ではなくIDで判定します
+  on member_update {
+    let before_ids = []
+    for role in before.roles {
+      append(before_ids, role.id)
+    }
+    let after_ids = []
+    for role in after.roles {
+      append(after_ids, role.id)
+    }
+    let added = []
+    for role in after.roles {
+      if not (before_ids contains role.id) {
+        append(added, "<@&{role.id}>")
+      }
+    }
+    let removed = []
+    for role in before.roles {
+      if not (after_ids contains role.id) {
+        append(removed, "<@&{role.id}>")
+      }
+    }
+    if count(added) > 0 or count(removed) > 0 {
+      let member_shown = "<@{member.id}>"
+      if member.name != "" {
+        member_shown = "{member_shown}（@{plain_label(member.name)}）"
+      }
+      send_role_log(member_shown, added, removed)
+    }
+  }
+
+  # 💡 スティッキーは既定で5件・30秒間引き、every_post指定（min_count 1・
+  # 💡 min_interval 0）の固定だけ投稿のたびに最下部へ追随します
+  on message {
+    bot_permission manage_messages, read_message_history
+    guild_only
+    # 🔐 チケット・月隠れ等の部屋では削除ログ用の一時保存も行いません
+    if not log_excluded_channel(channel) {
+      cache_delete_media(message)
+    }
+    if dict_has(guild_store.sticky_messages, channel.id) and not message.author.bot {
+      # 💡 件数の加算と保存は待ちを挟まず行い、占有中の状態を上書きしません
+      let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
+      let since_count = dict_get(sticky, "since_count", 0) + 1
+      let counted = sticky_entry(sticky, dict_get(sticky, "message", ""), dict_get(sticky, "message_id", ""))
+      dict_set(counted, "since_count", since_count)
+      save_sticky(channel.id, counted)
+      if since_count >= dict_get(sticky, "min_count", 5) and timestamp() - dict_get(sticky, "reposted_at", 0) >= dict_get(sticky, "min_interval", 30) {
+        repost_sticky(channel)
+      }
+    }
+  }
+
+  # 💡 リンク投稿へDiscordが後から付ける埋め込み自動展開だけでは出しません
+  # 💡 埋め込みの削除・件数減少・同件数での内容変更は記録対象に残します
+  on message_edit {
+    # 🔐 チケット・月隠れ等の部屋の編集は編集録へ残しません
+    if log_excluded_channel(channel) {
+      stop
+    }
+    let content_changed = before.content != after.content
+    let attachment_changed = before.attachment_count != after.attachment_count
+    let embed_changed = after.embed_count < before.embed_count or (after.embed_count == before.embed_count and embed_summary(before) != embed_summary(after))
+    if not after.author.bot and (content_changed or attachment_changed or embed_changed) {
+      let lines = ["**投稿者** {member_label(after.author)}", "**チャンネル** {channel_label(channel.name, channel.id)}"]
+      if content_changed {
+        append(lines, "**変更前**")
+        append(lines, quoted_body(truncate_text(mask_secrets(before.content), 500)))
+        append(lines, "**変更後**")
+        append(lines, quoted_body(truncate_text(mask_secrets(after.content), 500)))
+      } else {
+        append(lines, "**本文** 変わっていません（埋め込み・添付の変更です）")
+      }
+      let supplement = []
+      let attachments = attachment_summary(after)
+      if attachments != "" {
+        append(supplement, attachments)
+      }
+      let embeds = embed_summary(after)
+      if embeds != "" {
+        append(supplement, embeds)
+      }
+      let extra = message_extra_summary(after)
+      if extra != "" {
+        append(supplement, extra)
+      }
+      if count(supplement) > 0 {
+        append(lines, "")
+        append(lines, "**補足**")
+        for item in supplement {
+          append(lines, item)
+        }
+      }
+      send_log("message_edit", join(lines, "\n"))
+    }
+  }
+
+  on message_delete {
+    bot_permission manage_messages, read_message_history, attach_files
+    guild_only
+    # 💡 再投稿で影縫自身が消した旧固定は、削除ログも再投稿も出しません
+    # 💡 （ここで再投稿すると、進行中の再投稿と重なって重複が残留します）
+    let sticky_before = dict_get(guild_store.sticky_messages, channel.id, {})
+    if message.id != "" and message.id == dict_get(sticky_before, "deleting_id", "") {
+      stop
+    }
+    # 💡 重複掃除・再投稿で影縫自身が消した固定コピー（deleting_ids集合と
+    # 💡 同文の自前投稿）は削除ログの対象外です。名乗り等の固定文が
+    if message.id != "" and (dict_get(sticky_before, "deleting_ids", []) contains message.id) {
+      stop
+    }
+    # 💡 集合に無い同文の自前投稿は、他人に消された現行固定の可能性が
+    # 💡 あるため、削除ログだけ抑止して末尾の再投稿判定へ進めます
+    let suppress_delete_log = false
+    if message.author.id == bot.id and dict_get(sticky_before, "message", "") != "" and message.content == dict_get(sticky_before, "message", "") {
+      suppress_delete_log = true
+    }
+    # 🔐 チケット・月隠れ等の部屋の削除は削除録へ残さず、一時保存が
+    # 🔐 残っていれば取り出さずに捨てます（再添付で本文が残らない形）
+    if log_excluded_channel(channel) {
+      let cache = guild_store.delete_log_cache
+      if dict_has(cache, message.id) {
+        dict_remove(cache, message.id)
+        guild_store.delete_log_cache = cache
+      }
+      stop
+    }
+    let excerpt = ""
+    if message.content != "" {
+      excerpt = truncate_text(mask_secrets(message.content), 500)
+    }
+    let place = channel_label(channel.name, channel.id)
+    if channel.type == "public_thread" or channel.type == "private_thread" or channel.type == "news_thread" {
+      if channel.parent exists {
+        place = "{place}（スレッド、親: {channel_label(channel.parent.name, channel.parent.id)}）"
+      } else {
+        place = "{place}（スレッド）"
+      }
+    }
+    let posted = jst_text(message.created_at)
+    let lines = ["**投稿者** {member_label(message.author)}", "**チャンネル** {place}"]
+    if posted != "" {
+      append(lines, "**投稿時刻** {posted}（日本時間）")
+    }
+    if excerpt != "" {
+      append(lines, "**本文**")
+      append(lines, quoted_body(excerpt))
+    }
+    let supplement = []
+    let attachments = attachment_summary(message)
+    if attachments != "" {
+      append(supplement, attachments)
+    }
+    let embeds = embed_summary(message)
+    if embeds != "" {
+      append(supplement, embeds)
+    }
+    let extra = message_extra_summary(message)
+    if extra != "" {
+      append(supplement, extra)
+    }
+    let files = cached_delete_files(message)
+    if count(files) > 0 {
+      append(supplement, "**再添付** ↓ メディア{count(files)}件")
+    }
+    if count(supplement) > 0 {
+      append(lines, "")
+      append(lines, "**補足**")
+      for item in supplement {
+        append(lines, item)
+      }
+    }
+    if not suppress_delete_log {
+      send_delete_log(join(lines, "\n"), files)
+    }
+    # 💡 ログ送信の間に再投稿が進んでいたら、古いIDでは再投稿しません
+    let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
+    if message.id != "" and dict_get(sticky, "message_id", "") == message.id and dict_get(sticky, "deleting_id", "") != message.id {
+      repost_sticky(channel)
+    }
+  }
+
+  on message_bulk_delete {
+    # 🔐 チケット・月隠れ等の部屋の一括削除も削除録へ残しません
+    if log_excluded_channel(channel) {
+      stop
+    }
+    let attachment_total = 0
+    let embed_total = 0
+    let sticker_total = 0
+    for msg in messages {
+      attachment_total += msg.attachment_count
+      embed_total += msg.embed_count
+      sticker_total += msg.sticker_count
+    }
+    send_log("message_delete", "**チャンネル** {channel_label(channel.name, channel.id)}\n**件数** {message_count}件\n**内訳** 添付 {attachment_total}件・埋め込み {embed_total}件・スタンプ {sticker_total}件")
+  }
+}

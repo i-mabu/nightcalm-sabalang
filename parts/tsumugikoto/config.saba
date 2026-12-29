@@ -1,0 +1,375 @@
+# 📌 tsumugikoto の分割ファイル: 読み上げ設定コマンド
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension tsumugikoto_config {
+  command_group config {
+    description "読み上げ設定（個人・サーバー）"
+    guild_only
+
+    command_group user {
+      description "自分の読み上げ設定を管理します"
+
+      command show {
+        description "現在の読み上げ設定を表示します"
+        let settings = effective_settings()
+        reply ephemeral {
+          embed {
+            title "あなたの現在の読み上げ設定です。"
+            description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+            color "#5865F2"
+            footer "紡言 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      }
+
+      command set {
+        description "指定した項目だけ読み上げ設定を変更します"
+
+        option enabled: boolean {
+          description "自動読み上げを有効にするかどうか"
+        }
+
+        option speaker: integer {
+          description "話者ID（/speakers で確認できます）"
+          min 0
+          max 10000
+          autocomplete speaker_choices
+        }
+
+        option speed: number {
+          description "話速（0.5〜2.0、既定値は1.0）"
+          min 0.5
+          max 2.0
+        }
+
+        option volume: number {
+          description "音量（0.0〜2.0、既定値は1.0）"
+          min 0.0
+          max 2.0
+        }
+
+        if speaker exists and not speaker_exists(speaker) {
+          reply ephemeral "読み上げ設定を変更できませんでした。話者ID {speaker} はエンジンにありません。/speakers で確認してください。"
+          stop
+        }
+        let changed = 0
+        if enabled exists {
+          if enabled {
+            member_store.ra_enabled = 1
+          } else {
+            member_store.ra_enabled = 0
+          }
+          changed += 1
+        }
+        if speaker exists {
+          member_store.ra_speaker = speaker
+          changed += 1
+        }
+        if speed exists {
+          member_store.ra_speed = speed
+          changed += 1
+        }
+        if volume exists {
+          member_store.ra_volume = volume
+          changed += 1
+        }
+        if changed == 0 {
+          reply ephemeral "読み上げ設定を変更できませんでした。変更する項目を1つ以上指定してください。"
+          stop
+        }
+        let settings = effective_settings()
+        reply ephemeral {
+          embed {
+            title "あなたの読み上げ設定を更新しました。"
+            description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}"
+            color "#57F287"
+            footer "紡言 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      }
+
+      command reset {
+        description "読み上げ設定を削除し、既定値に戻します"
+        let saved = 0
+        if member_store.ra_enabled > -1 {
+          saved += 1
+        }
+        if member_store.ra_speaker > -1 {
+          saved += 1
+        }
+        if member_store.ra_speed > -1 {
+          saved += 1
+        }
+        if member_store.ra_volume > -1 {
+          saved += 1
+        }
+        reset member_store.ra_enabled
+        reset member_store.ra_speaker
+        reset member_store.ra_speed
+        reset member_store.ra_volume
+        if saved == 0 {
+          reply ephemeral "あなたの読み上げ設定は保存されていなかったため、変更はありません。"
+        } else {
+          reply ephemeral "あなたの読み上げ設定を削除し、既定値に戻しました。"
+        }
+      }
+    }
+
+    command_group guild {
+      description "サーバーの読み上げ設定（変更は夜司以上、対象チャンネルは近侍・月主のみ）"
+
+      command show {
+        description "現在の読み上げ設定を表示します（夜衛以上）"
+        if staff_rank() < 1 {
+          reply ephemeral "夜衛以上の運営役職（またはサーバー管理権限保持者）だけが確認できます。"
+          stop
+        }
+        let settings = guild_settings()
+        let channel_text = "未設定（VC参加者の発言を全チャンネルで読みます）"
+        if guild_store.ra_channel != "" {
+          channel_text = "<#{guild_store.ra_channel}> のみ"
+        }
+        reply ephemeral {
+          embed {
+            title "サーバーの現在の読み上げ設定です。"
+            description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}\n読み上げ対象チャンネル：{channel_text}"
+            color "#5865F2"
+            footer "紡言 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      }
+
+      command set {
+        description "指定した項目だけ読み上げ設定を変更します"
+
+        option enabled: boolean {
+          description "自動読み上げを有効にするかどうか"
+        }
+
+        option speaker: integer {
+          description "話者ID（/speakers で確認できます）"
+          min 0
+          max 10000
+          autocomplete speaker_choices
+        }
+
+        option speed: number {
+          description "話速（0.5〜2.0、既定値は1.0）"
+          min 0.5
+          max 2.0
+        }
+
+        option volume: number {
+          description "音量（0.0〜2.0、既定値は1.0）"
+          min 0.0
+          max 2.0
+        }
+
+        option channel: text_channel {
+          description "読み上げ対象チャンネル（指定するとそのチャンネルの発言だけ読みます）"
+        }
+
+        # 💡 文面系（有効・話者・話速・音量）は夜司以上、対象チャンネルは近侍・月主のみ
+        if staff_rank() < 2 {
+          reply ephemeral "夜司以上の運営役職（またはサーバー管理権限保持者）だけが変更できます。サーバーの読み上げ設定は変更できませんでした。"
+          stop
+        }
+        if channel exists and not is_admin_staff() {
+          reply ephemeral "読み上げ対象チャンネルの変更は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+          stop
+        }
+        if speaker exists and not speaker_exists(speaker) {
+          reply ephemeral "読み上げ設定を変更できませんでした。話者ID {speaker} はエンジンにありません。/speakers で確認してください。"
+          stop
+        }
+        let changed = 0
+        if enabled exists {
+          let before_enabled = guild_store.ra_enabled
+          if enabled {
+            guild_store.ra_enabled = 1
+          } else {
+            guild_store.ra_enabled = 0
+          }
+          ops_record("tsumugikoto:ra_enabled", "自動読み上げの既定", "{before_enabled}", "{guild_store.ra_enabled}")
+          changed += 1
+        }
+        if speaker exists {
+          let before_speaker = guild_store.ra_speaker
+          guild_store.ra_speaker = speaker
+          ops_record("tsumugikoto:ra_speaker", "読み上げの話者", "{before_speaker}", "{speaker}")
+          changed += 1
+        }
+        if speed exists {
+          let before_speed = guild_store.ra_speed
+          guild_store.ra_speed = speed
+          ops_record("tsumugikoto:ra_speed", "読み上げの話速", "{before_speed}", "{speed}")
+          changed += 1
+        }
+        if volume exists {
+          let before_volume = guild_store.ra_volume
+          guild_store.ra_volume = volume
+          ops_record("tsumugikoto:ra_volume", "読み上げの音量", "{before_volume}", "{volume}")
+          changed += 1
+        }
+        if channel exists {
+          let before_channel = guild_store.ra_channel
+          guild_store.ra_channel = channel.id
+          ops_record("tsumugikoto:ra_channel", "読み上げ対象チャンネル", before_channel, channel.id)
+          changed += 1
+        }
+        if changed == 0 {
+          reply ephemeral "読み上げ設定を変更できませんでした。変更する項目を1つ以上指定してください。"
+          stop
+        }
+        let settings = guild_settings()
+        let channel_text = "未設定（VC参加者の発言を全チャンネルで読みます）"
+        if guild_store.ra_channel != "" {
+          channel_text = "<#{guild_store.ra_channel}> のみ"
+        }
+        reply ephemeral {
+          embed {
+            title "サーバーの読み上げ設定を更新しました。"
+            description "{format_settings(settings.enabled, settings.speaker, settings.speed, settings.volume)}\n読み上げ対象チャンネル：{channel_text}"
+            color "#57F287"
+            footer "紡言 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      }
+
+      command reset {
+        description "読み上げ設定を削除し、既定値に戻します"
+        if not is_admin_staff() {
+          reply ephemeral "近侍・月主（またはサーバー管理権限保持者）だけが変更できます。サーバーの読み上げ設定は変更できませんでした。"
+          stop
+        }
+        let saved = 0
+        if guild_store.ra_enabled > -1 {
+          saved += 1
+        }
+        if guild_store.ra_speaker > -1 {
+          saved += 1
+        }
+        if guild_store.ra_speed > -1 {
+          saved += 1
+        }
+        if guild_store.ra_volume > -1 {
+          saved += 1
+        }
+        if guild_store.ra_channel != "" {
+          saved += 1
+        }
+        let before_enabled_reset = guild_store.ra_enabled
+        let before_speaker_reset = guild_store.ra_speaker
+        let before_speed_reset = guild_store.ra_speed
+        let before_volume_reset = guild_store.ra_volume
+        let before_channel_reset = guild_store.ra_channel
+        reset guild_store.ra_enabled
+        reset guild_store.ra_speaker
+        reset guild_store.ra_speed
+        reset guild_store.ra_volume
+        reset guild_store.ra_channel
+        if before_enabled_reset > -1 {
+          ops_record("tsumugikoto:ra_enabled", "自動読み上げの既定", "{before_enabled_reset}", "-1")
+        }
+        if before_speaker_reset > -1 {
+          ops_record("tsumugikoto:ra_speaker", "読み上げの話者", "{before_speaker_reset}", "-1")
+        }
+        if before_speed_reset > -1 {
+          ops_record("tsumugikoto:ra_speed", "読み上げの話速", "{before_speed_reset}", "-1")
+        }
+        if before_volume_reset > -1 {
+          ops_record("tsumugikoto:ra_volume", "読み上げの音量", "{before_volume_reset}", "-1")
+        }
+        if before_channel_reset != "" {
+          ops_record("tsumugikoto:ra_channel", "読み上げ対象チャンネル", before_channel_reset, "")
+        }
+        if saved == 0 {
+          reply ephemeral "サーバーの読み上げ設定は保存されていなかったため、変更はありません。"
+        } else {
+          reply ephemeral "サーバーの読み上げ設定を削除し、既定値に戻しました。"
+        }
+      }
+
+      command undo {
+        description "履歴の読み上げ設定変更を取り消します（夜司以上、式神設定チャンネル）"
+        option history_id: string {
+          description "/ops history に表示された履歴ID"
+          required
+        }
+        option confirm: boolean {
+          description "戻す内容を確認済みなら true"
+        }
+        if ops_channel_denied() {
+          stop
+        }
+        if staff_rank() < 2 {
+          reply ephemeral "夜司以上の運営役職（またはサーバー管理権限保持者）だけが変更できます。"
+          stop
+        }
+        let entries = dict_get(guild_store.ops_history, "entries", [])
+        let found = {}
+        for e in entries {
+          if dict_get(e, "id", "") == history_id {
+            found = e
+          }
+        }
+        if count(found) == 0 {
+          reply ephemeral "その履歴IDが見つかりません。/ops history で確認してください。"
+          stop
+        }
+        let item = dict_get(found, "item", "")
+        let before = dict_get(found, "before", "")
+        if ops_mention_denied(before) {
+          stop
+        }
+        if not (confirm exists and confirm) {
+          reply ephemeral "「{dict_get(found, \"label\", \"\")}」を次の内容に戻します:\n{truncate_text(before, 800)}\n\nよければ、もう一度同じコマンドに confirm: true を付けて実行してください。"
+          stop
+        }
+        if item == "tsumugikoto:ra_enabled" {
+          let current = "{guild_store.ra_enabled}"
+          guild_store.ra_enabled = parse_number(before)
+          ops_record(item, dict_get(found, "label", ""), current, before)
+          reply ephemeral "自動読み上げの既定を前の内容に戻しました。"
+        } else { if item == "tsumugikoto:ra_speaker" {
+            let current = "{guild_store.ra_speaker}"
+            guild_store.ra_speaker = parse_number(before)
+            ops_record(item, dict_get(found, "label", ""), current, before)
+            reply ephemeral "読み上げの話者を前の内容に戻しました。"
+          } else { if item == "tsumugikoto:ra_speed" {
+              let current = "{guild_store.ra_speed}"
+              guild_store.ra_speed = parse_number(before)
+              ops_record(item, dict_get(found, "label", ""), current, before)
+              reply ephemeral "読み上げの話速を前の内容に戻しました。"
+            } else { if item == "tsumugikoto:ra_volume" {
+                let current = "{guild_store.ra_volume}"
+                guild_store.ra_volume = parse_number(before)
+                ops_record(item, dict_get(found, "label", ""), current, before)
+                reply ephemeral "読み上げの音量を前の内容に戻しました。"
+              } else { if item == "tsumugikoto:ra_channel" {
+                  if staff_rank() < 4 {
+                    reply ephemeral "読み上げ対象チャンネルの取り消しは近侍・月主（またはサーバー管理権限保持者）だけができます。"
+                    stop
+                  }
+                  let current = guild_store.ra_channel
+                  guild_store.ra_channel = before
+                  ops_record(item, dict_get(found, "label", ""), current, before)
+                  reply ephemeral "読み上げ対象チャンネルを前の内容に戻しました。"
+                } else { if item == "tsumugikoto:ra_dictionary" {
+                    let current = ops_dict_text(guild_store.ra_dictionary)
+                    let restored = {}
+                    for line in split(before, "\n") {
+                      let eq = index_of(line, "=")
+                      if eq > 0 {
+                        restored[substring(line, 0, eq)] = substring(line, eq + 1, line.length)
+                      }
+                    }
+                    guild_store.ra_dictionary = restored
+                    ops_record(item, dict_get(found, "label", ""), current, before)
+                    reply ephemeral "読み上げ辞書を前の内容に戻しました。"
+                  } else {
+                    reply ephemeral "この項目の取り消しは操作パネル、または対象のBotのコマンドから行ってください（項目: {item}）。"
+                  } } } } } }
+      }
+    }
+  }
+}

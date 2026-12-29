@@ -22,6 +22,8 @@ from sabalang.loader import load_program
 from sabalang.stt import Recording, Transcript
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+from bot_source import read_bot_source
 GUILD = "300000000000000001"
 
 
@@ -189,7 +191,7 @@ def check_bot(name: str) -> None:
 
 def main() -> None:
     for name in ("kotonoha.saba", "tsumugikoto.saba"):
-        text = (ROOT / name).read_text(encoding="utf-8")
+        text = read_bot_source(name)
         assert "max_chars 100" in text, name
         assert "max 10000" in text and "max 100000" not in text, name
         # 💡 結果処理中はpendingを保持し、投稿先は冒頭で固定します

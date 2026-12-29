@@ -1,0 +1,119 @@
+# 📌 tsumugikoto の分割ファイル: join・leave・sayコマンド
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension tsumugikoto_voice_commands {
+  command join {
+    description "ボイスチャンネルに接続します"
+    bot_permission connect
+    guild_only
+
+    option channel: voice_channel {
+      description "接続先のボイスチャンネル（省略時はあなたのいるVC）"
+    }
+
+    if guild_blacklisted() or member_store.blacklisted {
+      reply ephemeral "ボイスチャンネルに接続できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+      stop
+    }
+    if voice.recording {
+      reply ephemeral "ボイスチャンネルに接続できませんでした。文字起こし中は移動できません。先に /transcribe stop で停止してください。"
+      stop
+    }
+    if channel exists {
+      if not is_admin_staff() {
+        let in_target = false
+        if author.voice_channel exists and author.voice_channel.id == channel.id {
+          in_target = true
+        }
+        if in_target == false {
+          reply ephemeral "ボイスチャンネルに接続できませんでした。自分が参加しているVCにだけ接続できます。先にそのVCへ入ってください。"
+          stop
+        }
+      }
+      try {
+        join_voice channel
+        reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+      } catch error {
+        log warn "VCへの接続に失敗しました: {error.message}"
+        reply ephemeral "ボイスチャンネルに接続できませんでした。（{truncate_text(error.message, 500)}）"
+      }
+    } else {
+      if author.voice_channel exists {
+        try {
+          join_voice author.voice_channel
+          reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+        } catch error {
+          log warn "VCへの接続に失敗しました: {error.message}"
+          reply ephemeral "ボイスチャンネルに接続できませんでした。（{truncate_text(error.message, 500)}）"
+        }
+      } else {
+        reply ephemeral "ボイスチャンネルに接続できませんでした。先にVCへ入るか、接続先のボイスチャンネルを指定してください。"
+      }
+    }
+  }
+
+  command leave {
+    description "接続中のボイスチャンネルから退出します"
+    bot_permission connect
+    guild_only
+
+    if voice.recording {
+      reply ephemeral "ボイスチャンネルから退出できませんでした。文字起こし中です。先に /transcribe stop で停止してください。"
+      stop
+    }
+    if voice.connected {
+      if not author_in_bot_vc() and not is_admin_staff() {
+        reply ephemeral "ボイスチャンネルから退出できませんでした。Botと同じボイスチャンネルに参加している人か、近侍・月主だけが実行できます。"
+        stop
+      }
+      try {
+        leave_voice
+        guild_store.transcribe_requested = false
+        guild_store.transcribe_started_by = ""
+        reply ephemeral "ボイスチャンネルから退出しました。"
+      } catch error {
+        log warn "VCからの退出に失敗しました: {error.message}"
+        reply ephemeral "ボイスチャンネルから退出できませんでした。（{truncate_text(error.message, 500)}）"
+      }
+    } else {
+      reply ephemeral "ボイスチャンネルには接続していませんでした。変更はありません。"
+    }
+  }
+
+  command say {
+    description "入力した文章を読み上げます"
+    bot_permission speak
+    guild_only
+
+    option text: string {
+      description "読み上げる文章（1000字まで、200字ごとに分割して読み上げます）"
+      required
+      max_length 1000
+    }
+
+    if is_blank(text) {
+      reply ephemeral "読み上げできませんでした。読み上げる文章を入力してください。"
+      stop
+    }
+    if voice.connected == false {
+      reply ephemeral "読み上げを受け付けできませんでした。ボイスチャンネルに接続していません。先に /join で接続してください。"
+      stop
+    }
+    if guild_blacklisted() or member_store.blacklisted {
+      reply ephemeral "読み上げできませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+      stop
+    }
+    if not author_in_bot_vc() {
+      reply ephemeral "読み上げできませんでした。Botと同じボイスチャンネルに参加してから実行してください。"
+      stop
+    }
+    let settings = effective_settings()
+    try {
+      speak spoken_text(text) speaker settings.speaker rate settings.speed volume settings.volume
+    } catch error {
+      log warn "読み上げを受け付けできませんでした: {error.message}"
+      reply ephemeral "読み上げを受け付けできませんでした。（{truncate_text(error.message, 500)}）"
+      stop
+    }
+    reply ephemeral "読み上げキューに追加しました。"
+  }
+}

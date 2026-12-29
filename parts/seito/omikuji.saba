@@ -1,0 +1,193 @@
+# 📌 seito の分割ファイル: おみくじ（年越し限定・初日の出含む）
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension seito_omikuji {
+  # 🎍 年越しの月と夜桜AA（コードブロック内で崩れない等幅想定）
+  fn newyear_aa() {
+    return join(["        _..._", "      .:::::::.        *  .  *", "     :::::::::::    .     *", "     :::::::::::       *", "      `:::::::'   *       .", "        `'``'`", "   *        .        *        .", "        /\\", "       /  \\      🌸", "      / /\\ \\   🌸    🌸", "     / /  \\ \\     🌸", "    /_/    \\_\\  🌸", "       |  |", "       |  |", "    ___|  |___"], "\n")
+  }
+
+  # 🌅 初日の出AA（元日限定おみくじ用）
+  fn newyear_sunrise_aa() {
+    return join(["           |", "       \\   |   /", "         .-\"\"\"-.", "    --- /       \\ ---", "   ~~~~|         |~~~~", "   ~  ~ \\_______/  ~  ~", "      ~    ~    ~"], "\n")
+  }
+
+  # 🎍 年越し演出で少しずつ現れる月と夜桜AA（途中経過）
+  fn newyear_moon_aa() {
+    return join(["        _..._", "      .:::::::.        *  .  *", "     :::::::::::    .     *", "     :::::::::::       *", "      `:::::::'   *       .", "        `'``'`"], "\n")
+  }
+
+  fn newyear_partial_aa() {
+    return join(["        _..._", "      .:::::::.        *  .  *", "     :::::::::::    .     *", "     :::::::::::       *", "      `:::::::'   *       .", "        `'``'`", "   *        .        *        .", "        /\\", "       /  \\      🌸", "      / /\\ \\   🌸    🌸"], "\n")
+  }
+
+  # 🎍 カウントダウン数字のAA（0〜10、5行の等幅想定）
+  fn newyear_digit_rows(digit: number) {
+    if digit == 0 {
+      return ["###", "# #", "# #", "# #", "###"]
+    }
+    if digit == 1 {
+      return [" # ", "## ", " # ", " # ", "###"]
+    }
+    if digit == 2 {
+      return ["## ", "  #", " # ", "#  ", "###"]
+    }
+    if digit == 3 {
+      return ["## ", "  #", " # ", "  #", "## "]
+    }
+    if digit == 4 {
+      return ["# #", "# #", "###", "  #", "  #"]
+    }
+    if digit == 5 {
+      return ["###", "#  ", "## ", "  #", "## "]
+    }
+    if digit == 6 {
+      return [" # ", "#  ", "## ", "# #", " # "]
+    }
+    if digit == 7 {
+      return ["###", "  #", " # ", " # ", " # "]
+    }
+    if digit == 8 {
+      return [" # ", "# #", " # ", "# #", " # "]
+    }
+    return [" # ", "# #", " ##", "  #", " # "]
+  }
+
+  fn newyear_countdown_aa(value: number) {
+    if value < 10 {
+      return join(newyear_digit_rows(value), "\n")
+    }
+    let tens = newyear_digit_rows(1)
+    let ones = newyear_digit_rows(value - 10)
+    let rows = []
+    let index = 0
+    while index < 5 {
+      append(rows, "{tens[index]}  {ones[index]}")
+      index += 1
+    }
+    return join(rows, "\n")
+  }
+
+  # 🎍 年越し限定おみくじの期間か（1月1日〜3日、事前確認サーバーでは常時）
+  fn newyear_omikuji_active() {
+    # 🔐 事前確認envへ本番対象を誤って入れても、本番側を優先します
+    if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id and not (env_list("NIGHTCALM_NEWYEAR_GUILD_IDS") contains guild.id) {
+      return true
+    }
+    let current = now("Asia/Tokyo")
+    return current.month == 1 and current.day <= 3
+  }
+
+  # 🌅 元日か（事前確認サーバーでは初日の出おみくじを確認できるよう元日扱い）
+  fn omikuji_is_newyear_day() {
+    if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id and not (env_list("NIGHTCALM_NEWYEAR_GUILD_IDS") contains guild.id) {
+      return true
+    }
+    let current = now("Asia/Tokyo")
+    return current.month == 1 and current.day == 1
+  }
+
+  # 🎍 おみくじ表示（年越し期間だけAA付き限定表示にします）
+  fn omikuji_title() {
+    if newyear_omikuji_active() {
+      return "🎍 年越し限定おみくじ"
+    }
+    return "🎴 今日のおみくじ"
+  }
+
+  fn omikuji_title_for(fortune: string) {
+    if fortune == "🌅 初日の出" {
+      return "🌅 初日の出おみくじ（元日限定）"
+    }
+    return omikuji_title()
+  }
+
+  fn omikuji_color(fortune: string) {
+    if fortune == "🌅 初日の出" {
+      return "#E67E22"
+    }
+    return "#5865F2"
+  }
+
+  fn omikuji_description(fortune: string, drawn: boolean) {
+    let suffix = ""
+    if drawn {
+      suffix = "（本日分は引き済みです）"
+    }
+    if fortune == "🌅 初日の出" {
+      return "```\n{newyear_sunrise_aa()}\n```\n🎍 年越し限定おみくじ\n元日だけ、「大吉」の代わりに「初日の出」が出ることがあります。{suffix}"
+    }
+    if newyear_omikuji_active() {
+      return "今日のおみくじは **{fortune}** です。{suffix}\n```\n{newyear_aa()}\n```\n月明かりと夜桜が、よい一年を運びますように。"
+    }
+    return "今日のおみくじは **{fortune}** です。{suffix}"
+  }
+
+  # 🌅 おみくじ結果の返信（全員に見える形。初日の出だけ願い事などの欄付き）
+  fn omikuji_reply(fortune: string, drawn: boolean) {
+    if fortune == "🌅 初日の出" {
+      reply {
+        embed {
+          title omikuji_title_for(fortune)
+          description omikuji_description(fortune, drawn)
+          color omikuji_color(fortune)
+          field "運勢" "🌅 初日の出" inline
+          field "願い事" "夜明けとともに、叶う兆し" inline
+          field "待ち人" "朝の光と一緒にやってくる" inline
+          field "失せ物" "明るい場所で見つかる" inline
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+      return true
+    }
+    reply {
+      embed {
+        title omikuji_title_for(fortune)
+        description omikuji_description(fortune, drawn)
+        color omikuji_color(fortune)
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+    }
+    return true
+  }
+
+  # 💡 許可チャンネルはenv NIGHTCALM_OMIKUJI_CHANNEL_IDS（カンマ区切り）で
+  # 💡 チャンネルを入れます。未設定の間はどこでも引けません（設定漏れで
+  # 💡 全チャンネルへ広がらないようにするため）
+  fn omikuji_channel_denied() {
+    let allowed_ids = env_list("NIGHTCALM_OMIKUJI_CHANNEL_IDS")
+    if count(allowed_ids) == 0 {
+      reply ephemeral "おみくじチャンネルが未設定のため、このコマンドは使えません。運営へお知らせください。"
+      return true
+    }
+    if allowed_ids contains channel.id {
+      return false
+    }
+    let mentions = []
+    for allowed_id in allowed_ids {
+      append(mentions, "<#{allowed_id}>")
+    }
+    reply ephemeral "おみくじは {join(mentions, \" \")} で引いてください。"
+    return true
+  }
+
+  # 📌 /omikuji 1日1回おみくじ（専用チャンネルのみ）
+  command omikuji {
+    description "1日1回おみくじを引きます（専用チャンネルのみ）"
+    guild_only
+    if omikuji_channel_denied() {
+      stop
+    }
+    if member_store.omikuji_date == today() {
+      omikuji_reply(member_store.omikuji_result, true)
+      stop
+    }
+    # 🌅 元日だけ「大吉」の代わりに「初日の出」が出ます
+    let fortune = choice(["大吉", "中吉", "小吉", "吉", "末吉", "凶"])
+    if omikuji_is_newyear_day() {
+      fortune = choice(["🌅 初日の出", "中吉", "小吉", "吉", "末吉", "凶"])
+    }
+    member_store.omikuji_date = today()
+    member_store.omikuji_result = fortune
+    omikuji_reply(fortune, false)
+  }
+}

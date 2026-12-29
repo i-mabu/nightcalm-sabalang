@@ -1,0 +1,702 @@
+# 📌 seito の分割ファイル: 起動・参加イベントと共通ヘルパー
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension seito_common {
+  on ready {
+    let allowed_count = count(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"))
+    log "星燈が起動しました（環境変数の許可サーバー {allowed_count} 件）"
+  }
+
+  # 💡 許可判定: env overrideで上書きされた許可リストにあり、
+  # 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
+  fn jst_text(value: string) {
+    if value == "" {
+      return ""
+    }
+    try {
+      return format_datetime(value, "%Y-%m-%d %H:%M", "Asia/Tokyo")
+    } catch error {
+      return ""
+    }
+  }
+
+  fn now_jst_text() {
+    return format_datetime(now(), "%Y年 %m月%d日 %H時%M分", "Asia/Tokyo")
+  }
+
+  fn guild_join_allowed() {
+    if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+      return false
+    }
+    return env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild.id
+  }
+
+  # 💡 許可外・ブラックリスト対象なら、理由を記録してBot自身が退出します
+  # 💡 （guild_leave enabled の明示opt-inと leave_guild 明示文がそろった場合だけ）
+  on guild_join {
+    if guild_join_allowed() {
+      log "{guild.name} は許可サーバーです"
+    } else {
+      log warn "{guild.name} は許可リストに無い、またはブラックリスト対象のため退出します"
+      leave_guild guild reason "許可サーバーではありません"
+    }
+  }
+
+  # 💡 区切り文字入りの保存形式を壊さないよう、入力中の区切りを置換します
+  fn sanitize(text: string) {
+    let cleaned = replace(text, "|", "／")
+    cleaned = replace(cleaned, ",", "、")
+    cleaned = replace(cleaned, "\n", " ")
+    return trim(cleaned)
+  }
+
+  fn list_contains(values: list, target: string) {
+    for value in values {
+      if value == target {
+        return true
+      }
+    }
+    return false
+  }
+
+  # 📌 操作パネル共通の変更履歴へ1件記録します（最新200件保持）
+  fn ops_record(item: string, item_label: string, before: string, after: string) {
+    let entries = dict_get(guild_store.ops_history, "entries", [])
+    append(entries, {id: "{timestamp()}-{author.id}", ts: timestamp(), actor_id: author.id, actor_name: author.name, source: "command", item: item, label: item_label, before: before, after: after})
+    let kept = []
+    let start = 0
+    if count(entries) > 200 {
+      start = count(entries) - 200
+    }
+    let i = start
+    while i < count(entries) {
+      append(kept, entries[i])
+      i = i + 1
+    }
+    guild_store.ops_history = {entries: kept}
+  }
+
+  # 📌 式神設定チャンネル以外なら案内して止めます
+  fn ops_channel_denied() {
+    if guild_store.ops_channel_id == "" {
+      reply ephemeral "式神設定チャンネルが未登録のため、このコマンドは使えません。近侍・月主に /ops channel での登録を依頼してください。"
+      return true
+    }
+    if channel.id == guild_store.ops_channel_id {
+      return false
+    }
+    reply ephemeral "このコマンドは式神設定チャンネル（<#{guild_store.ops_channel_id}>）で使ってください。"
+    return true
+  }
+
+  # 🛡️ 全体通知・ユーザー/ロールメンションを含む文面を拒否します
+  # 💡 チャンネルメンション（<#id>）は案内用に使えるため許可します
+  fn ops_mention_denied(text: string) {
+    if index_of(text, "@everyone") >= 0 or index_of(text, "@here") >= 0 or index_of(text, "<@") >= 0 {
+      reply ephemeral "@everyone・@here・ユーザー/ロールメンションは文面に入れられません（全体通知を防ぐため）。"
+      return true
+    }
+    return false
+  }
+
+  # 💡 登録済み運営役職ロールを本人が持つか（同名ロールの漏れを避けるため、
+  # 💡 ロール名ではなく登録ロールIDで引いたロール自体で判定します。
+  fn has_registered_role(key: string) {
+    let role_id = dict_get(guild_store.staff_roles, key, "")
+    # 🔐 @everyoneが登録されていても全員を運営扱いしないよう判定から外します
+    if role_id == "" or role_id == guild.id {
+      return false
+    }
+    let role = find_role(guild, role_id)
+    if role exists {
+      return author.has_role(role)
+    }
+    return false
+  }
+
+  fn is_staff() {
+    return staff_rank() >= 1
+  }
+
+  fn is_admin_staff() {
+    return staff_rank() >= 4
+  }
+
+  # 💡 運営ランク: 夜衛1・夜司2・宵守/月司3・近侍/月主4。サーバー管理権限は4相当
+  # 💡 ブラックリスト対象者は、役職ロールを持っていても運営操作を止めます
+  # 💡 （解除は他の運営が行います）
+  fn staff_rank() {
+    if member_store.blacklisted {
+      return 0
+    }
+    if has_permission(author, "manage_guild") {
+      return 4
+    }
+    let rank = 0
+    for key, value in {yaei: 1, yaji: 2, yoimori: 3, tsukiji: 3, kinji: 4, tsukishu: 4} {
+      if has_registered_role(key) and value > rank {
+        rank = value
+      }
+    }
+    return rank
+  }
+
+  # 🔗 チャンネル名を平文＋リンクで出します（見れない人にも「不明」にならない形）
+  fn channel_link(channel_name: string, channel_id: string) {
+    let safe_name = replace(replace(channel_name, "[", "［"), "]", "］")
+    if channel_id == "" {
+      return "#{safe_name}"
+    }
+    return "[#{safe_name}](https://discord.com/channels/{guild.id}/{channel_id})"
+  }
+
+  fn channel_link_by_id(channel_id: string) {
+    let found = find_channel(guild, channel_id)
+    if found exists {
+      return channel_link(found.name, channel_id)
+    }
+    return "[#チャンネル {channel_id}](https://discord.com/channels/{guild.id}/{channel_id})"
+  }
+
+  fn contact_category_label(category: string) {
+    if category == "general" {
+      return "一般"
+    }
+    if category == "question" {
+      return "質問"
+    }
+    if category == "request" {
+      return "要望"
+    }
+    if category == "report" {
+      return "通報・報告"
+    }
+    if category == "bug" {
+      return "不具合"
+    }
+    if category == "appeal" {
+      return "異議申し立て"
+    }
+    if category == "other" {
+      return "その他"
+    }
+    return category
+  }
+
+  # 💡 獲得は日次上限で切り詰め、表示と実付与がずれないよう実額を返します
+  # 💡 チケット／月隠れ担当ロール・@everyoneは、作成時と付与時の両方で防ぎます
+  fn is_distributable_role_id(role_id: string) {
+    if role_id == "" or role_id == guild.id {
+      return false
+    }
+    if role_id == guild_store.ticket_staff_role or role_id == guild_store.tsuki_staff_role {
+      return false
+    }
+    for key, registered in guild_store.staff_roles {
+      if registered == role_id {
+        return false
+      }
+    }
+    return true
+  }
+
+  fn missing_staff_roles_text() {
+    let missing = []
+    for pair in [["月主", "tsukishu"], ["近侍", "kinji"], ["月司", "tsukiji"], ["宵守", "yoimori"], ["夜司", "yaji"], ["夜衛", "yaei"]] {
+      if dict_get(guild_store.staff_roles, pair[1], "") == "" {
+        append(missing, pair[0])
+      }
+    }
+    if count(missing) == 0 {
+      return ""
+    }
+    return "\n未登録の役職: " + join(missing, "、") + "（未登録の役職は判定に使われません。近侍・月主が /staff-roles set で登録してください）"
+  }
+
+  # 🔐 @everyoneは全員に見えてしまうため担当から外します
+  fn all_staff_role_ids(extra_role_id: string) {
+    let role_ids = []
+    for key in ["tsukishu", "kinji", "tsukiji", "yoimori", "yaji", "yaei"] {
+      let role_id = dict_get(guild_store.staff_roles, key, "")
+      if role_id != "" and role_id != guild.id and not list_contains(role_ids, role_id) {
+        append(role_ids, role_id)
+      }
+    }
+    if extra_role_id != "" and extra_role_id != guild.id and not list_contains(role_ids, extra_role_id) {
+      append(role_ids, extra_role_id)
+    }
+    return role_ids
+  }
+
+  fn grant_all_staff_text(target: channel, extra_role_id: string, reason: string) {
+    bot_permission manage_roles
+    guild_only
+    for role_id in all_staff_role_ids(extra_role_id) {
+      let role = find_role(guild, role_id)
+      if role exists {
+        set_channel_overwrite target role allow view_channel, send_messages reason reason
+      }
+    }
+  }
+
+  fn grant_all_staff_voice(target: channel, extra_role_id: string, reason: string) {
+    bot_permission manage_roles
+    guild_only
+    for role_id in all_staff_role_ids(extra_role_id) {
+      let role = find_role(guild, role_id)
+      if role exists {
+        set_channel_overwrite target role allow view_channel, connect, speak reason reason
+      }
+    }
+  }
+
+  # 💡 担当表示用の役職メンション一覧です。送信側の silent 指定と
+  # 💡 合わせて、名前は表示されるが通知は届かない形にします
+  fn all_staff_mention_text(extra_role_id: string) {
+    let mentions = []
+    for role_id in all_staff_role_ids(extra_role_id) {
+      let role = find_role(guild, role_id)
+      if role exists {
+        append(mentions, "<@&{role.id}>")
+      }
+    }
+    if count(mentions) == 0 {
+      return "運営メンバー全員"
+    }
+    return join(mentions, " ")
+  }
+
+  # 🎫 チケット作成時のメンション先です。専用ロールが設定されていれば
+  # 🎫 その1件だけへ、無ければ従来どおり運営役職へサイレントメンションします
+  fn ticket_mention_text() {
+    if guild_store.ticket_mention_role != "" and guild_store.ticket_mention_role != guild.id {
+      let role = find_role(guild, guild_store.ticket_mention_role)
+      if role exists {
+        return "<@&{role.id}>"
+      }
+    }
+    return all_staff_mention_text(guild_store.ticket_staff_role)
+  }
+
+  fn save_ticket(channel_id: string, ticket: dict) {
+    let tickets = guild_store.ticket_channels
+    tickets[channel_id] = ticket
+    guild_store.ticket_channels = tickets
+  }
+
+  # 🎫 チケット番号を採番します。既存番号と重ならないよう、
+  # 🎫 保存済みカウンタと既存チケットの最大番号の両方を見ます
+  fn allocate_ticket_id() {
+    let next_id = guild_store.ticket_next_id
+    if next_id < 1 {
+      next_id = 1
+    }
+    for channel_id, ticket in guild_store.ticket_channels {
+      let existing_id = dict_get(ticket, "ticket_id", 0)
+      if existing_id >= next_id {
+        next_id = existing_id + 1
+      }
+    }
+    guild_store.ticket_next_id = next_id + 1
+    return next_id
+  }
+
+  fn ticket_id_of(channel_id: string, ticket: dict) {
+    let ticket_id = dict_get(ticket, "ticket_id", 0)
+    if ticket_id < 1 {
+      ticket_id = allocate_ticket_id()
+      dict_set(ticket, "ticket_id", ticket_id)
+      save_ticket(channel_id, ticket)
+    }
+    return ticket_id
+  }
+
+  fn ticket_channel_name(state: string, ticket_id: number) {
+    if state == "closed" {
+      return "closed-{ticket_id}"
+    }
+    if state == "cancelled" {
+      return "cancelled-{ticket_id}"
+    }
+    return "ticket-{ticket_id}"
+  }
+
+  fn rename_ticket_channel(target: channel, ticket: dict, state: string) {
+    bot_permission manage_channels
+    guild_only
+    let desired = ticket_channel_name(state, ticket_id_of(target.id, ticket))
+    if target.name != desired {
+      rename_channel target desired reason "チケットのチャンネル名を{desired}へ統一"
+    }
+    return desired
+  }
+
+  fn open_ticket_channel_id(owner_id: string, kind: string) {
+    for channel_id, ticket in guild_store.ticket_channels {
+      if dict_get(ticket, "owner_id", "") == owner_id and dict_get(ticket, "kind", "") == kind and dict_get(ticket, "state", "open") == "open" {
+        return channel_id
+      }
+    }
+    return ""
+  }
+
+  fn ticket_cooldown_left(owner_id: string, kind: string) {
+    let closed_at = dict_get(guild_store.ticket_cooldowns, "{kind}:{owner_id}", "")
+    if closed_at == "" {
+      return 0
+    }
+    let left = 10 - minutes_between(closed_at, now_text())
+    if left < 0 {
+      return 0
+    }
+    return left
+  }
+
+  fn mark_ticket_cooldown(owner_id: string, kind: string) {
+    let cooldowns = guild_store.ticket_cooldowns
+    cooldowns["{kind}:{owner_id}"] = now_text()
+    guild_store.ticket_cooldowns = cooldowns
+  }
+
+  # 🎫 チケットの閲覧・送信権限を状態に合わせます
+  # 🎫 （本人と運営全員だけ閲覧可、closedでは全員送信不可）
+  fn set_ticket_overwrites(target: channel, ticket: dict, send_allowed: boolean) {
+    bot_permission manage_roles
+    guild_only
+    let everyone = find_role(guild, guild.id)
+    if everyone exists {
+      set_channel_overwrite target everyone deny view_channel, send_messages reason "チケットの非公開化"
+    }
+    let owner = find_member(guild, dict_get(ticket, "owner_id", ""))
+    if owner exists {
+      if send_allowed {
+        set_channel_overwrite target owner allow view_channel, send_messages reason "チケット本人の閲覧・送信許可"
+      } else {
+        set_channel_overwrite target owner allow view_channel deny send_messages reason "closedチケットは閲覧のみ"
+      }
+    }
+    let extra_role_id = guild_store.ticket_staff_role
+    if dict_get(ticket, "kind", "") == "tsukigakure" {
+      extra_role_id = guild_store.tsuki_staff_role
+    }
+    for role_id in all_staff_role_ids(extra_role_id) {
+      let role = find_role(guild, role_id)
+      if role exists {
+        if send_allowed {
+          set_channel_overwrite target role allow view_channel, send_messages reason "チケット運営全員の閲覧・送信許可"
+        } else {
+          set_channel_overwrite target role allow view_channel deny send_messages reason "closedチケットは閲覧のみ"
+        }
+      }
+    }
+  }
+
+  # 🎫 チケットを閉じます。通常チケットは記録転記のうえclosed化し、
+  # 🎫 月隠れ相談は記録を残さない約束のため即時削除します
+  fn close_ticket(target: channel, ticket: dict, closer_label: string) {
+    bot_permission manage_channels, manage_roles, read_message_history, create_public_threads
+    guild_only
+    let owner_id = dict_get(ticket, "owner_id", "")
+    if dict_get(ticket, "kind", "") == "tsukigakure" {
+      let tickets = guild_store.ticket_channels
+      dict_remove(tickets, target.id)
+      guild_store.ticket_channels = tickets
+      mark_ticket_cooldown(owner_id, "tsukigakure")
+      delete_channel target reason "月隠れ相談を閉じました（記録なし）"
+      return "deleted"
+    }
+    if guild_store.ticket_record_channel != "" {
+      let record = find_channel(guild, guild_store.ticket_record_channel)
+      if record exists {
+        let lines = []
+        for entry in fetch_messages(target, 50) {
+          if count(lines) < 20 and not entry.author.bot {
+            append(lines, "{entry.author.name}: {truncate_text(entry.content, 100)}")
+          }
+        }
+        let body = "開いた人: <@{owner_id}>\n開いた時刻: {jst_text(dict_get(ticket, \"opened_at\", \"\"))}（日本時間）\n閉じた人: {closer_label}\n担当: {dict_get(ticket, \"assignee_name\", \"未担当\")}\n優先度: {dict_get(ticket, \"priority\", \"通常\")}\n会話要約（新しい順、最大20件）:\n{join(lines, \"\\n\")}"
+        let record_name = ticket_channel_name("closed", ticket_id_of(target.id, ticket))
+        if record.type == "forum" {
+          create_forum_post(record, "チケット記録 {record_name}", truncate_text("🎫 チケット記録: {record_name}\n{body}", 2000))
+        } else {
+          send record {
+            embed {
+              title "🎫 チケット記録: {record_name}"
+              description truncate_text(body, 2000)
+              color "#99AAB5"
+              footer "星燈 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        }
+      }
+    }
+    dict_set(ticket, "state", "closed")
+    dict_set(ticket, "closed_at", now_text())
+    dict_set(ticket, "closed_by", closer_label)
+    save_ticket(target.id, ticket)
+    mark_ticket_cooldown(owner_id, "")
+    set_ticket_overwrites(target, ticket, false)
+    rename_ticket_channel(target, ticket, "closed")
+    if guild_store.ticket_closed_category != "" {
+      let closed_category = find_channel(guild, guild_store.ticket_closed_category)
+      if closed_category exists {
+        edit_channel target category closed_category reason "closedチケットを対応済みカテゴリーへ移動"
+      }
+    }
+    send target {
+      content "<@{owner_id}> さん、このチケットは閉じられました。"
+      silent
+      embed {
+        title "🎫 チケットを閉じました"
+        description "このチャンネルは閲覧のみになりました。7日後に自動で削除されます。続きが必要な場合は下のボタンで再オープンしてください。"
+        color "#99AAB5"
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+      buttons {
+        button ticket_reopen "再オープンする" style success persistent
+      }
+    }
+    return "closed"
+  }
+
+  # 🎫 誤って開いたチケットを取り消します。即時削除せず cancelled-<id> として
+  # 🎫 閲覧のみで対応済みカテゴリーへ移し、7日後に自動削除します
+  # 🎫 （月隠れ相談には取り消しボタン自体が無く、close時の即時削除を維持します）
+  fn cancel_ticket(target: channel, ticket: dict) {
+    bot_permission manage_channels, manage_roles
+    guild_only
+    let owner_id = dict_get(ticket, "owner_id", "")
+    dict_set(ticket, "state", "cancelled")
+    dict_set(ticket, "cancelled_at", now_text())
+    save_ticket(target.id, ticket)
+    mark_ticket_cooldown(owner_id, "")
+    set_ticket_overwrites(target, ticket, false)
+    rename_ticket_channel(target, ticket, "cancelled")
+    if guild_store.ticket_closed_category != "" {
+      let closed_category = find_channel(guild, guild_store.ticket_closed_category)
+      if closed_category exists {
+        edit_channel target category closed_category reason "cancelledチケットを対応済みカテゴリーへ移動"
+      }
+    }
+    send target {
+      content "<@{owner_id}> さん、このチケットは取り消されました。"
+      silent
+      embed {
+        title "🎫 チケットを取り消しました"
+        description "このチャンネルは閲覧のみになりました。7日後に自動で削除されます。相談が必要な場合は、受付パネルから新しいチケットを開いてください。"
+        color "#99AAB5"
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+    }
+    return "cancelled"
+  }
+
+  fn reopen_ticket(target: channel, ticket: dict) {
+    bot_permission manage_channels, manage_roles
+    guild_only
+    dict_set(ticket, "state", "open")
+    dict_set(ticket, "closed_at", "")
+    dict_set(ticket, "warned_at", "")
+    dict_set(ticket, "last_activity_at", now_text())
+    save_ticket(target.id, ticket)
+    set_ticket_overwrites(target, ticket, true)
+    rename_ticket_channel(target, ticket, "open")
+    if guild_store.ticket_category != "" {
+      let category = find_channel(guild, guild_store.ticket_category)
+      if category exists {
+        edit_channel target category category reason "再オープンしたチケットを受付カテゴリーへ移動"
+      }
+    }
+    send target {
+      embed {
+        title "🎫 チケットを再オープンしました"
+        description "相談を続けてください。閉じるときは下の「閉じる」ボタンを使ってください。"
+        color "#57F287"
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+      buttons {
+        button ticket_assign "担当する" style secondary persistent
+        button ticket_priority "優先度" style secondary persistent
+        button ticket_close_btn "閉じる" style danger persistent
+      }
+    }
+  }
+
+  fn prune_old_states() {
+    let now = timestamp()
+    let panels = guild_store.role_panels
+    for panel_id, panel_state in panels {
+      let created = dict_get(panel_state, "created_at", 0)
+      if created > 0 and now - created > 2592000 {
+        dict_remove(panels, panel_id)
+        session_delete("role_panel:" + panel_id)
+      }
+    }
+    guild_store.role_panels = panels
+    let recruits = guild_store.recruits
+    for recruit_id, recruit_state in recruits {
+      let created = dict_get(recruit_state, "created_at", 0)
+      if created > 0 and now - created > 604800 {
+        dict_remove(recruits, recruit_id)
+        session_delete("recruit:" + recruit_id)
+      }
+    }
+    guild_store.recruits = recruits
+  }
+
+  fn save_panel(message_id: string, state: dict) {
+    if dict_get(state, "created_at", 0) == 0 {
+      dict_set(state, "created_at", timestamp())
+    }
+    session_set("role_panel:" + message_id, state, {ttl_seconds: 2592000})
+    let panels = guild_store.role_panels
+    panels[message_id] = state
+    guild_store.role_panels = panels
+  }
+
+  # 💡 （保持1件を無条件に使うと、古いパネルが別件を操作してしまいます）
+  fn load_panel(message_id: string) {
+    prune_old_states()
+    if session_exists("role_panel:" + message_id) {
+      return session_get("role_panel:" + message_id, {})
+    }
+    let state = dict_get(guild_store.role_panels, message_id, {})
+    if count(state) > 0 {
+      session_set("role_panel:" + message_id, state, {ttl_seconds: 2592000})
+    }
+    return state
+  }
+
+  fn save_recruit(message_id: string, state: dict) {
+    if dict_get(state, "created_at", 0) == 0 {
+      dict_set(state, "created_at", timestamp())
+    }
+    session_set("recruit:" + message_id, state, {ttl_seconds: 604800})
+    let recruits = guild_store.recruits
+    recruits[message_id] = state
+    guild_store.recruits = recruits
+  }
+
+  # 💡 （保持1件を無条件に使うと、古い募集ボタンが別件を操作してしまいます）。
+  fn load_recruit(message_id: string) {
+    prune_old_states()
+    if session_exists("recruit:" + message_id) {
+      let state = session_get("recruit:" + message_id, {})
+      dict_set(state, "_message_id", message_id)
+      return state
+    }
+    let state = dict_get(guild_store.recruits, message_id, {})
+    if count(state) > 0 {
+      session_set("recruit:" + message_id, state, {ttl_seconds: 604800})
+      dict_set(state, "_message_id", message_id)
+    }
+    return state
+  }
+
+  fn recruit_status(state: dict) {
+    if dict_get(state, "closed", false) {
+      return "締切"
+    }
+    if count(dict_get(state, "participants", [])) >= dict_get(state, "capacity", 0) {
+      return "満員"
+    }
+    return "募集中"
+  }
+
+  fn recruit_color(state: dict) {
+    let status = recruit_status(state)
+    if status == "締切" {
+      return "#99AAB5"
+    }
+    if status == "満員" {
+      return "#FEE75C"
+    }
+    return "#5865F2"
+  }
+
+  fn recruit_text(state: dict) {
+    let participants = dict_get(state, "participants", [])
+    let names = dict_get(state, "participant_names", [])
+    let names_text = "まだいません。参加ボタンからどうぞ。"
+    if count(names) > 0 {
+      names_text = join(names, "、")
+    }
+    let text = ""
+    if dict_get(state, "genre", "") != "" {
+      text += "ジャンル: {dict_get(state, \"genre\", \"\")}\n"
+    }
+    text += "募集者: {dict_get(state, \"creator_name\", \"\")}\n参加枠: {count(participants)} / {dict_get(state, \"capacity\", 0)}人\n参加者: {names_text}"
+    if dict_get(state, "schedule", "") != "" {
+      text += "\n日時: {dict_get(state, \"schedule\", \"\")}"
+    }
+    text += "\n内容:\n{dict_get(state, \"body\", \"\")}"
+    if dict_get(state, "note", "") != "" {
+      text += "\n備考: {dict_get(state, \"note\", \"\")}"
+    }
+    text += "\n参加・辞退は下のボタンから。締切と再開は募集者本人（または運営）だけができます。"
+    return text
+  }
+
+  # 💡 カテゴリー指定でチャンネルを作ります。保存済みカテゴリーが見つからない・
+  # 💡 カテゴリーでない場合は、カテゴリー無しで作って失敗を避けます
+  fn make_channel(name: string, kind: string, category_id: string, topic: string) {
+    bot_permission manage_channels
+    guild_only
+    let category = find_channel(guild, category_id)
+    if category exists and category.type == "category" {
+      return create_channel(name, kind, {category: category, topic: topic})
+    }
+    return create_channel(name, kind, {topic: topic})
+  }
+
+  # 🔐 作成先カテゴリーが@everyone閲覧拒否になっているかです
+  # 🔐 SabaLangのcreate_channelには作成時上書きの指定が無く、新規
+  # 🔐 チャンネルはカテゴリーの権限を同期して生まれます。そのため
+  # 🔐 チケット・月隠れの部屋は、閲覧拒否済みカテゴリーの下でだけ
+  # 🔐 作ることで、作成時点から@everyoneに見えない形を保証します。
+  # 🔐 カテゴリーが見つからない・拒否でない場合は作らずに止めます
+  # 🔐 （カテゴリー無しで作ると全体に見える部屋が生まれるためです）
+  fn category_is_private(category_id: string) {
+    if category_id == "" {
+      return false
+    }
+    let category = find_channel(guild, category_id)
+    if category == none or category.type != "category" {
+      return false
+    }
+    for entry in list_channel_overwrites(category) {
+      if dict_get(entry, "target_id", "") == guild.id and (dict_get(entry, "deny", []) contains "view_channel") {
+        return true
+      }
+    }
+    return false
+  }
+
+  # 🔐 非公開カテゴリー確認つきで部屋を作り、最初に@everyone拒否を
+  # 🔐 明示します。拒否の設定に失敗したら部屋自体を削除して止め、
+  # 🔐 全体に見えるままの相談部屋を残しません。呼び出し側は事前に
+  # 🔐 category_is_privateで確認し、利用者へ理由を案内してください
+  fn make_private_channel(name: string, kind: string, category_id: string, topic: string) {
+    bot_permission manage_channels, manage_roles
+    guild_only
+    let category = find_channel(guild, category_id)
+    let created = create_channel(name, kind, {category: category, topic: topic})
+    try {
+      let everyone = find_role(guild, guild.id)
+      if everyone == none {
+        log warn "相談部屋の非公開化に失敗したため、作成したチャンネルを削除します（@everyoneロールが見つかりません）"
+        delete_channel created reason "非公開化に失敗したため"
+        stop
+      }
+      if kind == "voice" {
+        set_channel_overwrite created everyone deny view_channel, connect reason "相談部屋の非公開化（作成直後）"
+      } else {
+        set_channel_overwrite created everyone deny view_channel, send_messages reason "相談部屋の非公開化（作成直後）"
+      }
+    } catch error {
+      log warn "相談部屋の非公開化に失敗したため、作成したチャンネルを削除します: {error.message}"
+      delete_channel created reason "非公開化に失敗したため"
+      stop
+    }
+    return created
+  }
+}

@@ -1,0 +1,609 @@
+# 📌 kagenui の分割ファイル: autorole・blacklist・logs・sticky・vc-autoコマンド
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension kagenui_commands {
+  command_group autorole {
+    description "参加時に自動で付与するロールを設定します"
+    contexts guild
+
+    command set {
+      description "自動付与するロールを設定します"
+      option user_role: role {
+        description "Botではないメンバーに付与するロール"
+      }
+      option bot_role: role {
+        description "Botに付与するロール"
+      }
+      if rank_denied(4) {
+        stop
+      }
+      if user_role == none and bot_role == none {
+        reply ephemeral "ユーザー用とBot用のどちらか、または両方を指定してください"
+        stop
+      }
+      if user_role exists and not is_distributable_role_id(user_role.id) {
+        reply ephemeral "自動ロールを設定できませんでした。「{user_role.name}」は運営役職ロール（または@everyone）のため、自動付与できません。"
+        stop
+      }
+      if bot_role exists and not is_distributable_role_id(bot_role.id) {
+        reply ephemeral "自動ロールを設定できませんでした。「{bot_role.name}」は運営役職ロール（または@everyone）のため、自動付与できません。"
+        stop
+      }
+      if user_role exists {
+        guild_store.autorole_user_role_id = user_role.id
+      }
+      if bot_role exists {
+        guild_store.autorole_bot_role_id = bot_role.id
+      }
+      reply ephemeral "自動ロールを設定しました"
+    }
+
+    command disable {
+      description "自動ロールの付与を無効化します"
+      option target: string {
+        description "無効化する対象（省略した場合はすべて）"
+        default "all"
+        choices {
+          choice "すべて" "all"
+          choice "ユーザー用のみ" "user"
+          choice "Bot用のみ" "bot"
+        }
+      }
+      if rank_denied(4) {
+        stop
+      }
+      if target == "all" or target == "user" {
+        guild_store.autorole_user_role_id = ""
+      }
+      if target == "all" or target == "bot" {
+        guild_store.autorole_bot_role_id = ""
+      }
+      reply ephemeral "自動ロールを無効化しました（対象: {target}）"
+    }
+
+    command show {
+      description "現在の自動ロール設定を表示します"
+      if rank_denied(1) {
+        stop
+      }
+      let user_text = "未設定"
+      let bot_text = "未設定"
+      if guild_store.autorole_user_role_id != "" {
+        user_text = guild_store.autorole_user_role_id
+      }
+      if guild_store.autorole_bot_role_id != "" {
+        bot_text = guild_store.autorole_bot_role_id
+      }
+      reply ephemeral {
+        embed {
+          title "⚙️ 自動ロール設定"
+          description "ユーザー用: {user_text}\nBot用: {bot_text}"
+          color "#5865F2"
+          footer "影縫 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+  }
+
+  # ⛔ ブラックリスト管理（便益機能全般を拒否します。チケット・月隠れ相談は
+  # 💡 申立て経路として意図的に残します。参加自体の阻止はDiscord側BAN運用です）
+  command_group blacklist {
+    description "Botの便益機能を利用できないメンバーを管理します"
+    contexts guild
+
+    command add {
+      description "メンバーをブラックリストに追加します（夜司以上）"
+      option user: member {
+        description "対象メンバー"
+        required
+      }
+      option reason: string {
+        description "追加する理由（必須）"
+        required
+        max_length 500
+      }
+      if rank_denied(2) {
+        stop
+      }
+      if user.id == author.id or user.bot {
+        reply ephemeral "追加できませんでした。自分自身とBotは対象にできません。"
+        stop
+      }
+      # 💡 所有者・月主・Botオーナーは、実行者のランクによらず対象にしません
+      if guild.owner exists and user.id == guild.owner.id {
+        reply ephemeral "追加できませんでした。サーバー所有者は対象にできません。"
+        stop
+      }
+      if bot_owner_ids() contains user.id {
+        reply ephemeral "追加できませんでした。Botオーナーは対象にできません。"
+        stop
+      }
+      let tsukishu_role_id = dict_get(guild_store.staff_roles, "tsukishu", "")
+      if tsukishu_role_id != "" {
+        let tsukishu_role = find_role(guild, tsukishu_role_id)
+        if tsukishu_role exists and user.has_role(tsukishu_role) {
+          reply ephemeral "追加できませんでした。月主は対象にできません。"
+          stop
+        }
+      }
+      # 💡 同格以上は対象にできません（ランク4同士も含みます）
+      if member_rank(user) >= staff_rank() and member_rank(user) > 0 {
+        reply ephemeral "追加できませんでした。同格以上の運営役職保持者は対象にできません。上位の運営に相談してください。"
+        stop
+      }
+      let target = member_store_for(user)
+      target.blacklisted = true
+      target.blacklist_reason = reason
+      send_log("blacklist_add", "**対象** {user_label(user.display_name, user.name, user.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\n**理由** {reason}")
+      reply ephemeral "{user.mention} をブラックリストに追加しました（自動ロール・ロールパネル・購入・読み上げ・ゲーム・抽選・招待発行・募集を拒否します。チケット・月隠れ相談は利用できます）"
+    }
+
+    command remove {
+      description "メンバーをブラックリストから削除します（宵守・月司以上）"
+      option user: member {
+        description "対象メンバー"
+        required
+      }
+      if rank_denied(3) {
+        stop
+      }
+      let target = member_store_for(user)
+      target.blacklisted = false
+      target.blacklist_reason = ""
+      send_log("blacklist_remove", "**対象** {user_label(user.display_name, user.name, user.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}")
+      reply ephemeral "{user.mention} をブラックリストから削除しました"
+    }
+
+    command show {
+      description "ブラックリストの一覧、または1名の状態と理由を表示します（夜司以上）"
+      option user: member {
+        description "対象メンバー（省略すると一覧を表示します）"
+      }
+      if rank_denied(2) {
+        stop
+      }
+      if user == none {
+        let lines = []
+        let total = 0
+        for candidate in guild.members {
+          let candidate_store = member_store_for(candidate)
+          if candidate_store.blacklisted {
+            total = total + 1
+            if count(lines) < 20 {
+              append(lines, "{candidate.mention}（理由: {truncate_text(mask_secrets(candidate_store.blacklist_reason), 120)}）")
+            }
+          }
+        }
+        if total == 0 {
+          reply ephemeral "ブラックリスト対象者はいません。"
+        } else {
+          let omitted = ""
+          if total > 20 {
+            omitted = "\n…ほか{total - 20}件は省略しています"
+          }
+          reply ephemeral {
+            embed {
+              title "⛔ ブラックリスト一覧（全{total}件）"
+              description clip(join(lines, "\n") + omitted, 3500)
+              color "#FEE75C"
+              footer "影縫 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        }
+        stop
+      }
+      let target = member_store_for(user)
+      if target.blacklisted {
+        reply ephemeral {
+          embed {
+            title "⛔ ブラックリスト状態"
+            description "{user.mention} はブラックリスト対象です。\n理由: {target.blacklist_reason}"
+            color "#FEE75C"
+            footer "影縫 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      } else {
+        reply ephemeral {
+          embed {
+            title "⛔ ブラックリスト状態"
+            description "{user.mention} はブラックリスト対象ではありません。"
+            color "#57F287"
+            footer "影縫 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      }
+    }
+  }
+
+  command_group logs {
+    description "イベントログの送信先を設定します"
+    contexts guild
+
+    command set {
+      description "ログの送信先を設定します"
+      option event: string {
+        description "ログの種別"
+        required
+        choices {
+          choice "メッセージ編集" "message_edit"
+          choice "メッセージ削除" "message_delete"
+          choice "メンバー参加" "member_join"
+          choice "メンバー退出" "member_leave"
+          choice "ロール変更" "role_update"
+          choice "自動ロール付与の拒否" "autorole_refused"
+          choice "VCログ（共通）" "voice"
+          choice "VCログ（全体・入室のみ）" "voice_join"
+          choice "VCログ（全体・退出のみ）" "voice_leave"
+          choice "VCカテゴリー別" "voice_category"
+          choice "VCカテゴリー別（入室）" "voice_category_join"
+          choice "VCカテゴリー別（退出）" "voice_category_leave"
+          choice "VCチャンネル別" "voice_channel"
+          choice "スレッド作成（全体）" "thread"
+          choice "スレッド作成（カテゴリー別）" "thread_category"
+          choice "招待経由の参加" "invite_join"
+          choice "招待経由の退出" "invite_leave"
+          choice "招待リンク作成" "invite_create"
+          choice "ブラックリスト追加" "blacklist_add"
+          choice "ブラックリスト解除" "blacklist_remove"
+          choice "固定メッセージ設定" "sticky_set"
+          choice "固定メッセージ解除" "sticky_remove"
+        }
+      }
+      option channel: channel {
+        description "ログを送るチャンネル"
+        required
+      }
+      option target_id: string {
+        description "対象のカテゴリーIDまたはチャンネルID（VC・スレッドの種別で指定）"
+        default ""
+      }
+      if rank_denied(4) {
+        stop
+      }
+      if set_log(event, channel.id, target_id) {
+        reply ephemeral "ログ送信先を設定しました（種別: {event}、送信先: {channel.mention}）"
+      } else {
+        reply ephemeral "この種別では対象のカテゴリーIDまたはチャンネルID（target_id）が必要です"
+      }
+    }
+
+    command disable {
+      description "ログの送信先設定を解除します"
+      option event: string {
+        description "ログの種別"
+        required
+        choices {
+          choice "メッセージ編集" "message_edit"
+          choice "メッセージ削除" "message_delete"
+          choice "メンバー参加" "member_join"
+          choice "メンバー退出" "member_leave"
+          choice "ロール変更" "role_update"
+          choice "自動ロール付与の拒否" "autorole_refused"
+          choice "VCログ（共通）" "voice"
+          choice "VCログ（全体・入室のみ）" "voice_join"
+          choice "VCログ（全体・退出のみ）" "voice_leave"
+          choice "VCカテゴリー別" "voice_category"
+          choice "VCカテゴリー別（入室）" "voice_category_join"
+          choice "VCカテゴリー別（退出）" "voice_category_leave"
+          choice "VCチャンネル別" "voice_channel"
+          choice "スレッド作成（全体）" "thread"
+          choice "スレッド作成（カテゴリー別）" "thread_category"
+          choice "招待経由の参加" "invite_join"
+          choice "招待経由の退出" "invite_leave"
+          choice "招待リンク作成" "invite_create"
+          choice "ブラックリスト追加" "blacklist_add"
+          choice "ブラックリスト解除" "blacklist_remove"
+          choice "固定メッセージ設定" "sticky_set"
+          choice "固定メッセージ解除" "sticky_remove"
+        }
+      }
+      option target_id: string {
+        description "対象のカテゴリーIDまたはチャンネルID（VC・スレッドの種別で指定）"
+        default ""
+      }
+      if rank_denied(4) {
+        stop
+      }
+      if clear_log(event, target_id) {
+        reply ephemeral "ログ送信先を解除しました（種別: {event}）"
+      } else {
+        reply ephemeral "この種別では対象のカテゴリーIDまたはチャンネルID（target_id）が必要です"
+      }
+    }
+  }
+
+  # 📌 固定メッセージ設定（チャンネルごとに辞書で複数保持します）
+  command_group sticky {
+    description "チャンネルの下部に固定メッセージを表示します"
+    contexts guild
+
+    command set {
+      description "固定メッセージを設定します（夜司以上）"
+      bot_permission manage_messages, read_message_history
+      option channel: channel {
+        description "対象チャンネル"
+        required
+      }
+      option message: string {
+        description "固定する本文"
+        required
+        max_length 2000
+      }
+      option every_post: boolean {
+        description "投稿のたびに最下部へ移動する（既定は5件・30秒で間引き）"
+      }
+      if rank_denied(2) {
+        stop
+      }
+      if ops_mention_denied(message) {
+        stop
+      }
+      # 💡 再設定時は旧メッセージIDと占有状態を保持し、再投稿前に旧固定を消します
+      let old_sticky = dict_get(guild_store.sticky_messages, channel.id, {})
+      let entry = sticky_entry(old_sticky, message, dict_get(old_sticky, "message_id", ""))
+      if every_post exists and every_post {
+        dict_set(entry, "min_count", 1)
+        dict_set(entry, "min_interval", 0)
+      } else {
+        dict_set(entry, "min_count", 5)
+        dict_set(entry, "min_interval", 30)
+      }
+      dict_set(entry, "since_count", 0)
+      save_sticky(channel.id, entry)
+      ops_record("sticky:{channel.id}", "固定文（{channel.name}）", dict_get(old_sticky, "message", ""), message)
+      let posted = repost_sticky(channel)
+      send_log("sticky_set", "**チャンネル** {channel_label(channel.name, channel.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}")
+      if posted {
+        reply ephemeral "固定メッセージを設定しました（対象: {channel.mention}）"
+      } else {
+        reply ephemeral "固定メッセージを設定しましたが、旧固定メッセージを消せなかったため投稿を見送りました。次の投稿か定期照合で最下部へ移ります（対象: {channel.mention}）"
+      }
+    }
+
+    command remove {
+      description "固定メッセージを解除します（宵守・月司以上）"
+      bot_permission manage_messages, read_message_history
+      option channel: channel {
+        description "対象チャンネル"
+        required
+      }
+      if rank_denied(3) {
+        stop
+      }
+      if dict_has(guild_store.sticky_messages, channel.id) {
+        let sticky = dict_get(guild_store.sticky_messages, channel.id, {})
+        # 💡 先に記録を消します。逆順だと削除イベントが再投稿して復活します
+        let stickies = guild_store.sticky_messages
+        dict_remove(stickies, channel.id)
+        guild_store.sticky_messages = stickies
+        let cleaned = delete_sticky_copies(channel, dict_get(sticky, "message", ""), dict_get(sticky, "message_id", ""), "")
+        ops_record("sticky:{channel.id}", "固定文（{channel.name}）", dict_get(sticky, "message", ""), "")
+        send_log("sticky_remove", "**チャンネル** {channel_label(channel.name, channel.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}")
+        if cleaned {
+          reply ephemeral "固定メッセージを解除しました（対象: {channel.mention}）"
+        } else {
+          reply ephemeral "固定メッセージを解除しましたが、一部の旧投稿を消せませんでした。手動で削除してください（対象: {channel.mention}）"
+        }
+      } else {
+        reply ephemeral "そのチャンネルには固定メッセージが設定されていません"
+      }
+    }
+
+    command list {
+      description "固定メッセージの設定一覧を表示します（夜司以上、最大20件）"
+      if rank_denied(2) {
+        stop
+      }
+      if count(guild_store.sticky_messages) == 0 {
+        reply ephemeral "固定メッセージは設定されていません"
+      } else {
+        let lines = []
+        for channel_id, sticky in guild_store.sticky_messages {
+          if count(lines) < 20 {
+            append(lines, "<#{channel_id}>: {truncate_text(mask_secrets(dict_get(sticky, \"message\", \"\")), 80)}")
+          }
+        }
+        let omitted = ""
+        if count(guild_store.sticky_messages) > 20 {
+          omitted = "\n…ほか{count(guild_store.sticky_messages) - 20}件は省略しています"
+        }
+        reply ephemeral {
+          embed {
+            title "📌 固定メッセージ一覧（全{count(guild_store.sticky_messages)}件）"
+            description clip(join(lines, "\n") + omitted, 3500)
+            color "#5865F2"
+            footer "影縫 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      }
+    }
+  }
+
+  command_group vc-auto {
+    description "ロビーへの参加で専用VCを作成する機能を設定します"
+    contexts guild
+
+    command set {
+      description "ロビーVCと一時VCの生成先カテゴリーを登録します"
+      option lobby: voice_channel {
+        description "ロビーにするボイスチャンネル"
+        required
+      }
+      option category: channel {
+        description "一時VCを作成するカテゴリー（省略時はロビーの親カテゴリー）"
+      }
+      option mode: string {
+        description "一時VCの命名方式（省略時はユーザー名方式）"
+        default "username"
+        choices {
+          choice "ユーザー名方式（従来）" "username"
+          choice "採番方式（〇〇の宴・壱…）" "numbered"
+        }
+      }
+      option base: string {
+        description "採番方式で使うベース名"
+        default ""
+      }
+      if rank_denied(4) {
+        stop
+      }
+      let category_id = lobby.category_id
+      if category exists {
+        if category.type != "category" {
+          reply ephemeral "生成先にはカテゴリーを指定してください。"
+          stop
+        }
+        category_id = category.id
+      }
+      let lobbies = guild_store.vc_lobbies
+      lobbies[lobby.id] = {category_id: category_id, mode: mode, base: base}
+      guild_store.vc_lobbies = lobbies
+      reply ephemeral "ロビー {lobby.mention} を登録しました。ロビーに参加すると専用ボイスチャンネルを作成し、誰もいなくなると削除します。"
+    }
+
+    command remove {
+      description "ロビーVCの登録を解除します"
+      option lobby: voice_channel {
+        description "登録を解除するロビーVC"
+        required
+      }
+      if rank_denied(4) {
+        stop
+      }
+      if dict_has(guild_store.vc_lobbies, lobby.id) {
+        let lobbies = guild_store.vc_lobbies
+        dict_remove(lobbies, lobby.id)
+        guild_store.vc_lobbies = lobbies
+        reply ephemeral "ロビー {lobby.mention} の登録を解除しました"
+      } else {
+        reply ephemeral "そのロビーVCは登録されていません"
+      }
+    }
+
+    command list {
+      description "登録済みのロビーVCと生成中の一時VCを表示します"
+      if rank_denied(1) {
+        stop
+      }
+      if count(guild_store.vc_lobbies) == 0 {
+        reply ephemeral {
+          embed {
+            title "🎙️ 登録済みロビーVC"
+            description "登録済みのロビーVCはありません"
+            color "#5865F2"
+            footer "影縫 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      } else {
+        let lines = []
+        for lobby_id, lobby in guild_store.vc_lobbies {
+          if count(lines) < 25 {
+            let mode = dict_get(lobby, "mode", "username")
+            if mode == "numbered" {
+              let base_name = dict_get(lobby, "base", "")
+              if base_name == "" {
+                base_name = "宴"
+              }
+              let category_id = dict_get(lobby, "category_id", "")
+              let number_key = category_id
+              if number_key == "" {
+                number_key = lobby_id
+              }
+              let next_number = 1
+              if vc_temp_count_for(number_key, category_id, base_name) > 0 {
+                next_number = dict_get(guild_store.vc_counters, number_key, 0) + 1
+              }
+              append(lines, "ロビー {lobby_id}（採番方式、次は「{vc_numbered_name(base_name, next_number)}」）")
+            } else {
+              append(lines, "ロビー {lobby_id}（方式: {mode}）")
+            }
+          }
+        }
+        if count(guild_store.vc_lobbies) > 25 {
+          append(lines, "…ほか{count(guild_store.vc_lobbies) - 25}件は省略しています")
+        }
+        let hold_count = 0
+        let grace_count = 0
+        for temp_id, info in guild_store.vc_temp_meta {
+          if dict_get(info, "hold", false) {
+            hold_count += 1
+          } else { if dict_get(info, "empty_since", 0) > 0 {
+              grace_count += 1
+            } }
+        }
+        reply ephemeral {
+          embed {
+            title "🎙️ 登録済みロビーVC"
+            description clip("登録済みロビーVC（{count(guild_store.vc_lobbies)}件）\n{join(lines, \"\\n\")}\n生成中の一時VC: {count(guild_store.vc_temp_channels)}件（保全中 {hold_count}件・削除猶予中 {grace_count}件）", 3500)
+            color "#5865F2"
+            footer "影縫 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      }
+    }
+    # 🎙️ 通報対応で一時VCを保全します（削除猶予の有無によらず消えません）
+    command hold {
+      description "一時VCを削除対象から外して保全します（夜司以上）"
+      option target: voice_channel {
+        description "保全する一時VC"
+        required
+      }
+      if rank_denied(2) {
+        stop
+      }
+      if not is_temp_vc(target.id) {
+        reply ephemeral "そのチャンネルは一時VCとして記録されていません。"
+        stop
+      }
+      let meta_hold = guild_store.vc_temp_meta
+      let info_hold = dict_get(meta_hold, target.id, {})
+      if dict_get(info_hold, "hold", false) {
+        reply ephemeral "一時VC {target.mention} は既に保全中です。解除するまで削除されません。"
+        stop
+      }
+      dict_set(info_hold, "hold", true)
+      dict_set(info_hold, "held_at", timestamp())
+      dict_set(info_hold, "held_by", author.id)
+      dict_set(info_hold, "hold_reminded_at", 0)
+      meta_hold[target.id] = info_hold
+      guild_store.vc_temp_meta = meta_hold
+      send_log_to(guild_store.ops_channel_id, "**チャンネル** {channel_label(target.name, target.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\n一時VCを保全しました。解除するまで削除されません。", "temp_vc_grace")
+      reply ephemeral "一時VC {target.mention} を保全しました。解除するまで削除されません。"
+    }
+
+    # 🎙️ 保全を解除します（空なら猶予を数え直し、猶予無効なら即時削除）
+    command release {
+      description "一時VCの保全を解除します（夜司以上）"
+      bot_permission manage_channels
+      option target: voice_channel {
+        description "保全を解除する一時VC"
+        required
+      }
+      if rank_denied(2) {
+        stop
+      }
+      if not is_temp_vc(target.id) {
+        reply ephemeral "そのチャンネルは一時VCとして記録されていません。"
+        stop
+      }
+      let meta_release = guild_store.vc_temp_meta
+      let info_release = dict_get(meta_release, target.id, {})
+      if not dict_get(info_release, "hold", false) {
+        reply ephemeral "一時VC {target.mention} は保全されていません。"
+        stop
+      }
+      dict_set(info_release, "hold", false)
+      dict_set(info_release, "held_at", 0)
+      dict_set(info_release, "held_by", "")
+      dict_set(info_release, "hold_reminded_at", 0)
+      dict_set(info_release, "empty_since", 0)
+      dict_set(info_release, "grace_seconds", 0)
+      dict_set(info_release, "delete_failed_at", 0)
+      dict_set(info_release, "snapshot_at", 0)
+      meta_release[target.id] = info_release
+      guild_store.vc_temp_meta = meta_release
+      send_log_to(guild_store.ops_channel_id, "**チャンネル** {channel_label(target.name, target.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\n一時VCの保全を解除しました。", "temp_vc_grace")
+      delete_temp_vc(target.id, true)
+      reply ephemeral "一時VC {target.mention} の保全を解除しました。空の場合は、空であることを確認してから削除します（猶予が有効なサーバーでは猶予を数え直します）。"
+    }
+  }
+}

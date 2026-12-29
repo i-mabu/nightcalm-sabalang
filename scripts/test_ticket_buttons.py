@@ -15,10 +15,12 @@ import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+from bot_source import read_bot_source
+
 
 def main() -> None:
     """💡 seito.sabaのチケット関連ハンドラと文面を検査する。"""
-    text = (ROOT / "seito.saba").read_text(encoding="utf-8")
+    text = read_bot_source("seito.saba")
     for handler in (
         "ticket_open", "ticket_open_confirm", "ticket_open_cancel",
         "ticket_close_btn", "ticket_close_confirm", "ticket_close_cancel",

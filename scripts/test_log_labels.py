@@ -24,6 +24,8 @@ from sabalang.loader import load_program
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+from bot_source import read_bot_source
+
 
 def descriptions(result) -> list[str]:
     """💡 送信された埋め込みの説明を集める。"""
@@ -37,7 +39,7 @@ def descriptions(result) -> list[str]:
 def main() -> None:
     """💡 全報種の表示がラベル切り分けになっているか検査する。"""
     # 💡 静的検査: send_log系の全送信文面に太字ラベルがあること
-    source = (ROOT / "kagenui.saba").read_text(encoding="utf-8")
+    source = read_bot_source("kagenui.saba")
     sends = re.findall(
         r'send_log(?:_to)?\("[a-z_]+"[^)]*?"((?:[^"\\]|\\.)*)"',
         source)

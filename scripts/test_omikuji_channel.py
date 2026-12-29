@@ -24,6 +24,8 @@ from sabalang.fake import FakeChannel, FakeDiscord, FakeGuild
 from sabalang.loader import load_program
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+from bot_source import read_bot_source
 GUILD = "300000000000000001"
 OMIKUJI_CHANNEL = "200000000000000101"
 OTHER_CHANNEL = "200000000000000102"
@@ -45,7 +47,7 @@ def reply_texts(result, ephemeral: bool) -> list[str]:
 
 def main() -> None:
     """💡 許可・許可外・未設定の3通りを確認する。"""
-    seito = (ROOT / "seito.saba").read_text(encoding="utf-8")
+    seito = read_bot_source("seito.saba")
     assert '"NIGHTCALM_OMIKUJI_CHANNEL_IDS"' in seito
     omikuji = seito.split("command omikuji {", 1)[1]
     # 💡 チャンネル判定が、引き済み判定や抽選より前にある

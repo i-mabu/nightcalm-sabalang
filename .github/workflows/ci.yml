@@ -38,15 +38,16 @@ jobs:
       - name: Check no real IDs or tokens
         shell: bash
         run: |
-          if grep -En "[0-9]{17,20}" ./*.saba; then
+          if grep -rEn "[0-9]{17,20}" --include="*.saba" .; then
             echo "::error::.sabaに実IDらしい数字があります（環境変数へ移してください）"
             exit 1
           fi
-          if grep -En "DISCORD_TOKEN[[:space:]]*=[[:space:]]*[^[:space:]\"']" ./*.saba; then
+          if grep -rEn "DISCORD_TOKEN[[:space:]]*=[[:space:]]*[^[:space:]\"']" --include="*.saba" .; then
             echo "::error::.sabaにトークンらしい値があります"
             exit 1
           fi
       # 💡 .saba追加時に検査漏れしないよう全件を回す
+      # 💡 parts/配下の分割ファイルは入口のimport経由で検査される
       - name: Check
         shell: bash
         run: |
@@ -61,7 +62,12 @@ jobs:
           python - <<'PY'
           import pathlib
           def normalized(name):
-              text = pathlib.Path(name).read_text(encoding="utf-8")
+              # 💡 入口と分割ファイル（parts/配下）をまとめて比べる
+              bot = name.removesuffix(".saba")
+              paths = [pathlib.Path(name)] + sorted(
+                  pathlib.Path("parts", bot).glob("*.saba"))
+              text = "\n".join(
+                  p.read_text(encoding="utf-8") for p in paths)
               for old, new in (
                       ("言ノ葉", "読み上げBot"), ("紡言", "読み上げBot"),
                       ("kotonoha", "read-aloud"),

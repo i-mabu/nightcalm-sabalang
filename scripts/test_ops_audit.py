@@ -4,9 +4,11 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+from bot_source import read_bot_source
+
 
 def read(name):
-    return (ROOT / name).read_text(encoding="utf-8")
+    return read_bot_source(name)
 
 
 class TestOpsAudit(unittest.TestCase):

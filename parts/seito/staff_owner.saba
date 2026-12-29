@@ -1,0 +1,319 @@
+# 📌 seito の分割ファイル: 運営役職登録とオーナー専用コマンド
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension seito_staff_owner {
+  # 📌 /staff-roles 運営役職ロールの登録
+  # 💡 登録は共有storeのstaff_rolesへ入り、影縫・言ノ葉・紡言の運営判定にも効きます
+  command_group staff-roles {
+    description "運営役職（月主・近侍・月司・宵守・夜司・夜衛）のロールを登録します"
+    guild_only
+
+    command set {
+      description "指定した役職のロールを登録・更新します（近侍・月主のみ）"
+
+      option tsukishu: role {
+        description "月主のロール"
+      }
+
+      option kinji: role {
+        description "近侍のロール"
+      }
+
+      option tsukiji: role {
+        description "月司のロール"
+      }
+
+      option yoimori: role {
+        description "宵守のロール"
+      }
+
+      option yaji: role {
+        description "夜司のロール"
+      }
+
+      option yaei: role {
+        description "夜衛のロール"
+      }
+
+      if not is_admin_staff() {
+        reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      # 🔐 @everyoneを役職に登録すると全員が運営扱いになるため、1つでも
+      # 🔐 指定されていたら部分更新せず全体を拒否します
+      let everyone_specified = false
+      if tsukishu exists and tsukishu.id == guild.id {
+        everyone_specified = true
+      }
+      if kinji exists and kinji.id == guild.id {
+        everyone_specified = true
+      }
+      if tsukiji exists and tsukiji.id == guild.id {
+        everyone_specified = true
+      }
+      if yoimori exists and yoimori.id == guild.id {
+        everyone_specified = true
+      }
+      if yaji exists and yaji.id == guild.id {
+        everyone_specified = true
+      }
+      if yaei exists and yaei.id == guild.id {
+        everyone_specified = true
+      }
+      if everyone_specified {
+        reply ephemeral "役職ロールは登録されませんでした。@everyoneは役職ロールに指定できません。役職専用のロールを指定してください。"
+        stop
+      }
+      let roles = guild_store.staff_roles
+      let updated = []
+      if tsukishu exists {
+        roles["tsukishu"] = tsukishu.id
+        append(updated, "月主: {tsukishu.name}")
+      }
+      if kinji exists {
+        roles["kinji"] = kinji.id
+        append(updated, "近侍: {kinji.name}")
+      }
+      if tsukiji exists {
+        roles["tsukiji"] = tsukiji.id
+        append(updated, "月司: {tsukiji.name}")
+      }
+      if yoimori exists {
+        roles["yoimori"] = yoimori.id
+        append(updated, "宵守: {yoimori.name}")
+      }
+      if yaji exists {
+        roles["yaji"] = yaji.id
+        append(updated, "夜司: {yaji.name}")
+      }
+      if yaei exists {
+        roles["yaei"] = yaei.id
+        append(updated, "夜衛: {yaei.name}")
+      }
+      if count(updated) == 0 {
+        reply ephemeral "役職ロールは更新されませんでした。登録したい役職のロールを指定してください。"
+      } else {
+        guild_store.staff_roles = roles
+        # 💡 配布中（パネル）のロールを運営登録したら警告します
+        # 💡 （付与時点の検査で配布は止まりますが、気づけるようにします）
+        let warnings = []
+        for panel_id, panel_state in guild_store.role_panels {
+          for role_id in dict_get(panel_state, "role_ids", []) {
+            for key, registered in roles {
+              if registered == role_id and not list_contains(warnings, role_id) {
+                append(warnings, role_id)
+              }
+            }
+          }
+        }
+        let warning_text = ""
+        if count(warnings) > 0 {
+          warning_text = "\n⚠️ 登録したロールのうち{count(warnings)}件がロールパネルで配布中でした。運営ロールの配布は付与時点で止まりますが、パネルの見直しをお願いします。"
+        }
+        reply ephemeral {
+          embed {
+            title "👥 運営役職ロール"
+            description truncate_text("役職ロールを登録しました。\n" + join(updated, "\n") + missing_staff_roles_text() + warning_text, 3500)
+            color "#57F287"
+            footer "星燈 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      }
+    }
+
+    command show {
+      description "登録済みの役職ロールを表示します（夜衛以上）"
+      if staff_rank() < 1 {
+        reply ephemeral "実行できませんでした。この操作は夜衛以上の運営役職（またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      let lines = []
+      for pair in [["月主", "tsukishu"], ["近侍", "kinji"], ["月司", "tsukiji"], ["宵守", "yoimori"], ["夜司", "yaji"], ["夜衛", "yaei"]] {
+        let role_id = dict_get(guild_store.staff_roles, pair[1], "")
+        if role_id == "" {
+          append(lines, "{pair[0]}: 未登録")
+        } else {
+          let role = find_role(guild, role_id)
+          if role exists {
+            append(lines, "{pair[0]}: {role.name}")
+          } else {
+            append(lines, "{pair[0]}: 登録済み（ロールが見つかりません）")
+          }
+        }
+      }
+      reply ephemeral {
+        embed {
+          title "👥 運営役職ロール"
+          description truncate_text(join(lines, "\n") + missing_staff_roles_text(), 3500)
+          color "#5865F2"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+
+    command clear {
+      description "役職ロールの登録を削除します（近侍・月主のみ）"
+      if not is_admin_staff() {
+        reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      guild_store.staff_roles = {}
+      reply ephemeral "役職ロールの登録を削除しました。以後、運営判定はサーバー管理権限保持者だけが通ります。再登録は /staff-roles set で行ってください。"
+    }
+  }
+
+  # 📌 /owner Botオーナー専用（bot_owner_only＋env overrideで実効化）
+  # 💡 オーナーは環境変数NIGHTCALM_OWNER_IDSの本人だけです（未設定なら誰も実行不可）。
+  # 💡 許可・ブラックリストの変更はenv overrideとして共有storeへ入り、5体すべてへ
+  # 💡 現在のサーバーが対象のallow-remove・blacklist-addでは、返信の後に
+  # 💡 leave_guildでBot自身が退出します（他サーバーは次回そのサーバーへ参加したときに退出します）
+  command_group owner {
+    description "Botオーナー専用です。許可リストとブラックリストを管理します"
+    bot_owner_only
+    guild_only
+
+    command status {
+      description "稼働状態（参加サーバー・許可件数・連携設定の有無）を表示します"
+      let allowed_count = count(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"))
+      let blacklisted_count = count(env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS"))
+      let site_base = env("YANAGI_API_BASE_URL")
+      let site_state = "未設定"
+      if site_base != "" {
+        site_state = "設定済み"
+      }
+      reply ephemeral {
+        embed {
+          title "🛠️ 星燈の状態"
+          description "現在のサーバー: {guild.name}（メンバー {guild.member_count}人）\n許可サーバー: {allowed_count} 件（環境変数の上書き適用後）\nブラックリスト: {blacklisted_count} 件（環境変数の上書き適用後）\nサイト連携: {site_state} / heartbeat送信 {global_store.heartbeat_count} 回（失敗 {global_store.heartbeat_failures} 回）\n応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)}"
+          color "#5865F2"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+
+    command allow-add {
+      description "サーバーを許可リストへ追加します"
+
+      option guild_id: string {
+        description "対象サーバーのID"
+        required
+        max_length 32
+      }
+
+      if not valid_guild_id(guild_id) {
+        reply ephemeral "追加できませんでした。サーバーIDは17〜20桁の数字で指定してください。"
+        stop
+      }
+      if env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild_id {
+        reply ephemeral "サーバー {guild_id} はすでに許可リストにあります。"
+        stop
+      }
+      let updated = env_list_add("NIGHTCALM_ALLOWED_GUILD_IDS", guild_id)
+      reply ephemeral "サーバー {guild_id} を許可リストへ追加しました（現在 {count(updated)} 件、5体すべてに反映されます）。"
+    }
+
+    command allow-remove {
+      description "サーバーを許可リストから削除します"
+
+      option guild_id: string {
+        description "対象サーバーのID"
+        required
+        max_length 32
+      }
+
+      if not valid_guild_id(guild_id) {
+        reply ephemeral "削除できませんでした。サーバーIDは17〜20桁の数字で指定してください。"
+        stop
+      }
+      if not (env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild_id) and guild_id != guild.id {
+        reply ephemeral "サーバー {guild_id} は許可リストにありません。"
+        stop
+      }
+      let updated = env_list_remove("NIGHTCALM_ALLOWED_GUILD_IDS", guild_id)
+      if guild_id == guild.id {
+        reply ephemeral "サーバー {guild_id} を許可リストから削除しました（現在 {count(updated)} 件）。このサーバーから退出します。"
+        leave_guild guild reason "許可リストから削除されました"
+      } else {
+        reply ephemeral "サーバー {guild_id} を許可リストから削除しました（現在 {count(updated)} 件）。参加中の場合は次回そのサーバーへ参加したときに退出します。"
+      }
+    }
+
+    command blacklist-add {
+      description "サーバーをブラックリストへ登録します"
+
+      option guild_id: string {
+        description "対象サーバーのID"
+        required
+        max_length 32
+      }
+
+      option reason: string {
+        description "登録理由"
+        max_length 500
+        default ""
+      }
+
+      if not valid_guild_id(guild_id) {
+        reply ephemeral "登録できませんでした。サーバーIDは17〜20桁の数字で指定してください。"
+        stop
+      }
+      let already = env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild_id
+      let updated = env_list_add("NIGHTCALM_BLACKLISTED_GUILD_IDS", guild_id)
+      log warn "サーバー {guild_id} をブラックリストへ登録しました（理由: {reason}）"
+      if guild_id == guild.id {
+        reply ephemeral "サーバー {guild_id} をブラックリストへ登録しました（現在 {count(updated)} 件、5体すべてに反映されます）。このサーバーから退出します。"
+        leave_guild guild reason "ブラックリストに登録されました"
+      } else { if already {
+          reply ephemeral "サーバー {guild_id} はすでにブラックリストにあります（現在 {count(updated)} 件）。"
+        } else {
+          reply ephemeral "サーバー {guild_id} をブラックリストへ登録しました（現在 {count(updated)} 件、5体すべてに反映されます）。参加中の場合は次回そのサーバーへ参加したときに退出します。"
+        } }
+    }
+
+    command blacklist-remove {
+      description "サーバーをブラックリストから解除します"
+
+      option guild_id: string {
+        description "対象サーバーのID"
+        required
+        max_length 32
+      }
+
+      if not valid_guild_id(guild_id) {
+        reply ephemeral "解除できませんでした。サーバーIDは17〜20桁の数字で指定してください。"
+        stop
+      }
+      if not (env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild_id) {
+        reply ephemeral "サーバー {guild_id} はブラックリストにありません。"
+        stop
+      }
+      let updated = env_list_remove("NIGHTCALM_BLACKLISTED_GUILD_IDS", guild_id)
+      reply ephemeral "サーバー {guild_id} をブラックリストから解除しました（現在 {count(updated)} 件）。"
+    }
+
+    command guilds {
+      description "許可リスト・ブラックリストの一覧を表示します"
+      let allowed = join(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"), ", ")
+      let blacklisted = join(env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS"), ", ")
+      reply ephemeral {
+        embed {
+          title "🛠️ 許可・ブラックリスト"
+          description truncate_text("許可サーバー（環境変数の上書き適用後）: {allowed}\nブラックリスト（環境変数の上書き適用後）: {blacklisted}\n現在のサーバー: {guild.name}（{guild.id}）", 3500)
+          color "#5865F2"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+  }
+
+  fn valid_guild_id(guild_id: string) {
+    if count(guild_id) < 17 or count(guild_id) > 20 {
+      return false
+    }
+    for ch in guild_id {
+      if not ("0123456789" contains ch) {
+        return false
+      }
+    }
+    return true
+  }
+}

@@ -1,0 +1,171 @@
+# 📌 kagenui の分割ファイル: 役職判定・操作パネル共通・ログ送信先解決
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension kagenui_common {
+  # 💡 同名ロールの漏れを防ぐため、既知の役職キーで引いたロールID自体で判定します
+  fn staff_rank() {
+    if member_store.blacklisted {
+      return 0
+    }
+    if has_permission(author, "manage_guild") {
+      return 4
+    }
+    let rank = 0
+    for key, value in {yaei: 1, yaji: 2, yoimori: 3, tsukiji: 3, kinji: 4, tsukishu: 4} {
+      let role_id = dict_get(guild_store.staff_roles, key, "")
+      if role_id != "" {
+        let role = find_role(guild, role_id)
+        if role exists and author.has_role(role) and value > rank {
+          rank = value
+        }
+      }
+    }
+    return rank
+  }
+
+  fn member_rank(target: member) {
+    let rank = 0
+    for key, value in {yaei: 1, yaji: 2, yoimori: 3, tsukiji: 3, kinji: 4, tsukishu: 4} {
+      let role_id = dict_get(guild_store.staff_roles, key, "")
+      if role_id != "" {
+        let role = find_role(guild, role_id)
+        if role exists and target.has_role(role) and value > rank {
+          rank = value
+        }
+      }
+    }
+    return rank
+  }
+
+  # 💡 配布・自動付与してよいロールか判定します（運営役職ロールと@everyoneを防ぎます）
+  fn is_distributable_role_id(role_id: string) {
+    if role_id == "" or role_id == guild.id {
+      return false
+    }
+    for key, registered in guild_store.staff_roles {
+      if registered == role_id {
+        return false
+      }
+    }
+    return true
+  }
+
+  fn missing_staff_roles_note() {
+    for key in ["tsukishu", "kinji", "tsukiji", "yoimori", "yaji", "yaei"] {
+      if dict_get(guild_store.staff_roles, key, "") == "" {
+        return "（運営役職ロールが未登録の役職があります。近侍・月主に /staff-roles show での確認を依頼してください）"
+      }
+    }
+    return ""
+  }
+
+  # 📌 操作パネル共通の変更履歴へ1件記録します（最新200件保持）
+  fn ops_record(item: string, item_label: string, before: string, after: string) {
+    let entries = dict_get(guild_store.ops_history, "entries", [])
+    append(entries, {id: "{timestamp()}-{author.id}", ts: timestamp(), actor_id: author.id, actor_name: author.name, source: "command", item: item, label: item_label, before: before, after: after})
+    let kept = []
+    let start = 0
+    if count(entries) > 200 {
+      start = count(entries) - 200
+    }
+    let i = start
+    while i < count(entries) {
+      append(kept, entries[i])
+      i = i + 1
+    }
+    guild_store.ops_history = {entries: kept}
+  }
+
+  # 📌 式神設定チャンネル以外なら案内して止めます
+  fn ops_channel_denied() {
+    if guild_store.ops_channel_id == "" {
+      reply ephemeral "式神設定チャンネルが未登録のため、このコマンドは使えません。近侍・月主に /ops channel での登録を依頼してください。"
+      return true
+    }
+    if channel.id == guild_store.ops_channel_id {
+      return false
+    }
+    reply ephemeral "このコマンドは式神設定チャンネル（<#{guild_store.ops_channel_id}>）で使ってください。"
+    return true
+  }
+
+  # 🛡️ 全体通知・ユーザー/ロールメンションを含む文面を拒否します
+  # 💡 チャンネルメンション（<#id>）は案内用に使えるため許可します
+  fn ops_mention_denied(text: string) {
+    if index_of(text, "@everyone") >= 0 or index_of(text, "@here") >= 0 or index_of(text, "<@") >= 0 {
+      reply ephemeral "@everyone・@here・ユーザー/ロールメンションは文面に入れられません（全体通知を防ぐため）。"
+      return true
+    }
+    return false
+  }
+
+  fn rank_denied(needed: number) {
+    if staff_rank() >= needed {
+      return false
+    }
+    let note = missing_staff_roles_note()
+    if needed >= 4 {
+      reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。{note}"
+    } else { if needed == 3 {
+        reply ephemeral "実行できませんでした。この操作は宵守・月司以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
+      } else { if needed == 2 {
+          reply ephemeral "実行できませんでした。この操作は夜司以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
+        } else {
+          reply ephemeral "実行できませんでした。この操作は夜衛以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
+        } } }
+    return true
+  }
+
+  fn render_template(template: string, mention: string, user_id: string, username: string, server: string) {
+    let text = replace(template, "\{user\}", mention)
+    text = replace(text, "\{user_id\}", user_id)
+    text = replace(text, "\{username\}", username)
+    text = replace(text, "\{server\}", server)
+    return text
+  }
+
+  fn raw_log_channel_id(event: string) {
+    return dict_get(guild_store.log_channels, event, "")
+  }
+
+  # 💡 送信先が決まっていない種別は式神設定チャンネルへ送ります
+  # 🔐 式神設定は近侍のみ閲覧可のため、未定分が全体へ漏れません
+  # 🔐 希望外カテゴリーのスレッド・未登録カテゴリーのVCは呼び出し側の
+  # 🔐 ガードで止めるため、ここへは来ません
+  fn log_channel_id(event: string) {
+    let channel_id = raw_log_channel_id(event)
+    if channel_id != "" {
+      return channel_id
+    }
+    return guild_store.ops_channel_id
+  }
+
+  # 💡 空文字列（ガードで送らないと決めた分）はそのまま返します
+  fn resolved_log_target_id(target_id: string) {
+    if target_id == "" {
+      return ""
+    }
+    let target = find_channel(guild, target_id)
+    if target exists {
+      return target_id
+    }
+    if guild_store.ops_channel_id != "" and guild_store.ops_channel_id != target_id {
+      return guild_store.ops_channel_id
+    }
+    return target_id
+  }
+
+  # 💡 対象つきログ種別の送信先を引く（対象ごとに複数保持し、旧形式も読む）
+  fn targeted_log_channel_id(event: string, target_id: string) {
+    if target_id == "" {
+      return ""
+    }
+    let channel_id = dict_get(guild_store.log_channels, "{event}:{target_id}", "")
+    if channel_id != "" {
+      return channel_id
+    }
+    if dict_get(guild_store.log_channels, "{event}_target", "") == target_id {
+      return log_channel_id(event)
+    }
+    return ""
+  }
+}

@@ -1,0 +1,67 @@
+# 📌 kagenui の分割ファイル: 定期照合・掃除・heartbeat
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension kagenui_schedules {
+  # 📌 固定メッセージの定期照合（残留重複の掃除と記録のずれ直し）
+  schedule sticky_reconcile {
+    every 5 minutes
+    bot_permission manage_messages, read_message_history
+    for channel_id, sticky in guild_store.sticky_messages {
+      let target = find_channel(guild, channel_id)
+      if target exists {
+        reconcile_sticky(target)
+      }
+    }
+  }
+
+  # 🎙️ 空の一時VCを定期的に掃除します（全サーバー共通の受け皿）
+  # 💡 空確認（60秒）を終えた分・猶予経過分・削除失敗で残った分だけを
+  # 💡 消します。確認待ちと入室確認済みの分は掃除側で読み直しを省きます
+  schedule temp_vc_grace_sweep {
+    every 1 minutes
+    bot_permission manage_channels
+    sweep_temp_vcs("")
+  }
+
+  # ⛔ サーバーがブラックリストへ登録されたら退出します（参加後の登録にも追随）
+  schedule guild_blacklist_check {
+    every 1 minutes
+    if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+      log warn "{guild.name} はブラックリスト対象のため退出します"
+      leave_guild guild reason "ブラックリスト対象です"
+    }
+  }
+
+  # 💓 heartbeat（60秒ごと。接続先は環境変数、シークレットはbearer_envで渡します）
+  schedule heartbeat {
+    every 1 minutes
+    global
+    let site_base = env("YANAGI_API_BASE_URL")
+    if site_base == "" {
+      if not global_store.heartbeat_warned {
+        global_store.heartbeat_warned = true
+        log warn "影縫: YANAGI_API_BASE_URL未設定のためheartbeatは無効です（この警告は1回だけ出します）"
+      }
+      stop
+    }
+    if global_store.heartbeat_warned {
+      global_store.heartbeat_warned = false
+    }
+    try {
+      let response = http_post("{site_base}/api/integration/heartbeat", {bearer_env: "YANAGI_HEARTBEAT_SECRET", json: {bot: "backstage"}})
+      if response.ok {
+        global_store.heartbeat_count += 1
+        let recovered = global_store.heartbeat_failures > 0
+        global_store.heartbeat_failures = 0
+        if recovered or global_store.heartbeat_count % 60 == 0 {
+          log "影縫: heartbeat送信済み（{global_store.heartbeat_count}回目）"
+        }
+      } else {
+        global_store.heartbeat_failures += 1
+        log warn "影縫: heartbeatに失敗しました（status {response.status}、連続{global_store.heartbeat_failures}回）"
+      }
+    } catch error {
+      global_store.heartbeat_failures += 1
+      log warn "影縫: heartbeat送信に失敗しました（YANAGI_HEARTBEAT_SECRETとhttp allowのホストを確認してください）: {error.message}"
+    }
+  }
+}

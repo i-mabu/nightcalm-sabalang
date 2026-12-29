@@ -1,0 +1,305 @@
+# 📌 kagenui の分割ファイル: 式神設定チャンネル用の文面設定コマンド
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension kagenui_ops {
+  # 📌 式神設定チャンネル用の文面設定コマンド（操作パネルと履歴共通）
+  # 💡 送信先設定・無効化（旧 /welcome・/goodbye）は近侍・月主のみで、
+  # 💡 旧コマンド同様どのチャンネルからでも実行できます
+  command_group ops {
+    description "式神設定: 文面・送信先・無効化・履歴・取り消し（旧 /welcome・/goodbye 統合）"
+    contexts guild
+
+    command show {
+      description "あいさつ文・退出文・固定文の現在値を表示します（夜衛以上）"
+      if ops_channel_denied() {
+        stop
+      }
+      if rank_denied(1) {
+        stop
+      }
+      let welcome_dest = "（送信先未設定）"
+      if guild_store.welcome_channel_id != "" {
+        welcome_dest = "<#{guild_store.welcome_channel_id}>"
+      }
+      let goodbye_dest = "（送信先未設定）"
+      if guild_store.goodbye_channel_id != "" {
+        goodbye_dest = "<#{guild_store.goodbye_channel_id}>"
+      }
+      let lines = ["**新しい人が来たときのあいさつ文**（送信先: {welcome_dest}）", clip(guild_store.welcome_message, 500), "", "**人が抜けたときの文**（送信先: {goodbye_dest}）", clip(guild_store.goodbye_message, 500), "", "**固定文**"]
+      if count(guild_store.sticky_messages) == 0 {
+        append(lines, "（設定なし）")
+      }
+      for channel_id, sticky in guild_store.sticky_messages {
+        append(lines, "<#{channel_id}>: {truncate_text(dict_get(sticky, \"message\", \"\"), 120)}")
+      }
+      reply ephemeral {
+        embed {
+          title "⚙️ 式神設定: 現在の文面"
+          description clip(join(lines, "\n"), 3500)
+          color "#5865F2"
+          footer "影縫 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+
+    command welcome {
+      description "新しい人が来たときのあいさつ文を変更します（夜司以上）"
+      option message: string {
+        description "新しいあいさつ文（user・server の置き換えが使えます）"
+        required
+        max_length 1000
+      }
+      option confirm: boolean {
+        description "変更前後を確認済みなら true"
+      }
+      if ops_channel_denied() {
+        stop
+      }
+      if rank_denied(2) {
+        stop
+      }
+      if ops_mention_denied(message) {
+        stop
+      }
+      if not (confirm exists and confirm) {
+        reply ephemeral "変更前の文:\n{clip(guild_store.welcome_message, 800)}\n\n変更後の文:\n{message}\n\nこの内容でよければ、もう一度同じコマンドに confirm: true を付けて実行してください。"
+        stop
+      }
+      let before = guild_store.welcome_message
+      guild_store.welcome_message = message
+      ops_record("kagenui:welcome_message", "新しい人が来たときのあいさつ文", before, message)
+      reply ephemeral "あいさつ文を変更しました。履歴は /ops history で確認できます。"
+    }
+
+    command goodbye {
+      description "人が抜けたときの文を変更します（夜司以上）"
+      option message: string {
+        description "新しい退出文（user・server の置き換えが使えます）"
+        required
+        max_length 1000
+      }
+      option confirm: boolean {
+        description "変更前後を確認済みなら true"
+      }
+      if ops_channel_denied() {
+        stop
+      }
+      if rank_denied(2) {
+        stop
+      }
+      if ops_mention_denied(message) {
+        stop
+      }
+      if not (confirm exists and confirm) {
+        reply ephemeral "変更前の文:\n{clip(guild_store.goodbye_message, 800)}\n\n変更後の文:\n{message}\n\nこの内容でよければ、もう一度同じコマンドに confirm: true を付けて実行してください。"
+        stop
+      }
+      let before = guild_store.goodbye_message
+      guild_store.goodbye_message = message
+      ops_record("kagenui:goodbye_message", "人が抜けたときの文", before, message)
+      reply ephemeral "退出文を変更しました。履歴は /ops history で確認できます。"
+    }
+
+    command sticky {
+      description "固定文の本文を変更します（夜司以上）"
+      bot_permission manage_messages, read_message_history
+      option target: channel {
+        description "固定文があるチャンネル"
+        required
+      }
+      option message: string {
+        description "新しい固定文"
+        required
+        max_length 2000
+      }
+      option confirm: boolean {
+        description "変更前後を確認済みなら true"
+      }
+      if ops_channel_denied() {
+        stop
+      }
+      if rank_denied(2) {
+        stop
+      }
+      if not dict_has(guild_store.sticky_messages, target.id) {
+        reply ephemeral "そのチャンネルには固定文が設定されていません。/ops show で一覧を確認してください。"
+        stop
+      }
+      if ops_mention_denied(message) {
+        stop
+      }
+      let old_sticky = dict_get(guild_store.sticky_messages, target.id, {})
+      if not (confirm exists and confirm) {
+        reply ephemeral "変更前の固定文（{target.mention}）:\n{clip(dict_get(old_sticky, \"message\", \"\"), 800)}\n\n変更後の固定文:\n{message}\n\nこの内容でよければ、もう一度同じコマンドに confirm: true を付けて実行してください。"
+        stop
+      }
+      let before = dict_get(old_sticky, "message", "")
+      let entry = sticky_entry(old_sticky, message, dict_get(old_sticky, "message_id", ""))
+      dict_set(entry, "since_count", 0)
+      save_sticky(target.id, entry)
+      repost_sticky(target)
+      ops_record("sticky:{target.id}", "固定文（{target.name}）", before, message)
+      reply ephemeral "固定文を変更しました（対象: {target.mention}）。"
+    }
+
+    command history {
+      description "最近の設定変更を表示します（夜衛以上、パネル経由含む）"
+      if ops_channel_denied() {
+        stop
+      }
+      if rank_denied(1) {
+        stop
+      }
+      let entries = dict_get(guild_store.ops_history, "entries", [])
+      if count(entries) == 0 {
+        reply ephemeral "まだ変更履歴がありません。"
+        stop
+      }
+      let lines = []
+      let i = count(entries) - 1
+      while i >= 0 and count(lines) < 15 {
+        let e = entries[i]
+        let src = "コマンド"
+        if dict_get(e, "source", "") == "panel" {
+          src = "パネル"
+        }
+        append(lines, "`{dict_get(e, \"id\", \"\")}` {dict_get(e, \"label\", \"\")}（{src}・{dict_get(e, \"actor_name\", \"\")}）\n　前: {truncate_text(dict_get(e, \"before\", \"\"), 80)}\n　後: {truncate_text(dict_get(e, \"after\", \"\"), 80)}")
+        i = i - 1
+      }
+      reply ephemeral {
+        embed {
+          title "⚙️ 式神設定: 最近の変更"
+          description clip(join(lines, "\n"), 3500)
+          color "#5865F2"
+          footer "影縫 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+
+    command undo {
+      description "履歴の変更を取り消して前の内容に戻します（夜司以上）"
+      bot_permission manage_messages, read_message_history
+      option history_id: string {
+        description "/ops history に表示された履歴ID"
+        required
+      }
+      option confirm: boolean {
+        description "戻す内容を確認済みなら true"
+      }
+      if ops_channel_denied() {
+        stop
+      }
+      if rank_denied(2) {
+        stop
+      }
+      let entries = dict_get(guild_store.ops_history, "entries", [])
+      let found = {}
+      for e in entries {
+        if dict_get(e, "id", "") == history_id {
+          found = e
+        }
+      }
+      if count(found) == 0 {
+        reply ephemeral "その履歴IDが見つかりません。/ops history で確認してください。"
+        stop
+      }
+      let item = dict_get(found, "item", "")
+      let before = dict_get(found, "before", "")
+      if ops_mention_denied(before) {
+        stop
+      }
+      if not (confirm exists and confirm) {
+        reply ephemeral "「{dict_get(found, \"label\", \"\")}」を次の内容に戻します:\n{clip(before, 800)}\n\nよければ、もう一度同じコマンドに confirm: true を付けて実行してください。"
+        stop
+      }
+      if item == "kagenui:welcome_message" {
+        let current = guild_store.welcome_message
+        guild_store.welcome_message = before
+        ops_record(item, dict_get(found, "label", ""), current, before)
+        reply ephemeral "あいさつ文を前の内容に戻しました。"
+      } else { if item == "kagenui:goodbye_message" {
+          let current = guild_store.goodbye_message
+          guild_store.goodbye_message = before
+          ops_record(item, dict_get(found, "label", ""), current, before)
+          reply ephemeral "退出文を前の内容に戻しました。"
+        } else { if starts_with(item, "sticky:") {
+            let target_id = substring(item, 7, item.length)
+            let old_sticky = dict_get(guild_store.sticky_messages, target_id, {})
+            let current = dict_get(old_sticky, "message", "")
+            let entry = sticky_entry(old_sticky, before, dict_get(old_sticky, "message_id", ""))
+            dict_set(entry, "since_count", 0)
+            save_sticky(target_id, entry)
+            let target = find_channel(guild, target_id)
+            if target exists {
+              repost_sticky(target)
+            }
+            ops_record(item, dict_get(found, "label", ""), current, before)
+            reply ephemeral "固定文を前の内容に戻しました。"
+          } else {
+            reply ephemeral "この項目の取り消しは操作パネル、または対象のBotのコマンドから行ってください（項目: {item}）。"
+          } } }
+    }
+
+    command welcome-channel {
+      description "あいさつ文の送信先を設定します（近侍・月主、旧 /welcome set の送信先）"
+      option channel: channel {
+        description "送信先チャンネル"
+        required
+      }
+      if rank_denied(4) {
+        stop
+      }
+      guild_store.welcome_channel_id = channel.id
+      reply ephemeral "あいさつ文の送信先を {channel.mention} に設定しました"
+    }
+
+    command welcome-disable {
+      description "あいさつ文を無効化します（近侍・月主、旧 /welcome disable）"
+      if rank_denied(4) {
+        stop
+      }
+      let before_welcome_disable = guild_store.welcome_message
+      guild_store.welcome_channel_id = ""
+      guild_store.welcome_message = ""
+      ops_record("kagenui:welcome_message", "新しい人が来たときのあいさつ文", before_welcome_disable, "")
+      reply ephemeral "あいさつ文を無効化しました"
+    }
+
+    command goodbye-channel {
+      description "退出文の送信先を設定します（近侍・月主、旧 /goodbye set の送信先）"
+      option channel: channel {
+        description "送信先チャンネル"
+        required
+      }
+      if rank_denied(4) {
+        stop
+      }
+      guild_store.goodbye_channel_id = channel.id
+      reply ephemeral "退出文の送信先を {channel.mention} に設定しました"
+    }
+
+    command goodbye-disable {
+      description "退出文を無効化します（近侍・月主、旧 /goodbye disable）"
+      if rank_denied(4) {
+        stop
+      }
+      let before_goodbye_disable = guild_store.goodbye_message
+      guild_store.goodbye_channel_id = ""
+      guild_store.goodbye_message = ""
+      ops_record("kagenui:goodbye_message", "人が抜けたときの文", before_goodbye_disable, "")
+      reply ephemeral "退出文を無効化しました"
+    }
+
+    command channel {
+      description "式神設定チャンネルを登録します（近侍・月主）"
+      option target: channel {
+        description "式神設定として使うチャンネル"
+        required
+      }
+      if rank_denied(4) {
+        stop
+      }
+      guild_store.ops_channel_id = target.id
+      reply ephemeral "式神設定チャンネルを {target.mention} に登録しました。以後 /ops コマンドはこのチャンネルでのみ使えます。"
+    }
+  }
+}

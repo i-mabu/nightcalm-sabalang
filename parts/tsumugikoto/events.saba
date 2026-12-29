@@ -1,0 +1,141 @@
+# 📌 tsumugikoto の分割ファイル: 起動・参加・メッセージ・VCイベント
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension tsumugikoto_events {
+  on ready {
+    let allowed_count = count(env_list("NIGHTCALM_ALLOWED_GUILD_IDS"))
+    log "紡言（読み上げBot B）が起動しました（環境変数の許可サーバー {allowed_count} 件）"
+  }
+
+  # 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
+  fn guild_join_allowed() {
+    if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
+      return false
+    }
+    return env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild.id
+  }
+
+  # 💡 （guild_leave enabled の明示opt-inと leave_guild 明示文がそろった場合だけ）
+  on guild_join {
+    if guild_join_allowed() {
+      log "{guild.name} は許可サーバーです"
+    } else {
+      log warn "{guild.name} は許可リストに無い、またはブラックリスト対象のため退出します"
+      leave_guild guild reason "許可サーバーではありません"
+    }
+  }
+
+  on message {
+    bot_permission speak
+    guild_only
+    if message.author.bot {
+      stop
+    }
+    if voice.connected == false {
+      stop
+    }
+    if guild_blacklisted() or member_store.blacklisted {
+      stop
+    }
+    # 💡 VC参加者の発言だけを読みます（VC外・別VCの発言や、運営専用
+    # 💡 チャンネルの内容がVCへ漏れる経路を塞ぎます）
+    let in_vc = false
+    for vc_member in voice.channel.members {
+      if vc_member.id == message.author.id {
+        in_vc = true
+      }
+    }
+    if in_vc == false {
+      stop
+    }
+    if guild_store.ra_channel != "" and channel.id != guild_store.ra_channel {
+      stop
+    }
+    let settings = effective_settings()
+    if settings.enabled == false {
+      stop
+    }
+    if is_blank(message.content) {
+      stop
+    }
+    # 💡 エンジン停止時に連発しないよう10分に1回へ間引きます
+    try {
+      speak spoken_text(message.content) speaker settings.speaker rate settings.speed volume settings.volume
+    } catch error {
+      if timestamp() - global_store.speak_warned_at >= 600 {
+        global_store.speak_warned_at = timestamp()
+        log warn "自動読み上げに失敗しました（VOICEVOX等のエンジンとSABA_TTS_URLを確認してください。この警告は10分に1回だけ出します）: {error.message}"
+      }
+    }
+  }
+
+  # ⚠️ 参加者一覧の更新タイミングに依存する近似で、Bot自身の移動では退出しません
+  on voice_state {
+    bot_permission connect
+    if member.bot {
+      stop
+    }
+    if voice.connected == false {
+      stop
+    }
+    # 💡 録音中にVCへ入ってきた人へ、投稿先と実行チャンネルで知らせます
+    if voice.recording and after.channel exists and after.channel.id == voice.channel.id {
+      if before.channel == none or before.channel.id != voice.channel.id {
+        let notice_ids = [guild_store.transcribe_channel]
+        if guild_store.transcribe_notice_channel != guild_store.transcribe_channel {
+          append(notice_ids, guild_store.transcribe_notice_channel)
+        }
+        for notice_id in notice_ids {
+          if notice_id != "" {
+            let notice_target = find_channel(guild, notice_id)
+            if notice_target exists {
+              try {
+                send notice_target "🎙️ {member.mention} さん、現在このVCでは録音と文字起こし中です。結果は <#{guild_store.transcribe_channel}> へ投稿されます。停止は /transcribe stop で行えます。"
+              } catch error {
+                log warn "録音中の告知を送信できませんでした: {error.message}"
+              }
+            }
+          }
+        }
+      }
+    }
+    if before.channel == none {
+      stop
+    }
+    # 💡 ミュート切替など、BotのVCから実際に退出・移動した場合だけ
+    # 💡 自動退出を判定します（参加者一覧の遅れで誤退出しないため）
+    let left_bot_vc = false
+    if before.channel.id == voice.channel.id {
+      if after.channel == none or after.channel.id != voice.channel.id {
+        left_bot_vc = true
+      }
+    }
+    if left_bot_vc {
+      let humans = 0
+      for vc_member in voice.channel.members {
+        if vc_member.bot == false and vc_member.id != member.id {
+          humans += 1
+        }
+      }
+      # 💡 人数と一覧が食い違う場合は、人が残っている側に倒します
+      if voice.channel.member_count > count(voice.channel.members) {
+        humans += 1
+      }
+      if humans == 0 {
+        try {
+          let was_recording = voice.recording or guild_store.transcribe_requested or guild_store.transcribe_pending
+          leave_voice
+          guild_store.transcribe_requested = false
+          guild_store.transcribe_started_by = ""
+          guild_store.transcribe_pending = false
+          guild_store.transcribe_pending_since = 0
+          # 💡 遅れて録音終了イベントが来ても投稿しないよう印を残します
+          # 💡 （次の開始時に戻します）
+          guild_store.transcribe_discard = was_recording
+          log "VCに人間がいなくなったため自動で退出しました"
+        } catch error {
+          log warn "VCからの自動退出に失敗しました: {error.message}"
+        }
+      }
+    }
+  }
+}

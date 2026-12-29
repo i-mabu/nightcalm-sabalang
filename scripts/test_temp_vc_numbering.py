@@ -19,11 +19,13 @@ from sabalang.loader import load_program
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
+from bot_source import read_bot_source
+
 
 # 💡 ソースの形そのものを確かめる静的確認
 def check_source() -> None:
     """💡 旧累計カウンターが採番に使われていないことを見る。"""
-    source = (ROOT / "kagenui.saba").read_text(encoding="utf-8")
+    source = read_bot_source("kagenui.saba")
     assert "vc_counters: dict default {}" in source
     assert "vc_temp_meta: dict default {}" in source
     assert "vc_create_locks: dict default {}" in source
