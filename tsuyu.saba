@@ -1,20 +1,8 @@
-# 📌 月結（tsuyu）：サイト連携通知Bot（SabaLang v0.31.1追随）
-# 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
-# 💡 許可・ブラックリストはenv overrideで星燈の/ownerから初期リストも変更できます
-# 💡 サイトAPIポーリング通知とheartbeatを行い、通知先は/notifyで
-# 💡 サーバーごとに設定できます（未設定のサーバーはenvの通知先を使います）
+# 📌 月結（tsuyu）：サイト連携通知Bot
 # 💡 実URL・シークレット・実チャンネルIDは書かず、環境変数で渡します（値は書きません）
-# 💡 接続先ベースURL（YANAGI_API_BASE_URL）と通知先チャンネルID
-# 💡 （NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID）はenv許可リストで読みます。シークレットは
-# 💡 bearer_env経由です。NIGHTCALM_SITE_NOTIFICATIONS_ENABLED=falseで
 # 💡 サイト通知ポーリングだけを全サーバーで止められます（カーソルは進めません）
 # 💡 実ホストはbot宣言のhttp allowにも合わせて差し替えてください
 # 💡 （環境変数だけでは許可先は広がりません）。未設定時は安全側に倒して送信しません
-# 💡 v0.20.1〜v0.21.0追随: 例外は日本語で捕捉できる形にそろい、
-# 💡 schedule側のtry/catchでerror.messageをそのまま記録できます。
-# 💡 intentはguild_joinとチャンネル解決に必要なguildsだけで足ります
-# 💡 v0.22.0追随: コマンド同期失敗時も起動を継続する本体側の変更のみで、
-# 💡 試作側の変更は不要でした
 bot "tsuyu" {
   intents guilds
   presence online watching "夜凪 | お知らせ係"
@@ -32,31 +20,25 @@ bot "tsuyu" {
   }
 }
 
-# 💡 サーバーごとの通知設定と種別ごとのカーソル
 # 💡 カーソル-1は未初期化を表し、初回は過去分を送らず最新IDへ合わせます
 store guild {
   # 💡 サーバーごとの通知先（/notify channelで設定。空ならenvの通知先）
   notify_channel_id: string default ""
   # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
   staff_roles: dict default {} shared
-  # 💡 操作パネル・式神設定コマンド共通の変更履歴（entriesに最新200件）
   ops_history: dict default {} shared
   application_cursor: number default -1
   contact_cursor: number default -1
   poll_failures: number default 0
-  # 💡 未設定警告を毎分出さないための印です
   poll_warned: boolean default false
 }
 
-# 💡 Bot全体のheartbeat記録（許可・ブラックリストはenv overrideで5体に効きます）
 store global {
   heartbeat_count: number default 0
   heartbeat_failures: number default 0
-  # 💡 未設定警告を毎分出さないための印です
   heartbeat_warned: boolean default false
 }
 
-# 📌 起動ログ（未設定項目があれば無効である旨を案内します）
 on ready {
   let site_base = env("YANAGI_API_BASE_URL")
   let notify_channel = env("NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID")
@@ -75,7 +57,6 @@ on ready {
   log "月結が起動しました。サイト連携: {site_state} / 通知先env: {notify_state} / サイト通知: {poll_state}（サーバー別設定は/notify channel、シークレットはbearer_env経由）"
 }
 
-# 💡 許可判定: env overrideで上書きされた許可リストにあり、
 # 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
 fn guild_join_allowed() {
   if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
@@ -84,7 +65,6 @@ fn guild_join_allowed() {
   return env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild.id
 }
 
-# 💡 許可外・ブラックリスト対象なら、理由を記録してBot自身が退出します
 # 💡 （guild_leave enabled の明示opt-inと leave_guild 明示文がそろった場合だけ）
 on guild_join {
   if guild_join_allowed() {
@@ -95,8 +75,6 @@ on guild_join {
   }
 }
 
-# 💡 通知先はサーバー別設定（/notify channel）を優先し、未設定の
-# 💡 サーバーだけenvの通知先へ倒します（本番の既存通知は変わりません）
 fn notify_target_id() {
   if guild_store.notify_channel_id != "" {
     return guild_store.notify_channel_id
@@ -111,7 +89,6 @@ fn site_notifications_enabled() {
   return value != "false" and value != "0" and value != "off"
 }
 
-# 💡 運営役職判定は星燈の/staff-roles登録（共有storeのstaff_roles）を共有します
 # 💡 通知先の変更は近侍・月主（またはサーバー管理権限保持者）だけです
 fn is_admin_staff() {
   return staff_rank() >= 4
@@ -137,7 +114,6 @@ fn staff_rank() {
   return rank
 }
 
-# 📌 操作パネル共通の変更履歴へ1件記録します（最新200件保持）
 fn ops_record(item: string, item_label: string, before: string, after: string) {
   let entries = dict_get(guild_store.ops_history, "entries", [])
   append(entries, {id: "{timestamp()}-{author.id}", ts: timestamp(), actor_id: author.id, actor_name: author.name, source: "command", item: item, label: item_label, before: before, after: after})
@@ -154,7 +130,6 @@ fn ops_record(item: string, item_label: string, before: string, after: string) {
   guild_store.ops_history = {entries: kept}
 }
 
-# 🔔 /notify サイト通知の投稿先をサーバーごとに設定します
 # 💡 設定変更の案内はチャンネルへ送らず、実行者への返信だけにします
 command_group notify {
   description "月結のサイト通知先を設定します"
@@ -237,7 +212,6 @@ fn clip(text: string, max_len: number) {
   return truncate_text(text, max_len)
 }
 
-# 💡 ISO時刻を日本時間の短い表記にします（読めなければ元の値を返します）
 fn jst_text(value: string) {
   if value == "" {
     return "—"
@@ -249,14 +223,11 @@ fn jst_text(value: string) {
   }
 }
 
-# 💡 現在時刻を日本時間で「2026年 12月29日 16時48分」の形にします
 fn now_jst_text() {
   return format_datetime(now(), "%Y年 %m月%d日 %H時%M分", "Asia/Tokyo")
 }
 
-# 📨 サイト通知ポーリング（application＝参加申請、contact＝お問い合わせ）
 # 💡 contactはDiscord IDの無い問い合わせだけが対象で、IDのあるものは星燈のチケット取り込みが担います
-# 💡 その振り分けはサイトAPI側の応答に含まれる前提で、ここでは種別ごとに取得して通知します
 # 💡 1件送るごとにカーソルを進めるため、途中で失敗しても送信済み分は再送しません
 # ⚠️ 応答JSONの細部（項目名・巻き戻り検出・上限100件）は骨組みであり、実API仕様に合わせた調整が必要です
 schedule site_poll {
@@ -361,7 +332,6 @@ schedule site_poll {
           }
           if item.id > guild_store.contact_cursor {
             processed += 1
-            # 💡 Discord IDのある問い合わせは星燈のチケットが通知を兼ねます
             if item.discordId == "" {
               send target {
                 embed {
@@ -400,7 +370,6 @@ schedule guild_blacklist_check {
 }
 
 # 💓 heartbeat（60秒ごと。接続先は環境変数、シークレットはbearer_envで渡します）
-# 💡 YANAGI_API_BASE_URL未設定時は送信せず、無効である旨をログで案内します
 schedule heartbeat {
   every 1 minutes
   global

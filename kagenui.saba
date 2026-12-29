@@ -1,16 +1,5 @@
-# 📌 影縫（backstage）：管理・裏方Bot（SabaLang v0.31.1追随）
+# 📌 影縫（backstage）：管理・裏方Bot
 # 💡 本番nightcalmの影縫です。トークン・実ギルドIDは書かず環境変数で渡します
-# 💡 設定はguild storeへ保存し、イベント側で実際に参照します
-# 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、
-# 💡 許可・ブラックリストはenv override、ゲーム履歴は共有履歴で星燈と共有し、
-# 💡 ログ設定・スティッキー・VCロビーはstore辞書型で複数保持、スティッキーは
-# 💡 sendの戻り値でメッセージIDを保持、招待経由の参加・退出も記録します
-# 💡 v0.20.4でintent名対応表が修正され、guild_members・guild_invites・
-# 💡 guild_voice_states・message_contentが実接続でも有効になりました
-# 💡 （宣言名はDiscord API名のままで正しく、変更は不要でした）。
-# 💡 イベントハンドラ1件の失敗で後続が止まる問題も本体側で修正済みです
-# 💡 v0.22.0追随: ボタン連打ロック・Bot権限ゲートのチャンネル上書き反映・
-# 💡 チャンネル種別の事前判定は本体側で効き、試作側の変更は不要でした
 bot "kagenui" {
   intents guilds, guild_members, guild_messages, message_content, guild_voice_states, guild_invites
   presence online watching "夜凪 | 見回り役"
@@ -29,8 +18,6 @@ bot "kagenui" {
   }
 }
 
-# 💡 サーバーごとの設定（チャンネル・ロールはID文字列で保存します）
-# 💡 ログ送信先・スティッキー・VCロビーは辞書型で複数保持します
 store guild {
   welcome_channel_id: string default ""
   welcome_message: string default ""
@@ -41,7 +28,6 @@ store guild {
   # 💡 ログ種別→送信先チャンネルID。対象つき種別は「種別_target」に対象ID
   log_channels: dict default {}
   # 💡 チャンネルID→{message: 固定文, message_id: 投稿済みID,
-  # 💡 min_count/min_interval: 間引き, reposted_at/since_count: 追随状態,
   # 💡 posting_at/deleting_id/pending: 再投稿の占有と重複防止の状態}
   sticky_messages: dict default {}
   game_points_per_message: number default 1
@@ -52,12 +38,10 @@ store guild {
   game_lottery_chance: number default 20 shared
   # 💡 ロビーチャンネルID→{category_id, mode, base}（複数ロビー対応）
   vc_lobbies: dict default {}
-  # 💡 生成中の一時VCチャンネルID→true
   vc_temp_channels: dict default {}
   # 💡 一時VCの累計生成数（採番には使わず、件数の記録だけに使います）
   vc_counter: number default 0
   # 💡 生成先カテゴリーID（無ければロビーID）→現在の連番で最後に使った番号
-  # 💡 そのカテゴリーの一時VCが全て無くなったら、次は壱から振り直します
   vc_counters: dict default {}
   # 💡 一時VCチャンネルID→{key: 採番キー, number: 番号}。
   # 💡 生成中は「pending:メンバーID」キーで予約し、二重生成と
@@ -65,9 +49,7 @@ store guild {
   vc_temp_meta: dict default {}
   # 💡 メンバーID→最後に一時VC生成を始めた時刻（短時間の二重生成防止）
   vc_create_locks: dict default {}
-  # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
   staff_roles: dict default {} shared
-  # 💡 操作パネル・式神設定コマンド共通の変更履歴（entriesに最新200件）
   ops_history: dict default {} shared
   # 💡 式神設定チャンネルID（空ならチャンネル制限なし）
   ops_channel_id: string default "" shared
@@ -80,7 +62,6 @@ store guild {
 
 # 💡 メンバーごとの保存領域。ブラックリストとポイント・成績は星燈と共有します
 # 💡 （shared）。起動時に全Botへ同じ共有storeを渡してください。付与クールダウンの
-# 💡 状態は影縫専用です
 store member {
   blacklisted: boolean default false shared
   blacklist_reason: string default "" shared
@@ -92,14 +73,11 @@ store member {
   daily_date: string default ""
 }
 
-# 💡 ゲーム履歴は共有履歴で星燈と共有します（limitは星燈とそろえます）。
 # 💡 ゲーム系コマンドは2026-12-28に廃止しました。履歴・ポイント等の既存データは残置します
 store global {
   heartbeat_count: number default 0
   heartbeat_failures: number default 0
-  # 💡 未設定警告を毎分出さないための印です
   heartbeat_warned: boolean default false
-  # 💡 ログ送信失敗の警告を間引くための前回警告時刻です
   log_send_warned_at: number default 0
 }
 
@@ -107,7 +85,6 @@ history shared game_logs {
   limit 10000
 }
 
-# 💡 運営ランク: 夜衛1・夜司2・宵守/月司3・近侍/月主4。サーバー管理権限は4相当
 # 💡 同名ロールの漏れを防ぐため、既知の役職キーで引いたロールID自体で判定します
 fn staff_rank() {
   if member_store.blacklisted {
@@ -129,7 +106,6 @@ fn staff_rank() {
   return rank
 }
 
-# 💡 対象メンバーの運営ランクです（登録ロールIDで判定します）
 fn member_rank(target: member) {
   let rank = 0
   for key, value in {yaei: 1, yaji: 2, yoimori: 3, tsukiji: 3, kinji: 4, tsukishu: 4} {
@@ -157,7 +133,6 @@ fn is_distributable_role_id(role_id: string) {
   return true
 }
 
-# 💡 未登録の運営役職がある場合の案内文です
 fn missing_staff_roles_note() {
   for key in ["tsukishu", "kinji", "tsukiji", "yoimori", "yaji", "yaei"] {
     if dict_get(guild_store.staff_roles, key, "") == "" {
@@ -166,7 +141,6 @@ fn missing_staff_roles_note() {
   }
   return ""
 }
-
 
 # 📌 操作パネル共通の変更履歴へ1件記録します（最新200件保持）
 fn ops_record(item: string, item_label: string, before: string, after: string) {
@@ -208,7 +182,6 @@ fn ops_mention_denied(text: string) {
   return false
 }
 
-# 💡 ランク不足なら日本語で知らせて止めます（呼び出し側でstop判定に使います）
 fn rank_denied(needed: number) {
   if staff_rank() >= needed {
     return false
@@ -217,16 +190,15 @@ fn rank_denied(needed: number) {
   if needed >= 4 {
     reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。{note}"
   } else { if needed == 3 {
-    reply ephemeral "実行できませんでした。この操作は宵守・月司以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
-  } else { if needed == 2 {
-    reply ephemeral "実行できませんでした。この操作は夜司以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
-  } else {
-    reply ephemeral "実行できませんでした。この操作は夜衛以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
-  } } }
+      reply ephemeral "実行できませんでした。この操作は宵守・月司以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
+    } else { if needed == 2 {
+        reply ephemeral "実行できませんでした。この操作は夜司以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
+      } else {
+        reply ephemeral "実行できませんでした。この操作は夜衛以上の運営役職（またはサーバー管理権限保持者）だけができます。{note}"
+      } } }
   return true
 }
 
-# 💡 参加・退出メッセージのプレースホルダ置換
 fn render_template(template: string, mention: string, user_id: string, username: string, server: string) {
   let text = replace(template, "\{user\}", mention)
   text = replace(text, "\{user_id\}", user_id)
@@ -235,12 +207,10 @@ fn render_template(template: string, mention: string, user_id: string, username:
   return text
 }
 
-# 💡 ログ種別から設定済み送信先チャンネルIDを引く（未設定は空文字列）
 fn raw_log_channel_id(event: string) {
   return dict_get(guild_store.log_channels, event, "")
 }
 
-# 💡 ログ種別から送信先チャンネルIDを引く
 # 💡 送信先が決まっていない種別は式神設定チャンネルへ送ります
 # 🔐 式神設定は近侍のみ閲覧可のため、未定分が全体へ漏れません
 # 🔐 希望外カテゴリーのスレッド・未登録カテゴリーのVCは呼び出し側の
@@ -253,7 +223,6 @@ fn log_channel_id(event: string) {
   return guild_store.ops_channel_id
 }
 
-# 💡 送信先チャンネルが消えていたら式神設定チャンネルへ回します
 # 💡 空文字列（ガードで送らないと決めた分）はそのまま返します
 fn resolved_log_target_id(target_id: string) {
   if target_id == "" {
@@ -284,7 +253,6 @@ fn targeted_log_channel_id(event: string, target_id: string) {
   return ""
 }
 
-# 💡 埋め込み上限に収める切り詰め（説明4096文字を超えないよう先に切ります）
 fn clip(text: string, max_len: number) {
   if text == "" {
     return "—"
@@ -292,7 +260,6 @@ fn clip(text: string, max_len: number) {
   return truncate_text(text, max_len)
 }
 
-# 💡 ISO時刻を日本時間の短い表記にします（読めなければ空を返します）
 fn jst_text(value: string) {
   if value == "" {
     return ""
@@ -304,12 +271,10 @@ fn jst_text(value: string) {
   }
 }
 
-# 💡 現在時刻を日本時間で「2026年 12月29日 16時48分」の形にします
 fn now_jst_text() {
   return format_datetime(now(), "%Y年 %m月%d日 %H時%M分", "Asia/Tokyo")
 }
 
-# 👤 ログ用の平文表示で装飾記号が効かないよう逃がします
 fn plain_label(text: string) {
   let shown = replace(text, "\\", "\\\\")
   shown = replace(shown, "*", "\\*")
@@ -320,9 +285,6 @@ fn plain_label(text: string) {
   return truncate_text(shown, 80)
 }
 
-# 👤 ログ用ユーザー表示（メンションが解決されなくても名前が分かる形）
-# 💡 表示名を平文で先に出し、ユーザー名とメンションを併記します
-# 💡 名前が取れない場合は退会済み等の可能性を明記します
 fn user_label(display_name: string, name: string, user_id: string) {
   let shown = display_name
   if shown == "" {
@@ -344,8 +306,6 @@ fn user_label(display_name: string, name: string, user_id: string) {
   return "{plain_label(shown)}（{join(parts, \"・\")}）"
 }
 
-# 👤 IDだけ分かるユーザーのログ表示（招待者など、現メンバーから名前を引く）
-# 💡 引けなければ退会済み等の可能性を明記した形にします
 fn user_id_label(user_id: string) {
   if user_id != "" {
     let found = find_member(guild, user_id)
@@ -356,8 +316,6 @@ fn user_id_label(user_id: string) {
   return user_label("", "", user_id)
 }
 
-# 💬 ログ用チャンネル表示（メンションが解決されなくても名前が分かる形）
-# 💡 チャンネル名を平文で先に出し、メンションを併記します
 fn channel_label(name: string, channel_id: string) {
   let shown = name
   if shown == "" {
@@ -369,7 +327,6 @@ fn channel_label(name: string, channel_id: string) {
   return "{plain_label(shown)}（<#{channel_id}>）"
 }
 
-# 📝 本文抜粋を引用ブロックにします（補足の行と見分けが付く形）
 fn quoted_body(text: string) {
   let lines = []
   for line in split(text, "\n") {
@@ -382,7 +339,6 @@ fn quoted_body(text: string) {
   return join(lines, "\n")
 }
 
-# 💡 ログ種別ごとの埋め込み見出し
 fn log_title(kind: string) {
   if kind == "member_join" {
     return "👋 メンバー参加"
@@ -438,7 +394,6 @@ fn log_title(kind: string) {
   return "📋 イベントログ"
 }
 
-# 🎨 ログ種別ごとの埋め込み色（参加・成功は緑、退出・削除は赤、編集・退出系は橙、警告は黄、通常は青）
 fn log_color(kind: string) {
   if kind == "member_join" or kind == "invite_join" or kind == "voice_join" {
     return "#57F287"
@@ -458,16 +413,12 @@ fn log_color(kind: string) {
   return "#5865F2"
 }
 
-# 💡 設定済みのログ送信先へ埋め込みで送る（未定なら式神設定へ）
 fn send_log(event: string, text: string) {
   send_log_to(log_channel_id(event), text, event)
 }
 
-# 💡 指定IDのチャンネルへ埋め込みで直接送る（VC・スレッドの優先解決用）
-# 💡 本文は文面を変えず説明へ入れ、長文は上限4096文字に収まるよう切り詰めます
 # 💡 送信に失敗しても呼び出し側の後続処理（自動ロール・歓迎・一時VC・
 # 💡 スティッキー等）を止めないよう、失敗はここで受け止めます。
-# 💡 警告は送信先の権限不足等で連発しないよう10分に1回へ間引きます
 fn send_log_to(target_id: string, text: string, kind: string) {
   let resolved_id = resolved_log_target_id(target_id)
   if resolved_id != "" {
@@ -497,7 +448,6 @@ fn warn_log_send(kind: string, message: string) {
   }
 }
 
-# 🏷️ ロールメンション一覧を2列表示用に前半・後半へ分けます
 fn role_mention_columns(mentions: list) {
   let half = 0
   while half * 2 < count(mentions) {
@@ -525,9 +475,6 @@ fn role_mention_columns(mentions: list) {
   return {first: clip(first_text, 1000), second: clip(second_text, 1000)}
 }
 
-# 🏷️ ロール変更ログをサンプル形式で送ります（追加・削除とも同じ形）
-# 💡 追加のみは緑で「追加されました」、削除のみは赤で「外れました」、
-# 💡 同時に両方ある場合は橙で追加・削除を並べます。ロールメンションは
 # 💡 埋め込み内表示のためallow_mentions rolesを付けますが、本文が無いため
 # 💡 ロール保持者へ通知は飛びません
 fn send_role_log(member_shown: string, added: list, removed: list) {
@@ -554,40 +501,38 @@ fn send_role_log(member_shown: string, added: list, removed: list) {
         }
       }
     } else {
-    if count(added) > 0 and count(removed) == 0 {
-      let columns = role_mention_columns(added)
-      send target {
-        allow_mentions roles
-        embed {
-          title "🏷️ ロールが追加されました（{count(added)}件）"
-          description member_shown
-          color "#57F287"
-          field "​" columns.first inline
-          field "​" columns.second inline
-          footer "影縫 | 夜凪 • {now_jst_text()}"
+      if count(added) > 0 and count(removed) == 0 {
+        let columns = role_mention_columns(added)
+        send target {
+          allow_mentions roles
+          embed {
+            title "🏷️ ロールが追加されました（{count(added)}件）"
+            description member_shown
+            color "#57F287"
+            field "​" columns.first inline
+            field "​" columns.second inline
+            footer "影縫 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      } else {
+        send target {
+          allow_mentions roles
+          embed {
+            title "🏷️ ロールが変更されました（追加{count(added)}件・削除{count(removed)}件）"
+            description member_shown
+            color "#E67E22"
+            field "追加（{count(added)}件）" clip(join(added, "\n"), 1000) inline
+            field "削除（{count(removed)}件）" clip(join(removed, "\n"), 1000) inline
+            footer "影縫 | 夜凪 • {now_jst_text()}"
+          }
         }
       }
-    } else {
-      send target {
-        allow_mentions roles
-        embed {
-          title "🏷️ ロールが変更されました（追加{count(added)}件・削除{count(removed)}件）"
-          description member_shown
-          color "#E67E22"
-          field "追加（{count(added)}件）" clip(join(added, "\n"), 1000) inline
-          field "削除（{count(removed)}件）" clip(join(removed, "\n"), 1000) inline
-          footer "影縫 | 夜凪 • {now_jst_text()}"
-        }
-      }
-    }
     }
   } catch error {
     warn_log_send("role_update", error.message)
   }
 }
 
-# 🧵 スレッド作成ログをサンプル形式で送ります
-# 💡 スレッド・場所は実チャンネルメンション、作った人はメンション表示
 fn send_thread_log(target_id: string, thread_shown: string, parent_shown: string, owner_shown: string) {
   let resolved_id = resolved_log_target_id(target_id)
   if resolved_id == "" {
@@ -635,7 +580,6 @@ fn log_excluded_channel(target_channel: channel) {
   return starts_with(name, "ticket-") or starts_with(name, "closed-") or starts_with(name, "cancelled-") or starts_with(name, "tsukigakure-")
 }
 
-# 💡 添付ファイルの大きさを読みやすい単位にします
 fn format_bytes(size: number) {
   if size >= 1048576 {
     let mb = round_number(size / 1048576, 1)
@@ -648,7 +592,6 @@ fn format_bytes(size: number) {
   return "{size} B"
 }
 
-# 💡 添付1件の種別表示です（画像・動画・音声・その他）
 fn attachment_kind(att: attachment) {
   if att.is_gif {
     return "🖼️ GIF"
@@ -665,7 +608,6 @@ fn attachment_kind(att: attachment) {
   return "📎 ファイル"
 }
 
-# 💡 添付1件の詳細行です（名前・形式・大きさ・解像度・長さ・説明）
 fn attachment_line(att: attachment) {
   let name = truncate_text(mask_secrets(att.filename), 80)
   let size = format_bytes(att.size)
@@ -688,7 +630,6 @@ fn attachment_line(att: attachment) {
   return line
 }
 
-# 💡 添付の一覧表示です（多い場合は先頭5件までで省略します）
 fn attachment_summary(msg: message) {
   if msg.attachment_count == 0 {
     return ""
@@ -731,8 +672,6 @@ fn mask_url(link: string) {
 }
 
 # 🔐 抜粋中の秘匿らしい文字列を伏せます（通常文はそのまま残します）
-# 💡 Webhook URL・Botトークン・JWT・既知のAPIキー接頭辞・
-# 💡 token=等の代入・Bearer等の直後・長く混在した英数字列が対象です
 fn secret_char_kind(ch: string) {
   if index_of("0123456789", ch) >= 0 {
     return "digit"
@@ -906,9 +845,6 @@ fn mask_secrets(text: string) {
   return result
 }
 
-# 💡 削除・編集された埋め込みの要点です（題名・説明・項目の値だけを短く）
-# 💡 種別コード・色コード・フッター・時刻などの生データは出しません
-# 💡 URLは1行に単独で出し、後ろの補足までリンク化されないようにします
 fn embed_summary(msg: message) {
   if msg.embed_count == 0 {
     return ""
@@ -965,8 +901,6 @@ fn embed_summary(msg: message) {
   return join(lines, "\n")
 }
 
-# 💡 スタンプ・返信元・メンション・リアクション等の付随情報です
-# 💡 メンション先は件数だけでなく名前を平文で出し、本文と見分けます
 fn message_extra_summary(msg: message) {
   let lines = []
   if msg.sticker_count > 0 {
@@ -1041,7 +975,6 @@ fn message_extra_summary(msg: message) {
 }
 
 # 💡 削除ログへ再添付するメディアを選びます（1件8MB・合計16MB・最大4件）
-# 💡 画像・動画・音声だけを対象にし、その他ファイルは情報表示のみにします
 fn reattach_files(msg: message) {
   let files = []
   let total = 0
@@ -1057,7 +990,6 @@ fn reattach_files(msg: message) {
 }
 
 # 💡 投稿時にメディアを一時保存します（削除後は元ファイルを取得できないため）
-# 💡 保存は上限内の画像・動画・音声だけ、記録は3日で失効します
 fn cache_delete_media(msg: message) {
   let selected = reattach_files(msg)
   if count(selected) == 0 {
@@ -1097,7 +1029,6 @@ fn cache_delete_media(msg: message) {
   guild_store.delete_log_cache = cache
 }
 
-# 💡 一時保存したメディアを取り出します（無ければ削除時点の添付で試みます）
 fn cached_delete_files(msg: message) {
   let cache = guild_store.delete_log_cache
   let entry = dict_get(cache, msg.id, {})
@@ -1118,7 +1049,6 @@ fn cached_delete_files(msg: message) {
   return reattach_files(msg)
 }
 
-# 💡 削除ログを送ります（メディアは再添付し、失敗したら情報のみで送ります）
 fn send_delete_log(text: string, files: list) {
   bot_permission attach_files
   let target_id = resolved_log_target_id(log_channel_id("message_delete"))
@@ -1147,12 +1077,10 @@ fn send_delete_log(text: string, files: list) {
   }
 }
 
-# 💡 対象IDが要るログ種別かどうか
 fn log_needs_target(event: string) {
   return event == "voice_category" or event == "voice_category_join" or event == "voice_category_leave" or event == "voice_channel" or event == "thread_category"
 }
 
-# 💡 ログ送信先を設定する（対象つき種別は対象IDごとに複数保持する）
 fn set_log(event: string, channel_id: string, target_id: string) {
   if log_needs_target(event) and target_id == "" {
     return false
@@ -1167,7 +1095,6 @@ fn set_log(event: string, channel_id: string, target_id: string) {
   return true
 }
 
-# 💡 ログ送信先を解除する（対象つき種別は指定対象だけを解除する）
 fn clear_log(event: string, target_id: string) {
   if log_needs_target(event) and target_id == "" {
     return false
@@ -1187,7 +1114,6 @@ fn clear_log(event: string, target_id: string) {
   return true
 }
 
-# 💡 VCログ送信先の優先解決（チャンネル別→カテゴリー別→全体）
 fn voice_log_target(kind: string, channel_id: string, category_id: string) {
   let channel_log = targeted_log_channel_id("voice_channel", channel_id)
   if channel_log != "" {
@@ -1225,23 +1151,16 @@ fn voice_log_target(kind: string, channel_id: string, category_id: string) {
   return log_channel_id("voice")
 }
 
-# 💡 固定メッセージの状態を、間引き・占有などの付随項目を落とさず組み立てます
-# 💡 message_idは投稿済み、deleting_id/deleting_idsは再投稿・重複掃除で
-# 💡 消している最中（または消した直後）の旧投稿の集合、
-# 💡 posting_atは再投稿の占有開始時刻（0は空き）、pendingは占有中に
-# 💡 追加の再投稿要求が来た印です
 fn sticky_entry(base: dict, body: string, message_id: string) {
   return {message: body, message_id: message_id, min_count: dict_get(base, "min_count", 5), min_interval: dict_get(base, "min_interval", 30), reposted_at: dict_get(base, "reposted_at", 0), since_count: dict_get(base, "since_count", 0), posting_at: dict_get(base, "posting_at", 0), deleting_id: dict_get(base, "deleting_id", ""), deleting_ids: dict_get(base, "deleting_ids", []), pending: dict_get(base, "pending", false)}
 }
 
-# 💡 固定メッセージの状態を1チャンネル分だけ保存します
 fn save_sticky(channel_id: string, entry: dict) {
   let stickies = guild_store.sticky_messages
   stickies[channel_id] = entry
   guild_store.sticky_messages = stickies
 }
 
-# 💡 影縫自身が投稿した同文の固定メッセージを直近100件から集めます
 # 💡 記録に無い残留重複（削除失敗・競合・再起動で取り残された分）も拾います
 fn sticky_copies(target_channel: channel, body: string) {
   bot_permission read_message_history
@@ -1254,13 +1173,10 @@ fn sticky_copies(target_channel: channel, body: string) {
   return copies
 }
 
-# 💡 固定メッセージの写しをkeep_id以外すべて消します
-# 💡 extra_idは本文変更前の旧投稿など、走査で拾えない記録上の旧IDです
 # 💡 1件でも消せなければfalseを返し、呼び出し側は新規投稿を止めます
 # 💡 （消し残したまま投稿すると、記録に無い重複が残留するためです）
 # 💡 影縫自身が消す固定コピーのIDを削除前に記録します。削除イベントが
 # 💡 後から届いても、message_delete側で集合と照合して削除ログを出しません。
-# 💡 イベントが届かない分が溜まらないよう直近100件だけ保持します
 fn register_sticky_deletions(target_channel: channel, ids: list) {
   let sticky = dict_get(guild_store.sticky_messages, target_channel.id, {})
   if dict_get(sticky, "message", "") == "" {
@@ -1323,7 +1239,6 @@ fn delete_sticky_copies(target_channel: channel, body: string, extra_id: string,
     try {
       delete_message target
     } catch error {
-      # 💡 既に消えていれば問題ありません。残っている場合だけ失敗にします
       let still = false
       try {
         let check = fetch_message(target_channel, target.id)
@@ -1342,7 +1257,6 @@ fn delete_sticky_copies(target_channel: channel, body: string, extra_id: string,
   return not failed
 }
 
-# 💡 スティッキーを最下部へ再投稿します。重複を残さないための約束です
 # 💡 1. 占有（posting_at）を同期的に取ってからでないと消去・投稿しません
 # 💡    同時投稿や、旧投稿の削除イベント自体による再入を防ぎます
 # 💡 2. 記録上の旧投稿だけでなく同文の残留重複もすべて消してから投稿し
@@ -1422,7 +1336,6 @@ fn repost_sticky(target_channel: channel) {
       if dict_get(latest, "message", "") == "" {
         return false
       }
-      # 💡 本文変更側の再投稿要求を引き継ぎ、新しい本文で投稿し直します
       let released = sticky_entry(latest, dict_get(latest, "message", ""), dict_get(latest, "message_id", ""))
       dict_set(released, "posting_at", 0)
       dict_set(released, "deleting_id", "")
@@ -1445,13 +1358,11 @@ fn repost_sticky(target_channel: channel) {
     if not dict_get(latest, "pending", false) {
       return true
     }
-    # 💡 占有中に人の投稿が来ていたら、最下部へもう1回だけ追随します
   }
   return true
 }
 
 # 💡 固定メッセージの定期照合です。残留重複を最新1件だけ残して掃除し
-# 💡 記録と実物がずれていたら実物へ合わせ、消えていたら投稿し直します
 # 💡 再起動で取り残された占有も、期限切れならここで解消されます
 fn reconcile_sticky(target_channel: channel) {
   bot_permission manage_messages, read_message_history
@@ -1465,7 +1376,6 @@ fn reconcile_sticky(target_channel: channel) {
   if posting_at > 0 and timestamp() - posting_at < 120 {
     return
   }
-  # 💡 削除失敗などで見送った再投稿要求が残っていたら、ここで再試行します
   if dict_get(sticky, "pending", false) {
     repost_sticky(target_channel)
     return
@@ -1514,7 +1424,6 @@ fn guild_join_allowed() {
   return env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild.id
 }
 
-# 💡 許可外・ブラックリスト対象なら、理由を記録してBot自身が退出します
 # 💡 （guild_leave enabled の明示opt-inと leave_guild 明示文がそろった場合だけ）
 on guild_join {
   if guild_join_allowed() {
@@ -1530,9 +1439,7 @@ on guild_join {
   }
 }
 
-# 👤 メンバー参加：自動ロール・参加通知・参加ログ・招待経由ログ
 # 💡 ブラックリスト対象には自動ロールを付与せず、拒否ログを残します
-# 💡 invite_join()で招待一覧の差分から招待者を特定して記録します
 on member_join {
   bot_permission manage_roles, manage_guild
   let joined = invite_join()
@@ -1564,19 +1471,15 @@ on member_join {
     if not member_store.blacklisted and guild_store.welcome_channel_id != "" and guild_store.welcome_message != "" {
       let target = find_channel(guild, guild_store.welcome_channel_id)
       if target exists {
-        # 💡 展開後に2000文字を超えないよう、送信前に切り詰めます
         send target truncate_text(render_template(guild_store.welcome_message, member.mention, member.id, member.name, guild.name), 1900)
       }
     }
   }
-  # 💡 招待経由ログと同じ宛先なら、内容の薄い参加ログは重ねて出しません
   if not (joined.known and log_channel_id("invite_join") != "" and log_channel_id("invite_join") == log_channel_id("member_join")) {
     send_log("member_join", "**メンバー** {user_label(member.display_name, member.name, member.id)}")
   }
 }
 
-# 👤 メンバー退出：退出通知・退出ログ・招待経由ログ
-# 💡 invite_leave()で参加時の招待者を引いて記録します
 on member_leave {
   bot_permission manage_guild
   let left = invite_leave()
@@ -1587,18 +1490,15 @@ on member_leave {
     if guild_store.goodbye_channel_id != "" and guild_store.goodbye_message != "" {
       let target = find_channel(guild, guild_store.goodbye_channel_id)
       if target exists {
-        # 💡 展開後に2000文字を超えないよう、送信前に切り詰めます
         send target truncate_text(render_template(guild_store.goodbye_message, member.mention, member.id, member.name, guild.name), 1900)
       }
     }
   }
-  # 💡 招待経由ログと同じ宛先なら、内容の薄い退出ログは重ねて出しません
   if not (left.known and log_channel_id("invite_leave") != "" and log_channel_id("invite_leave") == log_channel_id("member_leave")) {
     send_log("member_leave", "**メンバー** {user_label(member.display_name, member.name, member.id)}")
   }
 }
 
-# 📝 ロール変更ログ（全一覧ではなく付いた・外れたロールだけを差分表示します）
 # 💡 同名ロールを取り違えないよう、差分はロール名ではなくIDで判定します
 on member_update {
   let before_ids = []
@@ -1630,8 +1530,6 @@ on member_update {
   }
 }
 
-# 📨 投稿時のスティッキー再投稿
-# 💡 ポイント付与は2026-12-28に廃止しました（既存データはstoreに残置）
 # 💡 スティッキーは既定で5件・30秒間引き、every_post指定（min_count 1・
 # 💡 min_interval 0）の固定だけ投稿のたびに最下部へ追随します
 on message {
@@ -1654,12 +1552,8 @@ on message {
   }
 }
 
-# 📝 メッセージ編集ログ（長文でも前後どちらも見えるよう各800文字で切ります）
 # 💡 リンク投稿へDiscordが後から付ける埋め込み自動展開だけでは出しません
-# 💡 本文同一・添付同一で埋め込みが増えただけの変更は自動展開とみなします
 # 💡 埋め込みの削除・件数減少・同件数での内容変更は記録対象に残します
-# 💡 添付は編集で差し替えできないため、件数変化（削除）で判定します
-# 💡 投稿者・チャンネルは名前を平文併記し、本文は引用・補足は見出しで分けます
 on message_edit {
   # 🔐 チケット・月隠れ等の部屋の編集は編集録へ残しません
   if log_excluded_channel(channel) {
@@ -1702,12 +1596,6 @@ on message_edit {
   }
 }
 
-# 📝 メッセージ削除ログ（固定メッセージが消えたら再投稿します）
-# 💡 投稿者・チャンネルは名前を平文併記し、投稿時刻・本文・補足を切り分けます
-# 💡 本文は引用ブロック、補足は空行と見出しで本文と見分けが付く形にします
-# 💡 長文を全文再投稿せず、内容は先頭500文字までの抜粋にします。
-# 💡 画像・動画・音声は詳細を出し、上限内のものはログへ再添付します。
-# 💡 埋め込み・スタンプ・返信元等も要点が分かる形で記録します
 on message_delete {
   bot_permission manage_messages, read_message_history, attach_files
   guild_only
@@ -1719,7 +1607,6 @@ on message_delete {
   }
   # 💡 重複掃除・再投稿で影縫自身が消した固定コピー（deleting_ids集合と
   # 💡 同文の自前投稿）は削除ログの対象外です。名乗り等の固定文が
-  # 💡 掃除のたびに削除録を汚染しないようにします
   if message.id != "" and (dict_get(sticky_before, "deleting_ids", []) contains message.id) {
     return
   }
@@ -1794,7 +1681,6 @@ on message_delete {
   }
 }
 
-# 📝 メッセージ一括削除ログ（添付・埋め込み・スタンプの合計も出します）
 on message_bulk_delete {
   # 🔐 チケット・月隠れ等の部屋の一括削除も削除録へ残しません
   if log_excluded_channel(channel) {
@@ -1811,7 +1697,6 @@ on message_bulk_delete {
   send_log("message_delete", "**チャンネル** {channel_label(channel.name, channel.id)}\n**件数** {message_count}件\n**内訳** 添付 {attachment_total}件・埋め込み {embed_total}件・スタンプ {sticker_total}件")
 }
 
-# 🎙️ 一時VCの採番名（壱〜拾、拾の次は数字）を作ります
 fn vc_numbered_name(base_name: string, number: number) {
   let numerals = ["壱", "弐", "参", "肆", "伍", "陸", "漆", "捌", "玖", "拾"]
   if number >= 1 and number <= 10 {
@@ -1820,8 +1705,6 @@ fn vc_numbered_name(base_name: string, number: number) {
   return "{base_name}・{number}"
 }
 
-# 🎙️ 採番キーに属する生成中・生成予約中の一時VCの件数を数えます
-# 💡 手動削除などで消えたチャンネルの記録と、古い生成予約は掃除します。
 # 💡 旧方式で作られ記録の無い一時VCも、同じカテゴリー・基礎名なら
 # 💡 既存として数えます（入室中のVCは改名しません）
 fn vc_temp_count_for(key: string, category_id: string, base_name: string) {
@@ -1865,9 +1748,6 @@ fn vc_temp_count_for(key: string, category_id: string, base_name: string) {
   return found
 }
 
-# 🎙️ VC入退室ログと一時VC自動作成
-# 💡 ロビーは辞書で複数保持し、ロビーごとに命名方式を持てます。
-# 💡 空になった一時VCは削除します。採番は生成先カテゴリーごとの連番で、
 # 💡 そのカテゴリーの一時VCが全て無くなったら壱から振り直します。
 # 💡 途中の番号が空いても再利用せず、連番の続きを使います
 on voice_state {
@@ -1880,8 +1760,6 @@ on voice_state {
     send_log_to(voice_log_target("leave", before.channel.id, before.channel.category_id), "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**チャンネル** {channel_label(before.channel.name, before.channel.id)}", "voice_leave")
   }
   if before.channel exists and after.channel exists and before.channel.id != after.channel.id {
-    # 💡 移動は入室側・退出側の両ジャンル録へ出し、相手側も分かる形にします
-    # 💡 送信先が同じ場合は重複を避けて1件だけにします
     let join_target = voice_log_target("join", after.channel.id, after.channel.category_id)
     let leave_target = voice_log_target("leave", before.channel.id, before.channel.category_id)
     if join_target != "" and join_target == leave_target {
@@ -1891,11 +1769,9 @@ on voice_state {
       send_log_to(leave_target, "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**移動元** {channel_label(before.channel.name, before.channel.id)}\n**移動先** {channel_label(after.channel.name, after.channel.id)}\n**記録側** 退出側", "voice_move")
     }
   }
-  # 💡 生成はロビーへの入室遷移（新規入室・他VCからの移動）のときだけです。
   # 💡 ロビー内でのミュート等の状態変化では作り直しません
   if after.channel exists and dict_has(guild_store.vc_lobbies, after.channel.id) and not member.bot and (before.channel == none or before.channel.id != after.channel.id) {
     # 💡 生成直前に、メンバーがまだそのロビーにいるか再確認します。
-    # 💡 現在地が取れない場合は遷移判定とロックに任せて生成します
     let still_in_lobby = true
     if member.voice_channel exists and member.voice_channel.id != after.channel.id {
       still_in_lobby = false
@@ -1908,7 +1784,6 @@ on voice_state {
       guild_store.vc_create_locks = locks
       let lobby = dict_get(guild_store.vc_lobbies, after.channel.id, {})
       let category_id = dict_get(lobby, "category_id", "")
-      # 💡 採番キーは生成先カテゴリー（無ければロビー）です
       let number_key = category_id
       if number_key == "" {
         number_key = after.channel.id
@@ -1920,8 +1795,6 @@ on voice_state {
         if base_name == "" {
           base_name = "宴"
         }
-        # 💡 既存の一時VCが無ければ壱から、あれば連番の続きです。
-        # 💡 空いた途中の番号は再利用しません
         let counters = guild_store.vc_counters
         if vc_temp_count_for(number_key, category_id, base_name) == 0 {
           temp_number = 1
@@ -1968,7 +1841,6 @@ on voice_state {
       let removed_key = dict_get(dict_get(meta, before.channel.id, {}), "key", "")
       dict_remove(meta, before.channel.id)
       guild_store.vc_temp_meta = meta
-      # 💡 そのカテゴリーの一時VCが全て無くなったら連番を壱へ戻します
       if removed_key != "" and vc_temp_count_for(removed_key, "", "") == 0 {
         let counters = guild_store.vc_counters
         counters[removed_key] = 0
@@ -1979,8 +1851,6 @@ on voice_state {
   }
 }
 
-# 🧵 スレッド作成ログ（カテゴリー別を全体より優先します）
-# 💡 スレッド・親チャンネルとも名前を平文併記します
 on thread_create {
   let parent_shown = "不明なチャンネル（削除済み等の可能性）"
   if thread.parent exists {
@@ -2005,7 +1875,6 @@ on thread_create {
   }
 }
 
-# ✉️ 招待リンク作成ログ（作成者が分かれば名前を平文併記します）
 on invite_create {
   let lines = ["**チャンネル** {channel_label(channel.name, channel.id)}", "**コード** {invite.code}"]
   if invite.inviter exists {
@@ -2014,8 +1883,6 @@ on invite_create {
   send_log("invite_create", join(lines, "\n"))
 }
 
-
-# ⚙️ 自動ロール設定
 command_group autorole {
   description "参加時に自動で付与するロールを設定します"
   contexts guild
@@ -2176,7 +2043,6 @@ command_group blacklist {
     if rank_denied(2) {
       stop
     }
-    # 💡 対象を省略した場合は、現在のメンバーから対象者を一覧表示します
     if user == none {
       let lines = []
       let total = 0
@@ -2230,7 +2096,6 @@ command_group blacklist {
   }
 }
 
-# ⚙️ イベントログ送信先設定（18種）
 command_group logs {
   description "イベントログの送信先を設定します"
   contexts guild
@@ -2392,7 +2257,6 @@ command_group sticky {
       let stickies = guild_store.sticky_messages
       dict_remove(stickies, channel.id)
       guild_store.sticky_messages = stickies
-      # 💡 記録上の1件だけでなく、残留重複も含めてすべて消します
       let cleaned = delete_sticky_copies(channel, dict_get(sticky, "message", ""), dict_get(sticky, "message_id", ""), "")
       ops_record("sticky:{channel.id}", "固定文（{channel.name}）", dict_get(sticky, "message", ""), "")
       send_log("sticky_remove", "**チャンネル** {channel_label(channel.name, channel.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}")
@@ -2436,7 +2300,6 @@ command_group sticky {
   }
 }
 
-# 🎙️ 一時VC自動生成設定（ロビーは辞書で複数保持します）
 command_group vc-auto {
   description "ロビーへの参加で専用VCを作成する機能を設定します"
   contexts guild
@@ -2819,26 +2682,26 @@ command_group ops {
       ops_record(item, dict_get(found, "label", ""), current, before)
       reply ephemeral "あいさつ文を前の内容に戻しました。"
     } else { if item == "kagenui:goodbye_message" {
-      let current = guild_store.goodbye_message
-      guild_store.goodbye_message = before
-      ops_record(item, dict_get(found, "label", ""), current, before)
-      reply ephemeral "退出文を前の内容に戻しました。"
-    } else { if starts_with(item, "sticky:") {
-      let target_id = substring(item, 7, item.length)
-      let old_sticky = dict_get(guild_store.sticky_messages, target_id, {})
-      let current = dict_get(old_sticky, "message", "")
-      let entry = sticky_entry(old_sticky, before, dict_get(old_sticky, "message_id", ""))
-      dict_set(entry, "since_count", 0)
-      save_sticky(target_id, entry)
-      let target = find_channel(guild, target_id)
-      if target exists {
-        repost_sticky(target)
-      }
-      ops_record(item, dict_get(found, "label", ""), current, before)
-      reply ephemeral "固定文を前の内容に戻しました。"
-    } else {
-      reply ephemeral "この項目の取り消しは操作パネル、または対象のBotのコマンドから行ってください（項目: {item}）。"
-    } } }
+        let current = guild_store.goodbye_message
+        guild_store.goodbye_message = before
+        ops_record(item, dict_get(found, "label", ""), current, before)
+        reply ephemeral "退出文を前の内容に戻しました。"
+      } else { if starts_with(item, "sticky:") {
+          let target_id = substring(item, 7, item.length)
+          let old_sticky = dict_get(guild_store.sticky_messages, target_id, {})
+          let current = dict_get(old_sticky, "message", "")
+          let entry = sticky_entry(old_sticky, before, dict_get(old_sticky, "message_id", ""))
+          dict_set(entry, "since_count", 0)
+          save_sticky(target_id, entry)
+          let target = find_channel(guild, target_id)
+          if target exists {
+            repost_sticky(target)
+          }
+          ops_record(item, dict_get(found, "label", ""), current, before)
+          reply ephemeral "固定文を前の内容に戻しました。"
+        } else {
+          reply ephemeral "この項目の取り消しは操作パネル、または対象のBotのコマンドから行ってください（項目: {item}）。"
+        } } }
   }
 
   command welcome-channel {

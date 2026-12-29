@@ -1,14 +1,6 @@
-# 📌 紡言（read_aloud_b）のSabaLang版（v0.31.1追随）
+# 📌 紡言（read_aloud_b）の
 # 💡 言ノ葉（read_aloud_a）と同じ機能の読み上げBot 2台のうちの1台で、差分はbot名・表示名だけです
 # 💡 本番nightcalmの紡言です。トークンや実ギルドIDは書かず、接続先は環境変数で渡します
-# 💡 読み上げには SABA_TTS_URL（VOICEVOX互換API）か SABA_TTS_COMMAND の設定が必要です
-# 💡 第18〜20段階へ追随済み: guild_leaveで許可外サーバーから実際に退出し、許可・
-# 💡 ブラックリストはenv override、辞書はstore辞書型＋replace_dict、話者は
-# 💡 tts_speakers実取得、読み上げ上限はspeech宣言、運営役職判定は星燈と共有します
-# 💡 文字起こしはSABA_STT_URL等の設定でwhisperへ実接続します。録音ファイルは
-# 💡 v0.22.0のdelete_recordingで文字起こし後に削除し、掃除を運用側へ残しません
-# 💡 v0.20.4で録音フォルダ作成等の失敗が日本語で捕捉できるようになったため、
-# 💡 /transcribeの開始・停止失敗をtry/catchで案内し、状態を戻します
 bot "tsumugikoto" {
   intents guilds, guild_messages, message_content, guild_voice_states
   presence online watching "夜凪 | 読み上げBot"
@@ -35,7 +27,6 @@ bot "tsumugikoto" {
 }
 
 # 💡 個人設定。-1は未設定を表し、サーバー設定→既定値の順に倒します
-# 💡 辞書はstoreの辞書型（単語→読み）で保持します
 store member {
   # 💡 ブラックリストは星燈・影縫と共有します（読み上げ・文字起こし開始を拒否）
   blacklisted: boolean default false shared
@@ -47,17 +38,13 @@ store member {
   ra_dictionary: dict default {}
 }
 
-# 💡 Bot全体: heartbeatの記録だけです
 store global {
   heartbeat_count: number default 0
   heartbeat_failures: number default 0
-  # 💡 未設定警告を毎分出さないための印です
   heartbeat_warned: boolean default false
-  # 💡 自動読み上げ失敗の警告を間引くための前回警告時刻です
   speak_warned_at: number default 0
 }
 
-# 💡 サーバー設定と文字起こしの状態。transcribe_channelは投稿先チャンネルIDです
 store guild {
   ra_enabled: number default -1
   ra_speaker: number default -1
@@ -68,21 +55,16 @@ store guild {
   ra_channel: string default ""
   transcribe_requested: boolean default false
   transcribe_channel: string default ""
-  # 💡 文字起こし開始者ID（停止できる人の判定に使います）
   transcribe_started_by: string default ""
   # 💡 全員退出で自動退出した録音は、結果を投稿せず破棄するための印です
   transcribe_discard: boolean default false
   # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
   staff_roles: dict default {} shared
-  # 💡 操作パネル・式神設定コマンド共通の変更履歴（entriesに最新200件）
   ops_history: dict default {} shared
   # 💡 式神設定チャンネルID（空ならチャンネル制限なし）
   ops_channel_id: string default "" shared
 }
 
-# ⚙️ 既定値（自動読み上げ無効・話者ID 1・話速1.0・音量1.0）へサーバー設定と個人設定を重ねます
-
-# 📌 操作パネル共通の変更履歴へ1件記録します（最新200件保持）
 fn ops_record(item: string, item_label: string, before: string, after: string) {
   let entries = dict_get(guild_store.ops_history, "entries", [])
   append(entries, {id: "{timestamp()}-{author.id}", ts: timestamp(), actor_id: author.id, actor_name: author.name, source: "command", item: item, label: item_label, before: before, after: after})
@@ -99,7 +81,6 @@ fn ops_record(item: string, item_label: string, before: string, after: string) {
   guild_store.ops_history = {entries: kept}
 }
 
-# 📌 辞書を「単語=読み」の行形式へ直します（履歴・パネル共通）
 fn ops_dict_text(d: dict) {
   let lines = []
   for k, v in d {
@@ -166,7 +147,6 @@ fn effective_settings() {
   return {enabled: enabled, speaker: speaker, speed: speed, volume: volume}
 }
 
-# ⚙️ サーバー設定だけを既定値へ重ねた解決結果です
 fn guild_settings() {
   let enabled = false
   if guild_store.ra_enabled == 1 {
@@ -187,7 +167,6 @@ fn guild_settings() {
   return {enabled: enabled, speaker: speaker, speed: speed, volume: volume}
 }
 
-# ⚙️ 話者名を解決します。エンジン未設定時は固定リストへ倒します
 fn speaker_label(speaker: number) {
   try {
     for entry in tts_speakers() {
@@ -216,7 +195,6 @@ fn speaker_label(speaker: number) {
   return "ID：{speaker}"
 }
 
-# 💡 話者オプションの候補です。エンジン未設定時は固定リストへ倒します
 fn speaker_choices(current: string) {
   let choices = []
   try {
@@ -250,15 +228,12 @@ fn format_settings(enabled: boolean, speaker: number, speed: number, volume: num
   return "自動読み上げ：{enabled_label}\n話者：{speaker_label(speaker)}\n話速：{speed}\n音量：{volume}"
 }
 
-# 📌 読み上げ辞書（storeの辞書型で保持し、区切り文字の制約はありません）
-# 💡 サーバー用と自分用を合流して自分用を優先し、replace_dictの
 # 💡 最長一致・二重置換防止で置換します
 fn spoken_text(text: string) {
   let merged = dict_merge(guild_store.ra_dictionary, member_store.ra_dictionary)
   return replace_dict(text, merged)
 }
 
-# 💡 辞書一覧のページ案内です
 fn dictionary_omitted(total: number, page_number: number) {
   let page_count = dictionary_page_count(total)
   if page_count > 1 {
@@ -267,7 +242,6 @@ fn dictionary_omitted(total: number, page_number: number) {
   return ""
 }
 
-# 💡 辞書を表示用の行一覧へ変換します（最大20件まで表示します）
 fn dictionary_lines(dictionary: dict, page_number: number) {
   let lines = []
   let index = 0
@@ -280,7 +254,6 @@ fn dictionary_lines(dictionary: dict, page_number: number) {
   return lines
 }
 
-# 💡 辞書一覧のページ数です（1ページ20件）
 fn dictionary_page_count(total: number) {
   let page_count = 1
   while page_count * 20 < total {
@@ -289,7 +262,6 @@ fn dictionary_page_count(total: number) {
   return page_count
 }
 
-# 💡 運営役職判定は星燈の/staff-roles登録（共有storeのstaff_roles）を共有します
 # 💡 サーバー設定・辞書の変更は近侍・月主（またはサーバー管理権限保持者）だけです
 fn is_admin_staff() {
   return staff_rank() >= 4
@@ -314,7 +286,6 @@ fn staff_rank() {
   return rank
 }
 
-# 💡 実行者がBotと同じVCに参加しているか判定します
 fn author_in_bot_vc() {
   if voice.connected == false {
     return false
@@ -335,7 +306,6 @@ on ready {
   log "紡言（読み上げBot B）が起動しました（環境変数の許可サーバー {allowed_count} 件）"
 }
 
-# 💡 許可判定: env overrideで上書きされた許可リストにあり、
 # 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
 fn guild_join_allowed() {
   if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
@@ -344,7 +314,6 @@ fn guild_join_allowed() {
   return env_list("NIGHTCALM_ALLOWED_GUILD_IDS") contains guild.id
 }
 
-# 💡 許可外・ブラックリスト対象なら、理由を記録してBot自身が退出します
 # 💡 （guild_leave enabled の明示opt-inと leave_guild 明示文がそろった場合だけ）
 on guild_join {
   if guild_join_allowed() {
@@ -355,7 +324,6 @@ on guild_join {
   }
 }
 
-# 💡 VCへ参加中で自動読み上げが有効なときだけ、メッセージを読み上げます
 on message {
   bot_permission speak
   guild_only
@@ -389,7 +357,6 @@ on message {
   if is_blank(message.content) {
     stop
   }
-  # 💡 読み上げに失敗しても後続のイベント処理を止めず、警告は
   # 💡 エンジン停止時に連発しないよう10分に1回へ間引きます
   try {
     speak spoken_text(message.content) speaker settings.speaker rate settings.speed volume settings.volume
@@ -401,7 +368,6 @@ on message {
   }
 }
 
-# 💡 人間がBotのいるVCからいなくなったら自動で退出します
 # ⚠️ 参加者一覧の更新タイミングに依存する近似で、Bot自身の移動では退出しません
 on voice_state {
   bot_permission connect
@@ -417,7 +383,6 @@ on voice_state {
       if guild_store.transcribe_channel != "" {
         let notice_target = find_channel(guild, guild_store.transcribe_channel)
         if notice_target exists {
-          # 💡 告知の送信失敗で自動退出等の後続処理を止めません
           try {
             send notice_target "🎙️ {member.mention} さん、現在このVCでは録音と文字起こし中です。結果はこのチャンネルへ投稿されます。停止は /transcribe stop で行えます。"
           } catch error {
@@ -438,7 +403,6 @@ on voice_state {
       }
     }
     if humans == 0 {
-      # 💡 全員退出した録音は、結果を投稿せず破棄します
       if voice.recording or guild_store.transcribe_requested {
         guild_store.transcribe_discard = true
       }
@@ -449,7 +413,6 @@ on voice_state {
   }
 }
 
-# 🔊 指定されたVC、省略時は実行者のいるVCへ参加します
 command join {
   description "ボイスチャンネルに接続します"
   bot_permission connect
@@ -490,7 +453,6 @@ command join {
   }
 }
 
-# 🔊 接続中のVCから退出します
 command leave {
   description "接続中のボイスチャンネルから退出します"
   bot_permission connect
@@ -514,8 +476,6 @@ command leave {
   }
 }
 
-# 🔊 入力した文章を辞書適用のうえ読み上げます
-# 💡 読み上げ上限はbot宣言のspeech（1000字・分割）で現行版に合わせています
 command say {
   description "入力した文章を読み上げます"
   bot_permission speak
@@ -554,13 +514,10 @@ command say {
   reply ephemeral "読み上げキューに追加しました。"
 }
 
-# ⚙️ 読み上げ設定（個人とサーバーを /config 配下へ統合）
-# 💡 旧 /config は /config user、旧 /guild-config は /config guild へ移しました
 command_group config {
   description "読み上げ設定（個人・サーバー）"
   guild_only
 
-  # ⚙️ 自分の読み上げ設定（旧 /config）
   command_group user {
     description "自分の読み上げ設定を管理します"
 
@@ -666,7 +623,6 @@ command_group config {
     }
   }
 
-  # ⚙️ サーバーの読み上げ設定（旧 /guild-config、変更は運営役職またはサーバー管理権限）
   command_group guild {
     description "サーバーの読み上げ設定（変更は夜司以上、対象チャンネルは近侍・月主のみ）"
 
@@ -881,51 +837,48 @@ command_group config {
         ops_record(item, dict_get(found, "label", ""), current, before)
         reply ephemeral "自動読み上げの既定を前の内容に戻しました。"
       } else { if item == "tsumugikoto:ra_speaker" {
-        let current = "{guild_store.ra_speaker}"
-        guild_store.ra_speaker = parse_number(before)
-        ops_record(item, dict_get(found, "label", ""), current, before)
-        reply ephemeral "読み上げの話者を前の内容に戻しました。"
-      } else { if item == "tsumugikoto:ra_speed" {
-        let current = "{guild_store.ra_speed}"
-        guild_store.ra_speed = parse_number(before)
-        ops_record(item, dict_get(found, "label", ""), current, before)
-        reply ephemeral "読み上げの話速を前の内容に戻しました。"
-      } else { if item == "tsumugikoto:ra_volume" {
-        let current = "{guild_store.ra_volume}"
-        guild_store.ra_volume = parse_number(before)
-        ops_record(item, dict_get(found, "label", ""), current, before)
-        reply ephemeral "読み上げの音量を前の内容に戻しました。"
-      } else { if item == "tsumugikoto:ra_channel" {
-        if staff_rank() < 4 {
-          reply ephemeral "読み上げ対象チャンネルの取り消しは近侍・月主（またはサーバー管理権限保持者）だけができます。"
-          stop
-        }
-        let current = guild_store.ra_channel
-        guild_store.ra_channel = before
-        ops_record(item, dict_get(found, "label", ""), current, before)
-        reply ephemeral "読み上げ対象チャンネルを前の内容に戻しました。"
-      } else { if item == "tsumugikoto:ra_dictionary" {
-        let current = ops_dict_text(guild_store.ra_dictionary)
-        let restored = {}
-        for line in split(before, "\n") {
-          let eq = index_of(line, "=")
-          if eq > 0 {
-            restored[substring(line, 0, eq)] = substring(line, eq + 1, line.length)
-          }
-        }
-        guild_store.ra_dictionary = restored
-        ops_record(item, dict_get(found, "label", ""), current, before)
-        reply ephemeral "読み上げ辞書を前の内容に戻しました。"
-      } else {
-        reply ephemeral "この項目の取り消しは操作パネル、または対象のBotのコマンドから行ってください（項目: {item}）。"
-      } } } } } }
+          let current = "{guild_store.ra_speaker}"
+          guild_store.ra_speaker = parse_number(before)
+          ops_record(item, dict_get(found, "label", ""), current, before)
+          reply ephemeral "読み上げの話者を前の内容に戻しました。"
+        } else { if item == "tsumugikoto:ra_speed" {
+            let current = "{guild_store.ra_speed}"
+            guild_store.ra_speed = parse_number(before)
+            ops_record(item, dict_get(found, "label", ""), current, before)
+            reply ephemeral "読み上げの話速を前の内容に戻しました。"
+          } else { if item == "tsumugikoto:ra_volume" {
+              let current = "{guild_store.ra_volume}"
+              guild_store.ra_volume = parse_number(before)
+              ops_record(item, dict_get(found, "label", ""), current, before)
+              reply ephemeral "読み上げの音量を前の内容に戻しました。"
+            } else { if item == "tsumugikoto:ra_channel" {
+                if staff_rank() < 4 {
+                  reply ephemeral "読み上げ対象チャンネルの取り消しは近侍・月主（またはサーバー管理権限保持者）だけができます。"
+                  stop
+                }
+                let current = guild_store.ra_channel
+                guild_store.ra_channel = before
+                ops_record(item, dict_get(found, "label", ""), current, before)
+                reply ephemeral "読み上げ対象チャンネルを前の内容に戻しました。"
+              } else { if item == "tsumugikoto:ra_dictionary" {
+                  let current = ops_dict_text(guild_store.ra_dictionary)
+                  let restored = {}
+                  for line in split(before, "\n") {
+                    let eq = index_of(line, "=")
+                    if eq > 0 {
+                      restored[substring(line, 0, eq)] = substring(line, eq + 1, line.length)
+                    }
+                  }
+                  guild_store.ra_dictionary = restored
+                  ops_record(item, dict_get(found, "label", ""), current, before)
+                  reply ephemeral "読み上げ辞書を前の内容に戻しました。"
+                } else {
+                  reply ephemeral "この項目の取り消しは操作パネル、または対象のBotのコマンドから行ってください（項目: {item}）。"
+                } } } } } }
     }
   }
 }
 
-# 📌 読み上げ辞書の単語と読みを管理します
-# 💡 オプション順は現行版どおりtargetを先に書きます（宣言順は自由で、
-# 💡 Discord登録時は必須が前に並び替わります）。サーバー用の変更は
 # 💡 運営役職判定（星燈の/staff-roles登録を共有）で行います
 command_group dictionary {
   description "読み上げ辞書の単語と読みを管理します"
@@ -1092,9 +1045,6 @@ command_group dictionary {
   }
 }
 
-# 🔊 利用できる話者の一覧を表示します
-# 💡 SABA_TTS_URL設定時はtts_speakers()でエンジンから実取得します。
-# 💡 未設定・取得失敗時は固定リストへ倒して、その旨を明記します
 command speakers {
   description "利用できる話者（声）の一覧を表示します"
   guild_only
@@ -1141,14 +1091,8 @@ command speakers {
   }
 }
 
-# 🎙️ ボイスチャンネルの発言を文字起こしします
-# 💡 録音（告知つき・listen参加）→停止後にtranscribe_file→投稿先へ送信、の形です。
 # 💡 実接続は環境変数SABA_STT_URL（Whisper互換。whisper.cppはSABA_STT_FORMAT=whisper）
-# 💡 かSABA_STT_COMMANDの設定時だけで、未設定時は日本語エラーで案内します。
-# 💡 dry-run / saba testでは実接続せず、未接続時の案内まで通ります。
 # 💡 開始はBotと同じVCの参加者だけ、停止は開始者・VC参加者・運営役職だけです。
-# 💡 transcribe_fileへ渡すためkeep_recordingで録音ファイルを残し、文字起こし後に
-# 💡 delete_recording（v0.22.0）で削除します
 command_group transcribe {
   description "ボイスチャンネルの発言を文字起こしします"
   guild_only
@@ -1195,9 +1139,8 @@ command_group transcribe {
       start_recording consent_notice "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先 <#{guild_store.transcribe_channel}> へ送信されます。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。" notice_channel notice max_seconds 600 language "ja" keep_recording
       reply ephemeral "文字起こしを開始しました。投稿先は <#{guild_store.transcribe_channel}> です。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
     } catch error {
-      # 💡 録音フォルダ作成等の失敗も日本語で捕捉できます（v0.20.4）
       guild_store.transcribe_requested = false
-      guild_store.transcribe_started_by = "" 
+      guild_store.transcribe_started_by = ""
       log error "文字起こしの開始に失敗しました: {error.message}"
       reply ephemeral "文字起こしを開始できませんでした。（{error.message}）"
     }
@@ -1217,7 +1160,6 @@ command_group transcribe {
         stop_recording keep_recording
         reply ephemeral "文字起こしを停止しました。録音を文字起こしして投稿先へ送信します。"
       } catch error {
-        # 💡 録音が続いている場合だけ開始要求を戻し、再試行できるようにします
         if voice.recording {
           guild_store.transcribe_requested = true
         }
@@ -1260,10 +1202,7 @@ command_group transcribe {
   }
 }
 
-
-# 🎙️ 録音終了後に文字起こしして投稿先へ送ります
 on recording_end {
-  # 💡 自動停止・手動停止のどちらでも、開始要求はここで下ろします
   guild_store.transcribe_requested = false
   guild_store.transcribe_started_by = ""
   # 💡 全員退出で自動退出した録音は、文字起こしも投稿もせず破棄します
@@ -1327,7 +1266,6 @@ on recording_end {
   delete_kept_recording(recording.path, recording.filename)
 }
 
-# 🗑️ keep_recordingで保持した録音ファイルを削除します（v0.22.0のdelete_recording）
 # 💡 削除失敗で文字起こしの結果送信を巻き戻さないよう、失敗はログだけにします
 fn delete_kept_recording(path: string, filename: string) {
   try {
