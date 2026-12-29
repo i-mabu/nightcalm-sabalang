@@ -207,33 +207,6 @@ extension kagenui_log_format {
     }
   }
 
-  fn role_mention_columns(mentions: list) {
-    let half = 0
-    while half * 2 < count(mentions) {
-      half += 1
-    }
-    let first = []
-    let second = []
-    let i = 0
-    while i < count(mentions) {
-      if i < half {
-        append(first, mentions[i])
-      } else {
-        append(second, mentions[i])
-      }
-      i += 1
-    }
-    let first_text = join(first, "\n")
-    let second_text = join(second, "\n")
-    if first_text == "" {
-      first_text = "​"
-    }
-    if second_text == "" {
-      second_text = "​"
-    }
-    return {first: clip(first_text, 1000), second: clip(second_text, 1000)}
-  }
-
   # 💡 埋め込み内表示のためallow_mentions rolesを付けますが、本文が無いため
   # 💡 ロール保持者へ通知は飛びません
   fn send_role_log(member_shown: string, added: list, removed: list) {
@@ -247,29 +220,23 @@ extension kagenui_log_format {
     }
     try {
       if count(removed) > 0 and count(added) == 0 {
-        let columns = role_mention_columns(removed)
         send target {
           allow_mentions roles
           embed {
             title "🏷️ ロールが外れました（{count(removed)}件）"
-            description member_shown
+            description clip(member_shown + "\n" + join(removed, "\n"), 2000)
             color "#ED4245"
-            field "​" columns.first inline
-            field "​" columns.second inline
             footer "影縫 | 夜凪 • {now_jst_text()}"
           }
         }
       } else {
         if count(added) > 0 and count(removed) == 0 {
-          let columns = role_mention_columns(added)
           send target {
             allow_mentions roles
             embed {
               title "🏷️ ロールが追加されました（{count(added)}件）"
-              description member_shown
+              description clip(member_shown + "\n" + join(added, "\n"), 2000)
               color "#57F287"
-              field "​" columns.first inline
-              field "​" columns.second inline
               footer "影縫 | 夜凪 • {now_jst_text()}"
             }
           }
