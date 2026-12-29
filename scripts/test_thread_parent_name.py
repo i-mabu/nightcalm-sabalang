@@ -57,7 +57,9 @@ def main() -> None:
             for field in embed.get("fields", [])}
         assert fields.get("スレッド") == "<#200000000000000001>", embed
         assert fields.get("場所") == "<#200000000000000002>", embed
-        assert fields.get("作った人") == "<@100000000000000007>", embed
+        # 💡 作った人は表示名＋メンションで出す（名前変更後も辿れる形）
+        assert "<@100000000000000007>" in fields.get("作った人", ""), embed
+        assert "テスター" in fields.get("作った人", ""), embed
         print("thread parent name ok")
     finally:
         fake.close()

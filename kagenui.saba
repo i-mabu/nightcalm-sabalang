@@ -316,6 +316,14 @@ fn user_id_label(user_id: string) {
   return user_label("", "", user_id)
 }
 
+# 💡 名前が取れていないメンバー（キャッシュ外のBot自身等）はIDから引き直します
+fn member_label(target_member: member) {
+  if target_member.display_name == "" and target_member.name == "" and target_member.id != "" {
+    return user_id_label(target_member.id)
+  }
+  return user_label(target_member.display_name, target_member.name, target_member.id)
+}
+
 fn channel_label(name: string, channel_id: string) {
   let shown = name
   if shown == "" {
@@ -1566,7 +1574,7 @@ on message_edit {
   let attachment_changed = before.attachment_count != after.attachment_count
   let embed_changed = after.embed_count < before.embed_count or (after.embed_count == before.embed_count and embed_summary(before) != embed_summary(after))
   if not after.author.bot and (content_changed or attachment_changed or embed_changed) {
-    let lines = ["**投稿者** {user_label(after.author.display_name, after.author.name, after.author.id)}", "**チャンネル** {channel_label(channel.name, channel.id)}"]
+    let lines = ["**投稿者** {member_label(after.author)}", "**チャンネル** {channel_label(channel.name, channel.id)}"]
     if content_changed {
       append(lines, "**変更前**")
       append(lines, quoted_body(truncate_text(mask_secrets(before.content), 800)))
@@ -1642,7 +1650,7 @@ on message_delete {
     }
   }
   let posted = jst_text(message.created_at)
-  let lines = ["**投稿者** {user_label(message.author.display_name, message.author.name, message.author.id)}", "**チャンネル** {place}"]
+  let lines = ["**投稿者** {member_label(message.author)}", "**チャンネル** {place}"]
   if posted != "" {
     append(lines, "**投稿時刻** {posted}（日本時間）")
   }
@@ -1708,29 +1716,32 @@ fn vc_numbered_name(base_name: string, number: number) {
   return "{base_name}・{number}"
 }
 
-# 💡 旧方式で作られ記録の無い一時VCも、同じカテゴリー・基礎名なら
-# 💡 既存として数えます（入室中のVCは改名しません）
+# 💡 旧方式で作られ記録の無い一時VCも、同じカテゴリーなら既存として
+# 💡 数えます（入室中のVCは改名しません）。消えたチャンネルの記録と
+# 💡 期限切れの生成予約は、走査中に消さず集めてから片付けます
 fn vc_temp_count_for(key: string, category_id: string, base_name: string) {
   let meta = guild_store.vc_temp_meta
   let temps = guild_store.vc_temp_channels
-  let changed = false
+  let stale_ids = []
   for temp_id, info in meta {
     let pending_at = dict_get(info, "pending_at", 0)
     if pending_at > 0 {
-      if timestamp() - pending_at > 120 {
-        dict_remove(meta, temp_id)
-        changed = true
+      # 💡 生成失敗で残った予約と、時刻ずれで未来になった予約を捨てます
+      if timestamp() - pending_at > 120 or pending_at - timestamp() > 120 {
+        append(stale_ids, temp_id)
       }
     } else {
       let existing = find_channel(guild, temp_id)
       if existing == none {
-        dict_remove(meta, temp_id)
-        dict_remove(temps, temp_id)
-        changed = true
+        append(stale_ids, temp_id)
       }
     }
   }
-  if changed {
+  if count(stale_ids) > 0 {
+    for stale_id in stale_ids {
+      dict_remove(meta, stale_id)
+      dict_remove(temps, stale_id)
+    }
     guild_store.vc_temp_meta = meta
     guild_store.vc_temp_channels = temps
   }
@@ -1740,22 +1751,35 @@ fn vc_temp_count_for(key: string, category_id: string, base_name: string) {
       found += 1
     }
   }
-  if found == 0 and changed {
+  for temp_id, flag in guild_store.vc_temp_channels {
+    if not dict_has(guild_store.vc_temp_meta, temp_id) {
+      let existing = find_channel(guild, temp_id)
+      if existing exists {
+        # 💡 採番キーはカテゴリー単位のため、基礎名が違っても同じ
+        # 💡 カテゴリーの孤児一時VCは連番を止める対象として数えます
+        if category_id != "" and existing.category_id == category_id {
+          found += 1
+        } else { if category_id == "" and base_name != "" and starts_with(existing.name, "{base_name}・") {
+            found += 1
+          } }
+      }
+    }
+  }
+  if found == 0 {
+    # 💡 対象が全て無くなったら連番を壱へ戻します（別キーの掃除で
+    # 💡 先に記録が消えていた場合も取りこぼさないよう常に行います）
     let counters_reset = guild_store.vc_counters
     if dict_get(counters_reset, key, 0) != 0 {
       counters_reset[key] = 0
       guild_store.vc_counters = counters_reset
     }
   }
-  for temp_id, flag in guild_store.vc_temp_channels {
-    if not dict_has(guild_store.vc_temp_meta, temp_id) {
-      let existing = find_channel(guild, temp_id)
-      if existing exists and existing.category_id == category_id and starts_with(existing.name, "{base_name}・") {
-        found += 1
-      }
-    }
-  }
   return found
+}
+
+# 🎙️ 一時VCとして記録されているか（metaだけ・tempsだけの孤児も含む）
+fn is_temp_vc(channel_id: string) {
+  return dict_has(guild_store.vc_temp_channels, channel_id) or dict_has(guild_store.vc_temp_meta, channel_id)
 }
 
 # 🎙️ 一時VC削除の猶予秒数です（対象サーバー以外は0＝従来どおり即時削除）
@@ -1780,47 +1804,59 @@ fn vc_delete_grace_seconds() {
   }
 }
 
-# 🎙️ 一時VCの参加者を記録します（猶予開始時のスナップショット用）
-# 💡 入室で猶予を取り消し、退出で退出時刻を残します
-fn temp_vc_touch(channel_id: string, target_member: member, joining: boolean) {
-  if vc_delete_grace_seconds() == 0 {
-    return
+# 🎙️ 猶予開始時に記録した秒数も含めた実効猶予です
+# 💡 envの付け外しや短縮で、保全中のVCが一斉に消えないようにします
+# 💡 （新しく空になった分は現在の設定どおり、既に猶予中の分は
+# 💡 開始時の約束どおり残します）
+fn temp_vc_effective_grace(info: dict) {
+  let current = vc_delete_grace_seconds()
+  let stored = dict_get(info, "grace_seconds", 0)
+  if stored > 604800 {
+    stored = 604800
   }
+  if stored > current {
+    return stored
+  }
+  return current
+}
+
+# 🎙️ 一時VCの参加者を記録します（猶予開始時のスナップショット用）
+# 💡 猶予が無効なサーバーでも記録だけは残し、後から猶予を有効化
+# 💡 したときに過去の参加者が辿れるようにします。人の入室で猶予を
+# 💡 取り消し（Botの入室では延ばしません）、退出で退出時刻を残します
+fn temp_vc_touch(channel_id: string, target_member: member, joining: boolean) {
   let meta = guild_store.vc_temp_meta
   let info = dict_get(meta, channel_id, {})
   if count(info) == 0 {
-    return
+    # 💡 metaの無い孤児一時VCも、参加者記録から作り直します
+    info = {key: "", number: 0, created_at: 0, empty_since: 0, participants: []}
   }
   let participants = dict_get(info, "participants", [])
-  if joining {
-    append(participants, {id: target_member.id, name: target_member.display_name, joined_at: timestamp(), left_at: 0})
-  } else {
-    let updated = []
-    let closed = false
-    let index = count(participants) - 1
-    let reversed = []
-    while index >= 0 {
-      append(reversed, participants[index])
-      index -= 1
-    }
-    for entry in reversed {
-      if not closed and dict_get(entry, "id", "") == target_member.id and dict_get(entry, "left_at", 0) == 0 {
-        closed = true
-        append(updated, {id: target_member.id, name: dict_get(entry, "name", target_member.display_name), joined_at: dict_get(entry, "joined_at", 0), left_at: timestamp()})
+  let updated = []
+  let matched_open = false
+  for entry in participants {
+    if dict_get(entry, "id", "") == target_member.id and dict_get(entry, "left_at", 0) == 0 {
+      if joining {
+        # 💡 入室イベントの重複では新しい記録を増やさず、名前だけ直します
+        matched_open = true
+        append(updated, {id: target_member.id, name: target_member.display_name, bot: target_member.bot, joined_at: dict_get(entry, "joined_at", 0), left_at: 0})
       } else {
-        append(updated, entry)
+        # 💡 開いたままの記録は全て閉じます（退出取りこぼしの残りを残しません）
+        matched_open = true
+        append(updated, {id: target_member.id, name: dict_get(entry, "name", target_member.display_name), bot: dict_get(entry, "bot", target_member.bot), joined_at: dict_get(entry, "joined_at", 0), left_at: timestamp()})
       }
-    }
-    participants = []
-    index = count(updated) - 1
-    while index >= 0 {
-      append(participants, updated[index])
-      index -= 1
-    }
-    if not closed {
-      append(participants, {id: target_member.id, name: target_member.display_name, joined_at: 0, left_at: timestamp()})
+    } else {
+      append(updated, entry)
     }
   }
+  participants = updated
+  if joining and not matched_open {
+    append(participants, {id: target_member.id, name: target_member.display_name, bot: target_member.bot, joined_at: timestamp(), left_at: 0})
+  }
+  if not joining and not matched_open {
+    append(participants, {id: target_member.id, name: target_member.display_name, bot: target_member.bot, joined_at: 0, left_at: timestamp()})
+  }
+  let omitted = dict_get(info, "participants_omitted", 0)
   while count(participants) > 50 {
     let trimmed = []
     let trim_index = 1
@@ -1829,10 +1865,13 @@ fn temp_vc_touch(channel_id: string, target_member: member, joining: boolean) {
       trim_index += 1
     }
     participants = trimmed
+    omitted += 1
   }
   dict_set(info, "participants", participants)
-  if joining {
+  dict_set(info, "participants_omitted", omitted)
+  if joining and not target_member.bot {
     dict_set(info, "empty_since", 0)
+    dict_set(info, "delete_failed_at", 0)
   }
   meta[channel_id] = info
   guild_store.vc_temp_meta = meta
@@ -1840,25 +1879,49 @@ fn temp_vc_touch(channel_id: string, target_member: member, joining: boolean) {
 
 # 🎙️ 猶予開始時に参加者スナップショットをログへ残します
 # 💡 VCが消えても、誰がいつ入って何分いたかが後から辿れる形にします
-fn temp_vc_snapshot(channel_id: string, grace_seconds: number) {
+# 💡 入退室の繰り返しでログが溢れないよう、同じVCでは10分に1回まで
+# 💡 に間引きます（保全解除など運営操作のときは force で出します）
+fn temp_vc_snapshot(channel_id: string, grace_seconds: number, force: boolean) {
   let target = find_channel(guild, channel_id)
   if not (target exists) {
-    return
+    return false
   }
   let info = dict_get(guild_store.vc_temp_meta, channel_id, {})
+  if not force and timestamp() - dict_get(info, "snapshot_at", 0) < 600 {
+    return false
+  }
+  let snapshot_target = voice_log_target("leave", target.id, target.category_id)
+  if snapshot_target == "" or snapshot_target == channel_id {
+    # 🔐 録が未登録のカテゴリー分は全体へ流さず、式神設定へ残します
+    # 🔐 （一時VC自身が送信先に誤設定されている場合も同じです）
+    snapshot_target = guild_store.ops_channel_id
+  }
+  if snapshot_target == "" or snapshot_target == channel_id {
+    warn_log_send("temp_vc_grace", "スナップショットの送信先が未設定です")
+    return false
+  }
   let lines = []
   for entry in dict_get(info, "participants", []) {
     let joined_at = dict_get(entry, "joined_at", 0)
     let left_at = dict_get(entry, "left_at", 0)
-    let stay = "不明"
-    if joined_at > 0 and left_at >= joined_at {
+    let stay = "不明（入室記録なし）"
+    if joined_at > 0 and left_at >= joined_at and left_at > 0 {
       stay = "{round_number((left_at - joined_at) / 60, 1)}分"
+    } else { if joined_at > 0 and left_at == 0 {
+        stay = "約{round_number((timestamp() - joined_at) / 60, 1)}分（退出記録なし）"
+      } }
+    let shown = user_label(dict_get(entry, "name", ""), "", dict_get(entry, "id", ""))
+    if dict_get(entry, "bot", false) {
+      shown = "{shown}（Bot）"
     }
-    let shown_name = plain_label(dict_get(entry, "name", "名前不明"))
-    append(lines, "・{shown_name}（滞在 {stay}）")
+    append(lines, "・{shown}（滞在 {stay}）")
   }
   if count(lines) == 0 {
     append(lines, "・（参加者の記録なし）")
+  }
+  let omitted = dict_get(info, "participants_omitted", 0)
+  if omitted > 0 {
+    append(lines, "・…ほか古い記録{omitted}件は省略しています")
   }
   let grace_text = "約{round_number(grace_seconds / 60, 1)}分"
   if grace_seconds >= 3600 {
@@ -1867,100 +1930,238 @@ fn temp_vc_snapshot(channel_id: string, grace_seconds: number) {
   if grace_seconds >= 86400 {
     grace_text = "約{round_number(grace_seconds / 86400, 1)}日"
   }
-  let participants_text = join(lines, "\n")
-  let snapshot_target = voice_log_target("leave", target.id, target.category_id)
-  if snapshot_target == "" {
-    # 🔐 録が未登録のカテゴリー分は全体へ流さず、式神設定へ残します
-    snapshot_target = guild_store.ops_channel_id
+  let header = "**チャンネル** {channel_label(target.name, target.id)}"
+  let creator_id = dict_get(info, "creator_id", "")
+  if creator_id != "" {
+    header = "{header}\n**作成者** {user_id_label(creator_id)}"
   }
-  send_log_to(snapshot_target, "**チャンネル** {channel_label(target.name, target.id)}\n**参加者**\n{participants_text}\n**削除猶予** 空になってから{grace_text}残してから削除します（再入室で猶予は取り消されます）", "temp_vc_grace")
+  let created_at = dict_get(info, "created_at", 0)
+  if created_at > 0 {
+    header = "{header}\n**作成時刻** <t:{created_at}:F>"
+  }
+  let empty_since = dict_get(info, "empty_since", 0)
+  let delete_at = timestamp() + grace_seconds
+  if empty_since > 0 {
+    delete_at = empty_since + grace_seconds
+  }
+  let participants_text = join(lines, "\n")
+  send_log_to(snapshot_target, "{header}\n**参加者**\n{participants_text}\n**削除猶予** 空になってから{grace_text}残してから削除します（再入室で猶予は取り消されます）\n**削除予定** <t:{delete_at}:F>（問題行動の通報があれば運営が保全できます）", "temp_vc_grace")
+  let meta = guild_store.vc_temp_meta
+  let info_after = dict_get(meta, channel_id, {})
+  dict_set(info_after, "snapshot_at", timestamp())
+  meta[channel_id] = info_after
+  guild_store.vc_temp_meta = meta
+  return true
 }
 
 # 🎙️ 空の一時VCを削除します。記録は削除に成功してから消します
 # 💡 先に記録を消すと、削除に失敗した一時VCが二度と対象にならず
 # 💡 空のまま残ってしまいます。失敗時は記録を残し、次の機会に再試行します
-fn delete_temp_vc(channel_id: string) {
+fn delete_temp_vc(channel_id: string, force: boolean) {
   bot_permission manage_channels
   guild_only
   let target = find_channel(guild, channel_id)
+  let info_now = dict_get(guild_store.vc_temp_meta, channel_id, {})
+  let grace_seconds = temp_vc_effective_grace(info_now)
   if target exists and target.member_count > 0 {
-    # 💡 入室中なら猶予は取り消します（記録のずれ直しも兼ねます）
-    let meta_busy = guild_store.vc_temp_meta
-    let info_busy = dict_get(meta_busy, channel_id, {})
-    if dict_get(info_busy, "empty_since", 0) > 0 {
-      dict_set(info_busy, "empty_since", 0)
-      meta_busy[channel_id] = info_busy
-      guild_store.vc_temp_meta = meta_busy
+    # 💡 Botだけが残っている場合は、猶予有効サーバーでは空として扱い
+    # 💡 猶予を始めます（読み上げBotの居残りで保全が始まらない・
+    # 💡 終わらない形を防ぎます）。参加者一覧が取れないときは安全側に
+    # 💡 倒して入室中として扱います
+    let humans = 0
+    let known_members = 0
+    for vc_member in target.members {
+      known_members += 1
+      if not vc_member.bot {
+        humans += 1
+      }
     }
+    if grace_seconds == 0 or known_members == 0 or humans > 0 {
+      # 💡 入室中なら猶予は取り消します（記録のずれ直しも兼ねます）
+      let meta_busy = guild_store.vc_temp_meta
+      let info_busy = dict_get(meta_busy, channel_id, {})
+      if dict_get(info_busy, "empty_since", 0) > 0 {
+        dict_set(info_busy, "empty_since", 0)
+        meta_busy[channel_id] = info_busy
+        guild_store.vc_temp_meta = meta_busy
+      }
+      return false
+    }
+  }
+  if target exists and dict_get(info_now, "hold", false) {
+    # 🔐 保全中は猶予の有無によらず削除しません（通報対応用）
     return false
   }
-  let grace_seconds = vc_delete_grace_seconds()
   if grace_seconds > 0 and target exists {
     let meta_grace = guild_store.vc_temp_meta
     let info_grace = dict_get(meta_grace, channel_id, {})
-    if dict_get(info_grace, "hold", false) {
-      return false
+    if count(info_grace) == 0 {
+      info_grace = {key: "", number: 0, created_at: 0, empty_since: 0, participants: []}
     }
     let empty_since = dict_get(info_grace, "empty_since", 0)
     if empty_since > timestamp() {
       empty_since = timestamp()
       dict_set(info_grace, "empty_since", empty_since)
-      meta_grace[channel_id] = info_grace
-      guild_store.vc_temp_meta = meta_grace
     }
     if empty_since == 0 {
-      dict_set(info_grace, "empty_since", timestamp())
+      empty_since = timestamp()
+      dict_set(info_grace, "empty_since", empty_since)
+      dict_set(info_grace, "grace_seconds", grace_seconds)
       meta_grace[channel_id] = info_grace
       guild_store.vc_temp_meta = meta_grace
-      temp_vc_snapshot(channel_id, grace_seconds)
+      temp_vc_snapshot(channel_id, grace_seconds, false)
       return false
+    }
+    if dict_get(info_grace, "grace_seconds", 0) == 0 {
+      dict_set(info_grace, "grace_seconds", grace_seconds)
+      meta_grace[channel_id] = info_grace
+      guild_store.vc_temp_meta = meta_grace
     }
     if timestamp() - empty_since < grace_seconds {
       return false
     }
   }
-  if target exists {
+  if target exists and (target.type == "voice" or target.type == "stage_voice") {
+    # 💡 掃除経由の削除失敗直後の再試行連発を防ぎます（音声イベントの
+    # 💡 たびに全件へAPIを叩く形にしません。退出・保全解除では即時再試行）
+    if not force and timestamp() - dict_get(info_now, "delete_failed_at", 0) < 120 {
+      return false
+    }
     try {
       delete_channel target reason "一時VCが空になったため"
     } catch error {
       let meta_warn = guild_store.vc_temp_meta
       let info_warn = dict_get(meta_warn, channel_id, {})
-      if timestamp() - dict_get(info_warn, "delete_warned_at", 0) >= 3600 {
+      dict_set(info_warn, "delete_failed_at", timestamp())
+      let should_warn = timestamp() - dict_get(info_warn, "delete_warned_at", 0) >= 3600
+      if should_warn {
         dict_set(info_warn, "delete_warned_at", timestamp())
-        meta_warn[channel_id] = info_warn
-        guild_store.vc_temp_meta = meta_warn
+      }
+      meta_warn[channel_id] = info_warn
+      guild_store.vc_temp_meta = meta_warn
+      if should_warn {
         log warn "一時VCを削除できませんでした（記録を残して再試行します）: {error.message}"
       }
       return false
     }
   }
+  # 💡 チャンネルが既に無い・音声以外に化けている場合は、実体を消さず
+  # 💡 記録だけ片付けます（誤って通常チャンネルを消す経路を塞ぎます）
+  let meta_before = guild_store.vc_temp_meta
+  let removed_info = dict_get(meta_before, channel_id, {})
+  let removed_key = dict_get(removed_info, "key", "")
+  let removed_category = dict_get(removed_info, "category_id", "")
+  if removed_category == "" and removed_key != "" {
+    removed_category = removed_key
+  }
+  let removed_base = dict_get(removed_info, "base", "")
   let temps = guild_store.vc_temp_channels
   dict_remove(temps, channel_id)
   guild_store.vc_temp_channels = temps
   let meta = guild_store.vc_temp_meta
-  let removed_key = dict_get(dict_get(meta, channel_id, {}), "key", "")
   dict_remove(meta, channel_id)
   guild_store.vc_temp_meta = meta
-  if removed_key != "" and vc_temp_count_for(removed_key, "", "") == 0 {
-    let counters = guild_store.vc_counters
-    counters[removed_key] = 0
-    guild_store.vc_counters = counters
+  if removed_key != "" {
+    vc_temp_count_for(removed_key, removed_category, removed_base)
   }
   return true
 }
 
-# 🎙️ 削除に失敗して残った空の一時VCを掃除します
-# 💡 生成直後（移動前で空）の誤削除を防ぐため、生成から60秒以上
-# 💡 経ったものだけを対象にします。生成時刻の無い旧記録は対象外です
+# 🎙️ 削除に失敗して残った空の一時VCと、古い記録を掃除します
+# 💡 生成直後（移動前で空）の誤削除を防ぐため、生成時刻のあるものは
+# 💡 60秒以上経ったものだけを対象にします。生成時刻の無い孤児記録は
+# 💡 猶予開始（または空なら削除）へ回して取り残しません
 fn sweep_temp_vcs(exclude_id: string) {
   bot_permission manage_channels
   guild_only
+  # 💡 走査中に記録が変わっても壊れないよう、対象IDを先に集めます
+  let meta_ids = []
   for temp_id, info in guild_store.vc_temp_meta {
+    append(meta_ids, temp_id)
+  }
+  for temp_id in meta_ids {
+    if temp_id == exclude_id {
+      continue
+    }
+    let info = dict_get(guild_store.vc_temp_meta, temp_id, {})
+    if count(info) == 0 {
+      continue
+    }
+    let pending_at = dict_get(info, "pending_at", 0)
+    if pending_at > 0 {
+      if timestamp() - pending_at > 120 or pending_at - timestamp() > 120 {
+        let meta_pending = guild_store.vc_temp_meta
+        dict_remove(meta_pending, temp_id)
+        guild_store.vc_temp_meta = meta_pending
+      }
+      continue
+    }
+    if dict_get(info, "hold", false) {
+      # 💡 保全の置き忘れ防止に、7日を超えたら1日1回だけ知らせます
+      let held_at = dict_get(info, "held_at", 0)
+      if held_at == 0 {
+        let meta_held = guild_store.vc_temp_meta
+        let info_held = dict_get(meta_held, temp_id, {})
+        dict_set(info_held, "held_at", timestamp())
+        meta_held[temp_id] = info_held
+        guild_store.vc_temp_meta = meta_held
+      } else { if timestamp() - held_at >= 604800 and timestamp() - dict_get(info, "hold_reminded_at", 0) >= 86400 {
+          let held_target = find_channel(guild, temp_id)
+          if held_target exists {
+            let remind_target = guild_store.ops_channel_id
+            if remind_target == "" or remind_target == temp_id {
+              remind_target = voice_log_target("leave", held_target.id, held_target.category_id)
+            }
+            if remind_target != "" and remind_target != temp_id {
+              send_log_to(remind_target, "**チャンネル** {channel_label(held_target.name, held_target.id)}\n**保全開始** <t:{held_at}:F>\n保全が7日を超えています。対応が終わっていれば `/vc-auto release` で解除してください。", "temp_vc_grace")
+              let meta_remind = guild_store.vc_temp_meta
+              let info_remind = dict_get(meta_remind, temp_id, {})
+              dict_set(info_remind, "hold_reminded_at", timestamp())
+              meta_remind[temp_id] = info_remind
+              guild_store.vc_temp_meta = meta_remind
+            }
+          } else {
+            delete_temp_vc(temp_id, false)
+          }
+        } }
+      continue
+    }
     let created_at = dict_get(info, "created_at", 0)
     let empty_since = dict_get(info, "empty_since", 0)
-    if temp_id != exclude_id and created_at > 0 and (timestamp() - created_at >= 60 or empty_since > 0) {
-      delete_temp_vc(temp_id)
+    let existing = find_channel(guild, temp_id)
+    if existing == none {
+      delete_temp_vc(temp_id, false)
+    } else { if empty_since > 0 {
+        delete_temp_vc(temp_id, false)
+      } else { if created_at > 0 and timestamp() - created_at >= 60 {
+          delete_temp_vc(temp_id, false)
+        } else { if created_at == 0 {
+            delete_temp_vc(temp_id, false)
+          } } } }
+  }
+  # 💡 metaの無い孤児（tempsだけ残った分）も取り残しません
+  let temp_ids = []
+  for temp_id, flag in guild_store.vc_temp_channels {
+    append(temp_ids, temp_id)
+  }
+  for temp_id in temp_ids {
+    if temp_id != exclude_id and not dict_has(guild_store.vc_temp_meta, temp_id) {
+      delete_temp_vc(temp_id, false)
     }
+  }
+  # 💡 二重生成防止ロックの古い分を捨てて、記録が増え続けないようにします
+  let lock_ids = []
+  for member_id, locked_at in guild_store.vc_create_locks {
+    if timestamp() - locked_at > 86400 or locked_at - timestamp() > 86400 {
+      append(lock_ids, member_id)
+    }
+  }
+  if count(lock_ids) > 0 {
+    let locks = guild_store.vc_create_locks
+    for member_id in lock_ids {
+      dict_remove(locks, member_id)
+    }
+    guild_store.vc_create_locks = locks
   }
 }
 
@@ -1985,11 +2186,11 @@ on voice_state {
       send_log_to(leave_target, "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**移動元** {channel_label(before.channel.name, before.channel.id)}\n**移動先** {channel_label(after.channel.name, after.channel.id)}\n**記録側** 退出側", "voice_move")
     }
   }
-  # 🎙️ 一時VCの参加者記録と猶予取消（猶予が有効なサーバーだけ）
-  if after.channel exists and dict_has(guild_store.vc_temp_channels, after.channel.id) and (before.channel == none or before.channel.id != after.channel.id) {
+  # 🎙️ 一時VCの参加者記録と猶予取消（孤児記録分も含めます）
+  if after.channel exists and is_temp_vc(after.channel.id) and (before.channel == none or before.channel.id != after.channel.id) {
     temp_vc_touch(after.channel.id, member, true)
   }
-  if before.channel exists and dict_has(guild_store.vc_temp_channels, before.channel.id) and (after.channel == none or after.channel.id != before.channel.id) {
+  if before.channel exists and is_temp_vc(before.channel.id) and (after.channel == none or after.channel.id != before.channel.id) {
     temp_vc_touch(before.channel.id, member, false)
   }
   # 💡 ロビー内でのミュート等の状態変化では作り直しません
@@ -2011,10 +2212,10 @@ on voice_state {
       if number_key == "" {
         number_key = after.channel.id
       }
+      let base_name = dict_get(lobby, "base", "")
       let temp_name = "{member.display_name}の部屋"
       let temp_number = 0
       if dict_get(lobby, "mode", "username") == "numbered" {
-        let base_name = dict_get(lobby, "base", "")
         if base_name == "" {
           base_name = "宴"
         }
@@ -2028,37 +2229,68 @@ on voice_state {
         guild_store.vc_counters = counters
         temp_name = vc_numbered_name(base_name, temp_number)
       }
-      guild_store.vc_counter += 1
-      # 💡 生成前に予約を記録し、同時生成でも番号と件数がずれないようにします
-      let pending_key = "pending:{member.id}"
-      let meta = guild_store.vc_temp_meta
-      meta[pending_key] = {key: number_key, number: temp_number, pending_at: timestamp()}
-      guild_store.vc_temp_meta = meta
-      let created = after.channel
+      # 🔐 生成先カテゴリーが消えている・カテゴリー以外を指している
+      # 🔐 場合は、全体に見える場所へ作らず中止します
+      let category_ok = true
+      let category = after.channel
       if category_id != "" {
-        let category = find_channel(guild, category_id)
-        if category exists {
-          created = create_channel(temp_name, "voice", {category: category})
-        } else {
-          created = create_channel(temp_name, "voice")
+        category = find_channel(guild, category_id)
+        if category == none or category.type != "category" {
+          category_ok = false
         }
-      } else {
-        created = create_channel(temp_name, "voice")
       }
-      let meta_after = guild_store.vc_temp_meta
-      dict_remove(meta_after, pending_key)
-      meta_after[created.id] = {key: number_key, number: temp_number, created_at: timestamp(), empty_since: 0, participants: [{id: member.id, name: member.display_name, joined_at: timestamp(), left_at: 0}]}
-      guild_store.vc_temp_meta = meta_after
-      let temps = guild_store.vc_temp_channels
-      temps[created.id] = true
-      guild_store.vc_temp_channels = temps
-      move_member member created
+      if not category_ok {
+        let locks_abort = guild_store.vc_create_locks
+        dict_remove(locks_abort, member.id)
+        guild_store.vc_create_locks = locks_abort
+        log warn "一時VCの生成先カテゴリーが見つからないため生成を中止しました（ロビー登録を確認してください）"
+      } else {
+        guild_store.vc_counter += 1
+        # 💡 生成前に予約を記録し、同時生成でも番号と件数がずれないようにします
+        let pending_key = "pending:{member.id}"
+        let meta = guild_store.vc_temp_meta
+        meta[pending_key] = {key: number_key, number: temp_number, pending_at: timestamp()}
+        guild_store.vc_temp_meta = meta
+        let created = after.channel
+        let create_ok = true
+        try {
+          if category_id != "" {
+            created = create_channel(temp_name, "voice", {category: category})
+          } else {
+            created = create_channel(temp_name, "voice")
+          }
+        } catch error {
+          create_ok = false
+          let meta_fail = guild_store.vc_temp_meta
+          dict_remove(meta_fail, pending_key)
+          guild_store.vc_temp_meta = meta_fail
+          let locks_fail = guild_store.vc_create_locks
+          dict_remove(locks_fail, member.id)
+          guild_store.vc_create_locks = locks_fail
+          log warn "一時VCを作成できませんでした（権限や上限を確認してください）: {error.message}"
+        }
+        if create_ok {
+          let meta_after = guild_store.vc_temp_meta
+          dict_remove(meta_after, pending_key)
+          meta_after[created.id] = {key: number_key, number: temp_number, base: base_name, category_id: category_id, lobby_id: after.channel.id, creator_id: member.id, created_at: timestamp(), empty_since: 0, participants: [{id: member.id, name: member.display_name, bot: false, joined_at: timestamp(), left_at: 0}]}
+          guild_store.vc_temp_meta = meta_after
+          let temps = guild_store.vc_temp_channels
+          temps[created.id] = true
+          guild_store.vc_temp_channels = temps
+          try {
+            move_member member created
+          } catch error {
+            log warn "一時VCへ移動できませんでした（空のまま残さず片付けます）: {error.message}"
+            delete_temp_vc(created.id, true)
+          }
+        }
+      }
     }
   }
-  if before.channel exists and dict_has(guild_store.vc_temp_channels, before.channel.id) {
-    if before.channel.member_count == 0 {
-      delete_temp_vc(before.channel.id)
-    }
+  # 💡 退出した一時VCは、入室中かどうかを含めて毎回判定します
+  # 💡 （Botだけ残った場合の猶予開始もここで拾います）
+  if before.channel exists and is_temp_vc(before.channel.id) and (after.channel == none or after.channel.id != before.channel.id) {
+    delete_temp_vc(before.channel.id, true)
   }
   # 💡 過去に削除失敗した空の一時VCがあれば、この機会に掃除します
   let sweep_exclude = ""
@@ -2076,7 +2308,7 @@ on thread_create {
   let thread_shown = "<#{thread.id}>"
   let owner_shown = "不明"
   if thread.owner exists {
-    owner_shown = "<@{thread.owner.id}>"
+    owner_shown = member_label(thread.owner)
   }
   let category_log = targeted_log_channel_id("thread_category", channel.category_id)
   if category_log != "" {
@@ -2547,6 +2779,10 @@ command_group vc-auto {
     }
     let category_id = lobby.category_id
     if category exists {
+      if category.type != "category" {
+        reply ephemeral "生成先にはカテゴリーを指定してください。"
+        stop
+      }
       category_id = category.id
     }
     let lobbies = guild_store.vc_lobbies
@@ -2616,17 +2852,26 @@ command_group vc-auto {
       if count(guild_store.vc_lobbies) > 25 {
         append(lines, "…ほか{count(guild_store.vc_lobbies) - 25}件は省略しています")
       }
+      let hold_count = 0
+      let grace_count = 0
+      for temp_id, info in guild_store.vc_temp_meta {
+        if dict_get(info, "hold", false) {
+          hold_count += 1
+        } else { if dict_get(info, "empty_since", 0) > 0 {
+            grace_count += 1
+          } }
+      }
       reply ephemeral {
         embed {
           title "🎙️ 登録済みロビーVC"
-          description clip("登録済みロビーVC（{count(guild_store.vc_lobbies)}件）\n{join(lines, \"\\n\")}\n生成中の一時VC: {count(guild_store.vc_temp_channels)}件", 3500)
+          description clip("登録済みロビーVC（{count(guild_store.vc_lobbies)}件）\n{join(lines, \"\\n\")}\n生成中の一時VC: {count(guild_store.vc_temp_channels)}件（保全中 {hold_count}件・削除猶予中 {grace_count}件）", 3500)
           color "#5865F2"
           footer "影縫 | 夜凪 • {now_jst_text()}"
         }
       }
     }
   }
-  # 🎙️ 通報対応で一時VCを保全します（削除猶予中でも消えなくなります）
+  # 🎙️ 通報対応で一時VCを保全します（削除猶予の有無によらず消えません）
   command hold {
     description "一時VCを削除対象から外して保全します（夜司以上）"
     option target: voice_channel {
@@ -2636,21 +2881,30 @@ command_group vc-auto {
     if rank_denied(2) {
       stop
     }
-    if not dict_has(guild_store.vc_temp_channels, target.id) {
+    if not is_temp_vc(target.id) {
       reply ephemeral "そのチャンネルは一時VCとして記録されていません。"
       stop
     }
     let meta_hold = guild_store.vc_temp_meta
     let info_hold = dict_get(meta_hold, target.id, {})
+    if dict_get(info_hold, "hold", false) {
+      reply ephemeral "一時VC {target.mention} は既に保全中です。解除するまで削除されません。"
+      stop
+    }
     dict_set(info_hold, "hold", true)
+    dict_set(info_hold, "held_at", timestamp())
+    dict_set(info_hold, "held_by", author.id)
+    dict_set(info_hold, "hold_reminded_at", 0)
     meta_hold[target.id] = info_hold
     guild_store.vc_temp_meta = meta_hold
+    send_log_to(guild_store.ops_channel_id, "**チャンネル** {channel_label(target.name, target.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\n一時VCを保全しました。解除するまで削除されません。", "temp_vc_grace")
     reply ephemeral "一時VC {target.mention} を保全しました。解除するまで削除されません。"
   }
 
-  # 🎙️ 保全を解除します（空なら猶予を数え直してから削除します）
+  # 🎙️ 保全を解除します（空なら猶予を数え直し、猶予無効なら即時削除）
   command release {
     description "一時VCの保全を解除します（夜司以上）"
+    bot_permission manage_channels
     option target: voice_channel {
       description "保全を解除する一時VC"
       required
@@ -2658,23 +2912,29 @@ command_group vc-auto {
     if rank_denied(2) {
       stop
     }
-    if not dict_has(guild_store.vc_temp_channels, target.id) {
+    if not is_temp_vc(target.id) {
       reply ephemeral "そのチャンネルは一時VCとして記録されていません。"
       stop
     }
     let meta_release = guild_store.vc_temp_meta
     let info_release = dict_get(meta_release, target.id, {})
-    dict_set(info_release, "hold", false)
-    dict_set(info_release, "empty_since", 0)
-    if target.member_count == 0 and vc_delete_grace_seconds() > 0 {
-      dict_set(info_release, "empty_since", timestamp())
+    if not dict_get(info_release, "hold", false) {
+      reply ephemeral "一時VC {target.mention} は保全されていません。"
+      stop
     }
+    dict_set(info_release, "hold", false)
+    dict_set(info_release, "held_at", 0)
+    dict_set(info_release, "held_by", "")
+    dict_set(info_release, "hold_reminded_at", 0)
+    dict_set(info_release, "empty_since", 0)
+    dict_set(info_release, "grace_seconds", 0)
+    dict_set(info_release, "delete_failed_at", 0)
+    dict_set(info_release, "snapshot_at", 0)
     meta_release[target.id] = info_release
     guild_store.vc_temp_meta = meta_release
-    if target.member_count == 0 and vc_delete_grace_seconds() > 0 {
-      temp_vc_snapshot(target.id, vc_delete_grace_seconds())
-    }
-    reply ephemeral "一時VC {target.mention} の保全を解除しました。空の場合は猶予を数え直してから削除します。"
+    send_log_to(guild_store.ops_channel_id, "**チャンネル** {channel_label(target.name, target.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\n一時VCの保全を解除しました。", "temp_vc_grace")
+    delete_temp_vc(target.id, true)
+    reply ephemeral "一時VC {target.mention} の保全を解除しました。空の場合は猶予を数え直してから削除します（猶予が無効なサーバーでは即時削除します）。"
   }
 }
 
@@ -2690,14 +2950,13 @@ schedule sticky_reconcile {
   }
 }
 
-# 🎙️ 削除猶予が過ぎた空の一時VCを定期的に削除します（猶予有効サーバーだけ）
-# 💡 猶予は日単位なので、掃除は10分ごとで十分です
+# 🎙️ 空の一時VCを定期的に掃除します（全サーバー共通の受け皿）
+# 💡 猶予有効サーバーでは猶予経過分だけ、無効サーバーでは削除失敗で
+# 💡 残った空の一時VCだけを消します。猶予は日単位なので10分ごとで十分です
 schedule temp_vc_grace_sweep {
   every 10 minutes
   bot_permission manage_channels
-  if vc_delete_grace_seconds() > 0 {
-    sweep_temp_vcs("")
-  }
+  sweep_temp_vcs("")
 }
 
 # ⛔ サーバーがブラックリストへ登録されたら退出します（参加後の登録にも追随）
