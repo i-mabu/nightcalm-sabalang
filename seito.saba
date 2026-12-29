@@ -1193,10 +1193,10 @@ fn omikuji_description(fortune: string, drawn: boolean) {
   return "今日のおみくじは **{fortune}** です。{suffix}"
 }
 
-# 🌅 おみくじ結果の返信（初日の出だけ願い事などの欄付き）
+# 🌅 おみくじ結果の返信（全員に見える形。初日の出だけ願い事などの欄付き）
 fn omikuji_reply(fortune: string, drawn: boolean) {
   if fortune == "🌅 初日の出" {
-    reply ephemeral {
+    reply {
       embed {
         title omikuji_title_for(fortune)
         description omikuji_description(fortune, drawn)
@@ -1210,7 +1210,7 @@ fn omikuji_reply(fortune: string, drawn: boolean) {
     }
     return true
   }
-  reply ephemeral {
+  reply {
     embed {
       title omikuji_title_for(fortune)
       description omikuji_description(fortune, drawn)

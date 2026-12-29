@@ -2,7 +2,8 @@
 """星燈 `/omikuji` が許可チャンネルでのみ引けることを偽Discordで確かめる。
 
 - 許可チャンネル（env NIGHTCALM_OMIKUJI_CHANNEL_IDS）では従来どおり
-  1日1回引け、同日の再実行は引き済み表示になる
+  1日1回引け、結果は全員に見える形（ephemeralでない）で返る。
+  同日の再実行は引き済み表示になる
 - 許可外チャンネルでは引けず、許可チャンネルへの案内が本人だけに
   見える形（ephemeral）で返り、その日の分も消費されない
 - env未設定の間はどこでも引けない（設定漏れで広がらない）
@@ -28,13 +29,14 @@ OMIKUJI_CHANNEL = "200000000000000101"
 OTHER_CHANNEL = "200000000000000102"
 
 
-def reply_texts(result) -> list[str]:
+def reply_texts(result, ephemeral: bool) -> list[str]:
     """💡 返信アクションの本文と埋め込み説明を集める。"""
     texts = []
     for action in result.actions:
         if action.kind != "reply":
             continue
-        assert action.ephemeral, "おみくじの返信は本人だけに見える形のはず"
+        assert action.ephemeral == ephemeral, \
+            f"おみくじの返信のephemeral={action.ephemeral}、期待={ephemeral}"
         texts.append(action.text)
         for embed in action.embeds:
             texts.append(embed.get("description", ""))
@@ -65,23 +67,23 @@ def main() -> None:
         # 💡 許可外では案内だけが返り、その日の分は消費されない
         result = fake.run_command(
             "omikuji", {}, channel=other, guild=guild)
-        texts = reply_texts(result)
+        texts = reply_texts(result, ephemeral=True)
         assert any(f"<#{OMIKUJI_CHANNEL}>" in text for text in texts), texts
         assert not any(
             action.kind == "store_set" for action in result.actions), \
             result.actions
 
-        # 💡 許可チャンネルでは引ける
+        # 💡 許可チャンネルでは引け、結果は全員に見える
         allowed = FakeChannel(id=OMIKUJI_CHANNEL, name="omikuji")
         result = fake.run_command(
             "omikuji", {}, channel=allowed, guild=guild)
-        texts = reply_texts(result)
+        texts = reply_texts(result, ephemeral=False)
         assert any("今日のおみくじは" in text for text in texts), texts
 
         # 💡 同日の再実行は引き済み表示
         result = fake.run_command(
             "omikuji", {}, channel=allowed, guild=guild)
-        texts = reply_texts(result)
+        texts = reply_texts(result, ephemeral=False)
         assert any("引き済み" in text for text in texts), texts
     finally:
         fake.close()
@@ -96,7 +98,7 @@ def main() -> None:
         allowed = FakeChannel(id=OMIKUJI_CHANNEL, name="omikuji")
         result = fake.run_command(
             "omikuji", {}, channel=allowed, guild=guild)
-        texts = reply_texts(result)
+        texts = reply_texts(result, ephemeral=True)
         assert any("未設定" in text for text in texts), texts
         assert not any(
             action.kind == "store_set" for action in result.actions), \

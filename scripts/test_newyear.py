@@ -10,7 +10,8 @@
 - 対象外サーバー・期間外では何も投稿されない
 - 年越し期間（1月1日〜3日）と事前確認サーバーでは、おみくじが
   AA付き限定表示になる。元日だけ「大吉」の代わりに「初日の出」が
-  出ることがあり、願い事などの欄付きで表示される
+  出ることがあり、願い事などの欄付きで表示される。結果は
+  全員に見える形（ephemeralでない）で返る
 - 最終形への🎍リアクションは元日0時30分台に集計され、記録先
   チャンネル（本番は新宵語り）へ「一緒に年を越した人たち」として
   投稿される（Botは除く・重複なし）
@@ -157,6 +158,9 @@ def check_preview() -> None:
         # 💡 事前確認サーバーではおみくじもAA付き限定表示
         result = fake.run_command(
             "omikuji", {}, channel=omikuji, guild=guild)
+        assert result.actions and all(
+            not action.ephemeral for action in result.actions
+            if action.kind == "reply"), result.actions
         texts = embed_texts(result)
         assert any("年越し限定おみくじ" in text
                    or "初日の出おみくじ" in text for text in texts), texts
