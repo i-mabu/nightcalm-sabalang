@@ -11,8 +11,9 @@
 - 年越し期間（1月1日〜3日）と事前確認サーバーでは、おみくじが
   AA付き限定表示になる。元日だけ「大吉」の代わりに「初日の出」が
   出ることがあり、願い事などの欄付きで表示される
-- 最終形への🎍リアクションは元日0時30分台に集計され、
-  「一緒に年を越した人たち」として追記される（Botは除く・重複なし）
+- 最終形への🎍リアクションは元日0時30分台に集計され、記録先
+  チャンネル（本番は新宵語り）へ「一緒に年を越した人たち」として
+  投稿される（Botは除く・重複なし）
 
 使い方:
     python scripts/test_newyear.py
@@ -86,6 +87,7 @@ def base_environ() -> dict[str, str]:
         "NIGHTCALM_NEWYEAR_CHANNEL_ID": CHANNEL,
         "NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS": PREVIEW_GUILD,
         "NIGHTCALM_NEWYEAR_PREVIEW_CHANNEL_ID": CHANNEL,
+        "NIGHTCALM_NEWYEAR_FOOTPRINTS_CHANNEL_ID": CHANNEL,
     }
 
 
@@ -134,7 +136,8 @@ def check_preview() -> None:
         # 👣 最終形の翌分に足跡集計（Botは除き、人だけ記録される）
         # 💡 advance_timeで毎分scheduleも回るため、集計済みの
         # 💡 メッセージ自体を読み戻して確かめる
-        final_embed = channel.messages[0].embeds[0]
+        final_embed = channel.messages[-1].embeds[0]
+        assert "年越しの足跡" in final_embed.get("title", ""), final_embed
         field_texts = [f.get("name", "") + f.get("value", "")
                        for f in final_embed.get("fields", [])]
         assert any("一緒に年を越した人たち" in text

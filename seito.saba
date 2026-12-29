@@ -12,7 +12,7 @@ bot "星燈" {
   # 💡 非秘密の設定だけを許可リストで読みます。シークレットはbearer_env経由で渡し、
   # 💡 ここへは書きません。サイトAPIのホストはhttp allowと合わせて実ホストへ差し替えます
   env {
-    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_AI_MODEL", "NIGHTCALM_SITE_CONTACT_GUILD_IDS", "NIGHTCALM_OMIKUJI_CHANNEL_IDS", "NIGHTCALM_NEWYEAR_GUILD_IDS", "NIGHTCALM_NEWYEAR_CHANNEL_ID", "NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS", "NIGHTCALM_NEWYEAR_PREVIEW_CHANNEL_ID"
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_AI_MODEL", "NIGHTCALM_SITE_CONTACT_GUILD_IDS", "NIGHTCALM_OMIKUJI_CHANNEL_IDS", "NIGHTCALM_NEWYEAR_GUILD_IDS", "NIGHTCALM_NEWYEAR_CHANNEL_ID", "NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS", "NIGHTCALM_NEWYEAR_PREVIEW_CHANNEL_ID", "NIGHTCALM_NEWYEAR_FOOTPRINTS_CHANNEL_ID"
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
   }
   http {
@@ -4006,7 +4006,12 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
   if preview {
     heading = "【事前確認】🎍 あけましておめでとうございます"
   }
-  let body = "```\n{newyear_aa()}\n```\n開設して間もない夜凪で、みなさんと一緒に年を越せて嬉しいです。\n月明かりと夜桜のもと、新しい年がはじまりました。\n今年も夜凪を、どうぞよろしくお願いいたします。\n\n👣 一緒に年を越した印に、この投稿へ 🎍 リアクションをどうぞ。\n0時30分ごろに「年越しの足跡」として記録します。"
+  let footprints_channel_id = env("NIGHTCALM_NEWYEAR_FOOTPRINTS_CHANNEL_ID")
+  let footprints_note = "0時30分ごろに「年越しの足跡」として記録します。"
+  if footprints_channel_id != "" and preview == false {
+    footprints_note = "0時30分ごろに <#{footprints_channel_id}> へ「年越しの足跡」として記録します。"
+  }
+  let body = "```\n{newyear_aa()}\n```\n開設して間もない夜凪で、みなさんと一緒に年を越せて嬉しいです。\n月明かりと夜桜のもと、新しい年がはじまりました。\n今年も夜凪を、どうぞよろしくお願いいたします。\n\n👣 一緒に年を越した印に、この投稿へ 🎍 リアクションをどうぞ。\n{footprints_note}"
   if message_id != "" {
     try {
       let existing = fetch_message(target, message_id)
@@ -4046,9 +4051,10 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
   return sent.id
 }
 
-# 👣 年越しの足跡（最終形への🎍リアクションを集計して追記します）
+# 👣 年越しの足跡（最終形への🎍リアクションを集計して記録します）
+# 💡 記録先チャンネル指定があればそこへ投稿し、無ければ最終形へ追記します
 # 💡 Bot自身のリアクションは除きます。成功したらtrueを返します
-fn newyear_collect_footprints(target: channel, message_id: string, preview: boolean) {
+fn newyear_collect_footprints(target: channel, message_id: string, preview: boolean, record_target: channel, record_channel_id: string) {
   bot_permission read_message_history
   if message_id == "" {
     return false
@@ -4077,6 +4083,23 @@ fn newyear_collect_footprints(target: channel, message_id: string, preview: bool
       if count(users) >= 100 {
         names_text = "{names_text} ほか"
       }
+    }
+    if record_channel_id != "" {
+      let record_heading = "👣 年越しの足跡"
+      if preview {
+        record_heading = "【事前確認】👣 年越しの足跡"
+      }
+      send record_target {
+        embed {
+          title record_heading
+          description "開設して間もない夜凪で、一緒に年を越した人たちの記録です。"
+          color "#1B2A4A"
+          field "👣 一緒に年を越した人たち" truncate_text(names_text, 1000)
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+      log "星燈: 年越しの足跡を記録しました（{count(names)}人、記録先 {record_channel_id}）"
+      return true
     }
     let heading = "🎍 あけましておめでとうございます"
     if preview {
@@ -4161,7 +4184,7 @@ schedule newyear_countdown {
     }
     if guild_store.newyear_preview_opening_stage == 5 {
       # 👣 事前確認でも最終形の翌分に足跡集計まで通します
-      if newyear_collect_footprints(preview_target, guild_store.newyear_preview_message_id, true) {
+      if newyear_collect_footprints(preview_target, guild_store.newyear_preview_message_id, true, preview_target, preview_channel_id) {
         guild_store.newyear_preview_opening_stage = 6
       }
     } else {
@@ -4258,7 +4281,16 @@ schedule newyear_countdown {
     if guild_store.newyear_footprints_year == current.year {
       stop
     }
-    if newyear_collect_footprints(target, guild_store.newyear_message_id, false) {
+    let footprints_channel_id = env("NIGHTCALM_NEWYEAR_FOOTPRINTS_CHANNEL_ID")
+    let record_target = target
+    if footprints_channel_id != "" {
+      record_target = find_channel(guild, footprints_channel_id)
+      if record_target exists == false {
+        log warn "星燈: 年越しの足跡の記録先チャンネルが見つかりません"
+        stop
+      }
+    }
+    if newyear_collect_footprints(target, guild_store.newyear_message_id, false, record_target, footprints_channel_id) {
       guild_store.newyear_footprints_year = current.year
     }
     stop
