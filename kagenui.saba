@@ -746,7 +746,7 @@ fn looks_like_long_secret(word: string) {
 fn is_secret_label(word: string) {
   # 💡 見出し語は最長でも13文字程度。長い語・日本語の語は調べません
   # 💡 （語数が多い長文で命令数上限に当たらないための近道です）
-  if word.length > 20 or secret_char_kind(substring(word, 0, 1)) == "other" {
+  if word.length < 5 or word.length > 20 or secret_char_kind(substring(word, 0, 1)) == "other" {
     return false
   }
   let label_text = lower(word)
@@ -869,11 +869,15 @@ fn mask_secret_word(word: string, after_label: boolean) {
 
 # 🔐 本文抜粋全体へマスキングを適用します（区切りと改行は保ちます）
 fn mask_secrets(text: string) {
-  # 💡 呼び出し側は最大800文字までしか表示しないため、先に切って
-  # 💡 長文（削除ログの埋め込み要約など）で命令数上限に当たらない
-  # 💡 ようにします。切った先は表示されないので秘匿漏れにはなりません
-  if text.length > 1000 {
-    text = substring(text, 0, 1000)
+  return mask_secrets_upto(text, 520)
+}
+
+# 🔐 表示上限に合わせて先に切ってからマスキングします
+# 💡 切った先は表示されないので秘匿漏れにはならず、長文でも
+# 💡 命令数上限に当たりにくくなります
+fn mask_secrets_upto(text: string, cap: number) {
+  if text.length > cap {
+    text = substring(text, 0, cap)
   }
   let lowered = lower(text)
   if index_of(lowered, "begin") >= 0 and index_of(lowered, "private key") >= 0 {
@@ -910,8 +914,8 @@ fn embed_summary(msg: message) {
   for emb in msg.embeds {
     if shown < 3 {
       shown += 1
-      let emb_title = truncate_text(mask_secrets(dict_get(emb, "title", "")), 100)
-      let emb_body = truncate_text(mask_secrets(dict_get(emb, "description", "")), 240)
+      let emb_title = truncate_text(mask_secrets_upto(dict_get(emb, "title", ""), 120), 100)
+      let emb_body = truncate_text(mask_secrets_upto(dict_get(emb, "description", ""), 260), 240)
       let emb_fields = dict_get(emb, "fields", [])
       let parts = []
       if emb_title != "" {
@@ -922,8 +926,8 @@ fn embed_summary(msg: message) {
       }
       let field_shown = 0
       for item in emb_fields {
-        let field_name = truncate_text(mask_secrets(dict_get(item, "name", "")), 40)
-        let field_value = truncate_text(mask_secrets(dict_get(item, "value", "")), 120)
+        let field_name = truncate_text(mask_secrets_upto(dict_get(item, "name", ""), 60), 40)
+        let field_value = truncate_text(mask_secrets_upto(dict_get(item, "value", ""), 140), 120)
         if field_name != "種別" and field_value != "" and field_shown < 3 {
           field_shown += 1
           if field_name != "" {
@@ -1622,9 +1626,9 @@ on message_edit {
     let lines = ["**投稿者** {member_label(after.author)}", "**チャンネル** {channel_label(channel.name, channel.id)}"]
     if content_changed {
       append(lines, "**変更前**")
-      append(lines, quoted_body(truncate_text(mask_secrets(before.content), 800)))
+      append(lines, quoted_body(truncate_text(mask_secrets(before.content), 500)))
       append(lines, "**変更後**")
-      append(lines, quoted_body(truncate_text(mask_secrets(after.content), 800)))
+      append(lines, quoted_body(truncate_text(mask_secrets(after.content), 500)))
     } else {
       append(lines, "**本文** 変わっていません（埋め込み・添付の変更です）")
     }

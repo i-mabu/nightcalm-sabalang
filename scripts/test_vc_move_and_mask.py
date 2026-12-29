@@ -179,6 +179,14 @@ def main() -> None:
         assert len(found) == 1, found
         assert chunk not in found[0], found
 
+        # 💡 短い語が大量にある長文でも落ちない
+        result = fake.dispatch_message_delete(
+            " ".join(["a"] * 400) + " token=" + chunk,
+            author=author, channel=chat, guild=guild)
+        found = descriptions(result)
+        assert len(found) == 1, found
+        assert chunk not in found[0], found
+
         print("vc move and mask ok")
     finally:
         fake.close()
