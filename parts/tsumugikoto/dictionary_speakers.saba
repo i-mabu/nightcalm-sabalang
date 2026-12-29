@@ -1,0 +1,248 @@
+# 📌 tsumugikoto の分割ファイル: 読み替え辞書と話者一覧
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension tsumugikoto_dictionary_speakers {
+  # 💡 運営役職判定（星燈の/staff-roles登録を共有）で行います
+  command_group dictionary {
+    description "読み上げ辞書の単語と読みを管理します"
+    guild_only
+
+    command add {
+      description "単語の読みを登録します"
+
+      option target: string {
+        description "辞書の対象（サーバー用の変更は夜司以上）"
+        choices {
+          choice "自分用" "user"
+          choice "サーバー用" "guild"
+        }
+      }
+
+      option word: string {
+        description "登録する単語"
+        required
+        max_length 100
+      }
+
+      option reading: string {
+        description "単語の読み（かな）"
+        required
+        max_length 100
+      }
+
+      if is_blank(word) or is_blank(reading) {
+        reply ephemeral "辞書に登録できませんでした。単語と読みは空欄にできません。"
+        stop
+      }
+      # 💡 取り消し履歴の「単語=読み」形式を壊す入力は受け付けません
+      if index_of(word, "=") >= 0 or index_of(word, "\n") >= 0 or index_of(reading, "\n") >= 0 {
+        reply ephemeral "辞書に登録できませんでした。単語に「=」や改行、読みに改行は入れられません。"
+        stop
+      }
+      if target == "guild" {
+        if staff_rank() < 2 {
+          reply ephemeral "夜司以上の運営役職（またはサーバー管理権限保持者）だけが変更できます。サーバー用辞書は変更できませんでした。"
+          stop
+        }
+        if ops_mention_denied(word) or ops_mention_denied(reading) {
+          stop
+        }
+        if not dict_has(guild_store.ra_dictionary, word) and count(guild_store.ra_dictionary) >= 500 {
+          reply ephemeral "辞書に登録できませんでした。サーバー用辞書は500件までです。不要な登録を削除してください。"
+          stop
+        }
+        let before_dict = ops_dict_text(guild_store.ra_dictionary)
+        let guild_dictionary = guild_store.ra_dictionary
+        guild_dictionary[word] = reading
+        guild_store.ra_dictionary = guild_dictionary
+        ops_record("tsumugikoto:ra_dictionary", "読み上げ辞書", before_dict, ops_dict_text(guild_dictionary))
+        reply ephemeral "サーバー用辞書に登録しました：「{word}」→「{reading}」"
+      } else {
+        if not dict_has(member_store.ra_dictionary, word) and count(member_store.ra_dictionary) >= 500 {
+          reply ephemeral "辞書に登録できませんでした。自分用辞書は500件までです。不要な登録を削除してください。"
+          stop
+        }
+        let member_dictionary = member_store.ra_dictionary
+        member_dictionary[word] = reading
+        member_store.ra_dictionary = member_dictionary
+        reply ephemeral "自分用辞書に登録しました：「{word}」→「{reading}」"
+      }
+    }
+
+    command remove {
+      description "単語の読みを削除します"
+
+      option target: string {
+        description "辞書の対象（サーバー用の変更は夜司以上）"
+        choices {
+          choice "自分用" "user"
+          choice "サーバー用" "guild"
+        }
+      }
+
+      option word: string {
+        description "削除する単語"
+        required
+        max_length 100
+      }
+
+      if target == "guild" {
+        if staff_rank() < 2 {
+          reply ephemeral "夜司以上の運営役職（またはサーバー管理権限保持者）だけが変更できます。サーバー用辞書は変更できませんでした。"
+          stop
+        }
+        if dict_has(guild_store.ra_dictionary, word) {
+          let before_dict = ops_dict_text(guild_store.ra_dictionary)
+          let guild_dictionary = guild_store.ra_dictionary
+          dict_remove(guild_dictionary, word)
+          guild_store.ra_dictionary = guild_dictionary
+          ops_record("tsumugikoto:ra_dictionary", "読み上げ辞書", before_dict, ops_dict_text(guild_dictionary))
+          reply ephemeral "サーバー用辞書から「{word}」を削除しました。"
+        } else {
+          reply ephemeral "サーバー用辞書に「{word}」の登録はありませんでした。変更はありません。"
+        }
+      } else {
+        if dict_has(member_store.ra_dictionary, word) {
+          let member_dictionary = member_store.ra_dictionary
+          dict_remove(member_dictionary, word)
+          member_store.ra_dictionary = member_dictionary
+          reply ephemeral "自分用辞書から「{word}」を削除しました。"
+        } else {
+          reply ephemeral "自分用辞書に「{word}」の登録はありませんでした。変更はありません。"
+        }
+      }
+    }
+
+    command list {
+      description "登録済みの単語と読みを一覧表示します（1ページ20件）"
+
+      option target: string {
+        description "辞書の対象"
+        choices {
+          choice "自分用" "user"
+          choice "サーバー用" "guild"
+        }
+      }
+
+      option page: number {
+        description "ページ番号（省略時は1ページ目）"
+        min 1
+        max 100
+        default 1
+      }
+
+      if target == "guild" {
+        if staff_rank() < 1 {
+          reply ephemeral "夜衛以上の運営役職（またはサーバー管理権限保持者）だけが確認できます。"
+          stop
+        }
+        let guild_lines = dictionary_lines(guild_store.ra_dictionary, page)
+        if count(guild_lines) == 0 and count(guild_store.ra_dictionary) > 0 {
+          reply ephemeral {
+            embed {
+              title "サーバー用辞書の登録一覧（{count(guild_store.ra_dictionary)}件）"
+              description "そのページはありません。全{dictionary_page_count(count(guild_store.ra_dictionary))}ページです。page オプションで指定してください。"
+              color "#FEE75C"
+              footer "紡言 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        } else { if count(guild_lines) == 0 {
+            reply ephemeral {
+              embed {
+                title "サーバー用辞書の登録一覧"
+                description "サーバー用辞書に登録されている単語はありません。"
+                color "#FEE75C"
+                footer "紡言 | 夜凪 • {now_jst_text()}"
+              }
+            }
+          } else {
+            reply ephemeral {
+              embed {
+                title "サーバー用辞書の登録一覧（{count(guild_store.ra_dictionary)}件）"
+                description truncate_text(join(guild_lines, "\n") + dictionary_omitted(count(guild_store.ra_dictionary), page), 4096)
+                color "#5865F2"
+                footer "紡言 | 夜凪 • {now_jst_text()}"
+              }
+            }
+          } }
+      } else {
+        let member_lines = dictionary_lines(member_store.ra_dictionary, page)
+        if count(member_lines) == 0 and count(member_store.ra_dictionary) > 0 {
+          reply ephemeral {
+            embed {
+              title "自分用辞書の登録一覧（{count(member_store.ra_dictionary)}件）"
+              description "そのページはありません。全{dictionary_page_count(count(member_store.ra_dictionary))}ページです。page オプションで指定してください。"
+              color "#FEE75C"
+              footer "紡言 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        } else { if count(member_lines) == 0 {
+            reply ephemeral {
+              embed {
+                title "自分用辞書の登録一覧"
+                description "自分用辞書に登録されている単語はありません。"
+                color "#FEE75C"
+                footer "紡言 | 夜凪 • {now_jst_text()}"
+              }
+            }
+          } else {
+            reply ephemeral {
+              embed {
+                title "自分用辞書の登録一覧（{count(member_store.ra_dictionary)}件）"
+                description truncate_text(join(member_lines, "\n") + dictionary_omitted(count(member_store.ra_dictionary), page), 4096)
+                color "#5865F2"
+                footer "紡言 | 夜凪 • {now_jst_text()}"
+              }
+            }
+          } }
+      }
+    }
+  }
+
+  command speakers {
+    description "利用できる話者（声）の一覧を表示します"
+    guild_only
+    try {
+      let speakers = tts_speakers()
+      let lines = []
+      for speaker in speakers {
+        if count(lines) < 25 {
+          append(lines, "{speaker.id}：{speaker.name}（{speaker.style}）")
+        }
+      }
+      if count(speakers) > 25 {
+        append(lines, "…ほか{count(speakers) - 25}件は省略しています（最大25件まで表示します）")
+      }
+      if count(lines) == 0 {
+        reply ephemeral {
+          embed {
+            title "利用できる話者の一覧です"
+            description "利用できる話者はエンジンから取得できませんでした（0件でした）。"
+            color "#ED4245"
+            footer "紡言 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      } else {
+        reply ephemeral {
+          embed {
+            title "利用できる話者の一覧です（ID：キャラクター（スタイル）、エンジンから取得）。"
+            description truncate_text(join(lines, "\n"), 4096)
+            color "#5865F2"
+            footer "紡言 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      }
+    } catch error {
+      log warn "話者一覧を取得できませんでした: {error.message}"
+      reply ephemeral {
+        embed {
+          title "利用できる話者の一覧です（ID：キャラクター（スタイル））。"
+          description "0：四国めたん（あまあま）\n1：ずんだもん（あまあま）\n2：四国めたん（ノーマル）\n3：ずんだもん（ノーマル）\n8：春日部つむぎ（ノーマル）\n※話者一覧を取得できなかったため、代表的な話者だけを表示しています。"
+          color "#FEE75C"
+          footer "紡言 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+  }
+
+  # 💡 実接続は環境変数SABA_STT_URL（Whisper互換。whisper.cppはSABA_STT_FORMAT=whisper）
+}

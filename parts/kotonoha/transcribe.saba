@@ -1,0 +1,351 @@
+# 📌 kotonoha の分割ファイル: 文字起こしコマンドと録音終了イベント
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension kotonoha_transcribe {
+  # 💡 開始はBotと同じVCの参加者だけ、停止は開始者・VC参加者・運営役職だけです。
+  command_group transcribe {
+    description "ボイスチャンネルの発言を文字起こしします"
+    guild_only
+
+    command start {
+      description "文字起こしを開始します"
+      bot_permission connect
+      guild_only
+
+      option channel: text_channel {
+        description "文字起こしの投稿先（省略時はこのチャンネル）"
+      }
+
+      if voice.connected == false {
+        reply ephemeral "文字起こしを開始できませんでした。ボイスチャンネルに接続していません。先に /join で接続してください。"
+        stop
+      }
+      if voice.recording {
+        reply ephemeral "文字起こしはすでに開始されています。停止は /transcribe stop で行ってください。"
+        stop
+      }
+      if guild_store.transcribe_pending {
+        reply ephemeral "文字起こしを開始できませんでした。前回の結果を処理中です。投稿が終わってから再度お試しください。"
+        stop
+      }
+      if guild_blacklisted() or member_store.blacklisted {
+        reply ephemeral "文字起こしを開始できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+        stop
+      }
+      if not author_in_bot_vc() {
+        reply ephemeral "文字起こしを開始できませんでした。Botと同じボイスチャンネルに参加してから実行してください。"
+        stop
+      }
+      let destination_id = interaction.channel.id
+      if channel exists {
+        destination_id = channel.id
+      }
+      let target = find_channel(guild, destination_id)
+      if target == none {
+        reply ephemeral "文字起こしを開始できませんでした。投稿先チャンネルが見つかりません。別のチャンネルを指定してください。"
+        stop
+      }
+      guild_store.transcribe_requested = true
+      guild_store.transcribe_started_by = author.id
+      guild_store.transcribe_discard = false
+      guild_store.transcribe_pending = false
+      guild_store.transcribe_pending_since = 0
+      guild_store.transcribe_channel = destination_id
+      guild_store.transcribe_notice_channel = interaction.channel.id
+      let announced = false
+      try {
+        # 💡 投稿先と実行チャンネルが違う場合は両方へ告知します
+        # 💡 （VC参加者が投稿先を見られない場合にも知らせるため）
+        if destination_id != interaction.channel.id {
+          send interaction.channel "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先 <#{destination_id}> へ送信されます。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
+          announced = true
+        }
+        # 💡 通常参加はself_deafのため、受信できるlisten参加へ切り替えます
+        join_voice voice.channel listen
+        # 💡 告知は投稿先へ送ります。送信できない場合は録音前に失敗します
+        start_recording consent_notice "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先 <#{destination_id}> へ送信されます。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。" notice_channel target max_seconds 600 language "ja" keep_recording
+        reply ephemeral "文字起こしを開始しました。投稿先は <#{destination_id}> です。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
+      } catch error {
+        guild_store.transcribe_requested = false
+        guild_store.transcribe_started_by = ""
+        guild_store.transcribe_pending = false
+        guild_store.transcribe_pending_since = 0
+        # 💡 開始に失敗したら受信参加のままにせず通常参加へ戻します
+        if voice.connected and voice.listening {
+          try {
+            join_voice voice.channel
+          } catch restore_error {
+            log warn "通常参加へ戻せませんでした: {restore_error.message}"
+          }
+        }
+        if announced {
+          try {
+            send interaction.channel "🎙️ 録音と文字起こしは開始できませんでした。"
+          } catch notice_error {
+            log warn "開始失敗の告知を送信できませんでした: {notice_error.message}"
+          }
+        }
+        log error "文字起こしの開始に失敗しました: {error.message}"
+        reply ephemeral "文字起こしを開始できませんでした。（{truncate_text(error.message, 500)}）"
+      }
+    }
+
+    command stop {
+      description "文字起こしを停止します"
+      bot_permission connect
+      guild_only
+      if guild_store.transcribe_requested or voice.recording or guild_store.transcribe_pending {
+        if author.id != guild_store.transcribe_started_by and not author_in_bot_vc() and staff_rank() < 1 {
+          reply ephemeral "文字起こしを停止できませんでした。開始した人、Botと同じボイスチャンネルに参加している人、または運営役職だけが停止できます。"
+          stop
+        }
+        if guild_store.transcribe_pending and voice.recording == false {
+          # 💡 結果処理が長く止まった場合だけ、状態を戻して復旧できます
+          if timestamp() - guild_store.transcribe_pending_since >= 900 {
+            guild_store.transcribe_requested = false
+            guild_store.transcribe_started_by = ""
+            guild_store.transcribe_pending = false
+            guild_store.transcribe_pending_since = 0
+            reply ephemeral "文字起こしの処理が長く止まっていたため、状態を戻しました。結果が投稿されていない場合は、もう一度開始してください。"
+          } else {
+            reply ephemeral "文字起こしはすでに停止しています。結果を処理中です。投稿先を確認してください。"
+          }
+          stop
+        }
+        if voice.recording == false {
+          # 💡 サイドカー再起動等で録音が消えた場合の復旧です
+          guild_store.transcribe_requested = false
+          guild_store.transcribe_started_by = ""
+          guild_store.transcribe_pending = false
+          guild_store.transcribe_pending_since = 0
+          reply ephemeral "録音中ではなかったため、文字起こしの状態を戻しました。変更はありません。"
+          stop
+        }
+        guild_store.transcribe_pending = true
+        guild_store.transcribe_pending_since = timestamp()
+        try {
+          stop_recording keep_recording
+          reply ephemeral "文字起こしを停止しました。録音を文字起こしして投稿先へ送信します。"
+        } catch error {
+          guild_store.transcribe_pending = false
+          guild_store.transcribe_pending_since = 0
+          if voice.recording == false {
+            guild_store.transcribe_requested = false
+            guild_store.transcribe_started_by = ""
+          }
+          log error "文字起こしの停止に失敗しました: {error.message}"
+          reply ephemeral "文字起こしを停止できませんでした。もう一度 /transcribe stop を試してください。（{truncate_text(error.message, 500)}）"
+        }
+      } else {
+        reply ephemeral "文字起こしは開始されていませんでした。変更はありません。"
+      }
+    }
+
+    command status {
+      description "文字起こしの状態を表示します"
+      if guild_store.transcribe_requested or voice.recording or guild_store.transcribe_pending {
+        if author.id != guild_store.transcribe_started_by and not author_in_bot_vc() and staff_rank() < 1 {
+          reply ephemeral "文字起こしの状態は、開始した人、Botと同じボイスチャンネルに参加している人、または運営役職だけが確認できます。"
+          stop
+        }
+      }
+      let requested = "なし"
+      if guild_store.transcribe_requested {
+        requested = "あり"
+      }
+      let destination = "未設定"
+      if guild_store.transcribe_channel != "" {
+        destination = "<#{guild_store.transcribe_channel}>"
+      }
+      let receiving = "停止しています"
+      if voice.recording {
+        receiving = "録音中です（最長600秒で自動停止します）"
+      } else { if guild_store.transcribe_pending {
+          receiving = "停止済みで、結果を処理中です"
+        } }
+      reply ephemeral {
+        embed {
+          title "🎙️ 文字起こし"
+          description "開始要求：{requested}\n投稿先：{destination}\n受信状態：{receiving}"
+          color "#5865F2"
+          footer "言ノ葉 | 夜凪 • {now_jst_text()}"
+        }
+      }
+    }
+  }
+
+  on recording_end {
+    bot_permission connect
+    # 💡 投稿先・告知先は冒頭で固定します（処理中に次の録音が始まっても
+    # 💡 結果の投稿先がずれないようにするためです）
+    let result_channel_id = guild_store.transcribe_channel
+    let notice_channel_id = guild_store.transcribe_notice_channel
+    let discard_recording = guild_store.transcribe_discard
+    guild_store.transcribe_requested = false
+    guild_store.transcribe_started_by = ""
+    guild_store.transcribe_discard = false
+    # 💡 結果の投稿が終わるまでpendingを保持し、次の録音開始を止めます
+    # 💡 （自動停止ではstopコマンドを通らないため、ここで立てます）
+    if guild_store.transcribe_pending == false {
+      guild_store.transcribe_pending = true
+      guild_store.transcribe_pending_since = timestamp()
+    }
+    let pending_since = guild_store.transcribe_pending_since
+    # 💡 全員退出で自動退出した録音は、文字起こしも投稿もせず破棄します
+    if discard_recording {
+      log "全員退出のため、文字起こし結果を投稿せず録音を破棄しました"
+      delete_kept_recording(recording.path, recording.filename)
+      restore_normal_voice()
+      clear_transcribe_pending(pending_since)
+      stop
+    }
+    if result_channel_id == "" {
+      log warn "文字起こしの投稿先が未設定のため、結果を送れませんでした"
+      send_transcribe_failure("投稿先が未設定だったため、文字起こし結果を投稿できませんでした。録音は削除しました。", result_channel_id, notice_channel_id)
+      delete_kept_recording(recording.path, recording.filename)
+      restore_normal_voice()
+      clear_transcribe_pending(pending_since)
+      stop
+    }
+    let target = find_channel(guild, result_channel_id)
+    if target == none {
+      log warn "文字起こしの投稿先チャンネルが見つからないため、結果を送れませんでした"
+      send_transcribe_failure("投稿先チャンネルが見つからなかったため、文字起こし結果を投稿できませんでした。録音は削除しました。", result_channel_id, notice_channel_id)
+      delete_kept_recording(recording.path, recording.filename)
+      restore_normal_voice()
+      clear_transcribe_pending(pending_since)
+      stop
+    }
+    try {
+      let transcript = transcribe_file(recording.path, {language: "ja"})
+      if is_blank(transcript.text) {
+        send target {
+          embed {
+            title "🎙️ 文字起こし"
+            description "結果は空でした（発言が聞き取れなかった可能性があります）。"
+            color "#FEE75C"
+            footer "言ノ葉 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      } else {
+        # 💡 長い結果は切り捨てず、埋め込み上限以内へ分割して送ります
+        let page_count = 1
+        while page_count * 3900 < transcript.text.length {
+          page_count += 1
+        }
+        let page_number = 1
+        let offset = 0
+        while offset < transcript.text.length {
+          let title_text = "🎙️ 文字起こし"
+          if page_count > 1 {
+            title_text = "🎙️ 文字起こし（{page_number}/{page_count}）"
+          }
+          send target {
+            embed {
+              title title_text
+              description substring(transcript.text, offset, offset + 3900)
+              color "#5865F2"
+              footer "言ノ葉 | 夜凪 • {now_jst_text()}"
+            }
+          }
+          offset += 3900
+          page_number += 1
+        }
+      }
+    } catch error {
+      log error "文字起こしに失敗しました: {error.message}"
+      send_transcribe_failure("文字起こしエンジンへ接続できませんでした。時間をおいて再度お試しください。（{truncate_text(error.message, 1000)}）", result_channel_id, notice_channel_id)
+    }
+    # 💡 成功・失敗のどちらでも、保持した録音は残さず削除します（再試行の経路は
+    # 💡 無く、同意は文字起こし目的のためです）
+    delete_kept_recording(recording.path, recording.filename)
+    restore_normal_voice()
+    clear_transcribe_pending(pending_since)
+  }
+
+  # 💡 自分の処理分のpendingだけを解除します（復旧操作で状態を戻して
+  # 💡 次の録音が始まっていた場合は、そちらの状態に触れません）
+  fn clear_transcribe_pending(pending_since: number) {
+    if guild_store.transcribe_pending and guild_store.transcribe_pending_since == pending_since {
+      guild_store.transcribe_pending = false
+      guild_store.transcribe_pending_since = 0
+    }
+  }
+
+  # 💡 失敗案内は投稿先へ、送れなければ実行チャンネルへ送ります
+  # 💡 （結果そのものは投稿先以外へ出しません）
+  fn send_transcribe_failure(detail: string, result_channel_id: string, notice_channel_id: string) {
+    let sent = false
+    if result_channel_id != "" {
+      let target = find_channel(guild, result_channel_id)
+      if target exists {
+        try {
+          send target {
+            embed {
+              title "🎙️ 文字起こしに失敗しました"
+              description detail
+              color "#ED4245"
+              footer "言ノ葉 | 夜凪 • {now_jst_text()}"
+            }
+          }
+          sent = true
+        } catch error {
+          log warn "文字起こし失敗の案内を投稿先へ送信できませんでした: {error.message}"
+        }
+      }
+    }
+    if sent == false and notice_channel_id != "" and notice_channel_id != result_channel_id {
+      let notice_target = find_channel(guild, notice_channel_id)
+      if notice_target exists {
+        try {
+          send notice_target {
+            embed {
+              title "🎙️ 文字起こしに失敗しました"
+              description detail
+              color "#ED4245"
+              footer "言ノ葉 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        } catch error {
+          log warn "文字起こし失敗の案内を送信できませんでした: {error.message}"
+        }
+      }
+    }
+  }
+
+  # 💡 録音後は受信参加のままにしません
+  fn restore_normal_voice() {
+    bot_permission connect
+    guild_only
+    # 💡 次の録音がすでに始まっている場合は受信参加を維持します
+    if guild_store.transcribe_requested or voice.recording {
+      return
+    }
+    if voice.connected and voice.listening {
+      let humans = 0
+      for vc_member in voice.channel.members {
+        if vc_member.bot == false {
+          humans += 1
+        }
+      }
+      try {
+        if humans > 0 {
+          join_voice voice.channel
+        } else {
+          leave_voice
+        }
+      } catch error {
+        log warn "通常参加へ戻せませんでした: {error.message}"
+      }
+    }
+  }
+
+  # 💡 削除失敗で文字起こしの結果送信を巻き戻さないよう、失敗はログだけにします
+  fn delete_kept_recording(path: string, filename: string) {
+    try {
+      let deleted = delete_recording(path)
+      log "録音ファイルを削除しました: {filename}（削除: {deleted}）"
+    } catch error {
+      log warn "録音ファイルを削除できませんでした: {error.message}"
+    }
+  }
+}

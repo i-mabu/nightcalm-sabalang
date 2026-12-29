@@ -1,0 +1,254 @@
+# 📌 tsumugikoto の分割ファイル: 共通ヘルパー（設定・辞書・話者まわり）
+# 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
+extension tsumugikoto_common {
+  # 📌 式神設定チャンネル以外なら案内して止めます
+  fn ops_channel_denied() {
+    if guild_store.ops_channel_id == "" {
+      reply ephemeral "式神設定チャンネルが未登録のため、このコマンドは使えません。近侍・月主に /ops channel での登録を依頼してください。"
+      return true
+    }
+    if channel.id == guild_store.ops_channel_id {
+      return false
+    }
+    reply ephemeral "このコマンドは式神設定チャンネル（<#{guild_store.ops_channel_id}>）で使ってください。"
+    return true
+  }
+
+  # 🛡️ 全体通知・ユーザー/ロールメンションを含む文面を拒否します
+  # 💡 チャンネルメンション（<#id>）は案内用に使えるため許可します
+  fn ops_mention_denied(text: string) {
+    if index_of(text, "@everyone") >= 0 or index_of(text, "@here") >= 0 or index_of(text, "<@") >= 0 {
+      reply ephemeral "@everyone・@here・ユーザー/ロールメンションは文面に入れられません（全体通知を防ぐため）。"
+      return true
+    }
+    return false
+  }
+
+  fn effective_settings() {
+    let enabled = false
+    if guild_store.ra_enabled == 1 {
+      enabled = true
+    }
+    if member_store.ra_enabled == 0 {
+      enabled = false
+    }
+    if member_store.ra_enabled == 1 {
+      enabled = true
+    }
+    let speaker = 1
+    if guild_store.ra_speaker > -1 {
+      speaker = guild_store.ra_speaker
+    }
+    if member_store.ra_speaker > -1 {
+      speaker = member_store.ra_speaker
+    }
+    let speed = 1.0
+    if guild_store.ra_speed > -1 {
+      speed = guild_store.ra_speed
+    }
+    if member_store.ra_speed > -1 {
+      speed = member_store.ra_speed
+    }
+    let volume = 1.0
+    if guild_store.ra_volume > -1 {
+      volume = guild_store.ra_volume
+    }
+    if member_store.ra_volume > -1 {
+      volume = member_store.ra_volume
+    }
+    # 💡 取り消し等で範囲外の値が戻っても読み上げを止めない
+    if speaker < 0 or speaker > 10000 {
+      speaker = 1
+    }
+    if speed < 0.5 or speed > 2.0 {
+      speed = 1.0
+    }
+    if volume < 0.0 or volume > 2.0 {
+      volume = 1.0
+    }
+    return {enabled: enabled, speaker: speaker, speed: speed, volume: volume}
+  }
+
+  fn guild_settings() {
+    let enabled = false
+    if guild_store.ra_enabled == 1 {
+      enabled = true
+    }
+    let speaker = 1
+    if guild_store.ra_speaker > -1 {
+      speaker = guild_store.ra_speaker
+    }
+    let speed = 1.0
+    if guild_store.ra_speed > -1 {
+      speed = guild_store.ra_speed
+    }
+    let volume = 1.0
+    if guild_store.ra_volume > -1 {
+      volume = guild_store.ra_volume
+    }
+    if speaker < 0 or speaker > 10000 {
+      speaker = 1
+    }
+    if speed < 0.5 or speed > 2.0 {
+      speed = 1.0
+    }
+    if volume < 0.0 or volume > 2.0 {
+      volume = 1.0
+    }
+    return {enabled: enabled, speaker: speaker, speed: speed, volume: volume}
+  }
+
+  # 💡 エンジンから一覧が取れる場合だけ実在確認します
+  # 💡 （エンジン停止中は範囲内のIDを受け付けます）
+  fn speaker_exists(speaker: number) {
+    try {
+      let speakers = tts_speakers()
+      if count(speakers) == 0 {
+        return true
+      }
+      for entry in speakers {
+        if entry.id == speaker {
+          return true
+        }
+      }
+      return false
+    } catch error {
+      log warn "話者の実在確認ができませんでした: {error.message}"
+      return true
+    }
+  }
+
+  fn speaker_label(speaker: number) {
+    try {
+      for entry in tts_speakers() {
+        if entry.id == speaker {
+          return "{entry.name}（{entry.style}） ID：{speaker}"
+        }
+      }
+    } catch error {
+      log warn "話者名を取得できませんでした: {error.message}"
+    }
+    if speaker == 0 {
+      return "四国めたん（あまあま） ID：0"
+    }
+    if speaker == 1 {
+      return "ずんだもん（あまあま） ID：1"
+    }
+    if speaker == 2 {
+      return "四国めたん（ノーマル） ID：2"
+    }
+    if speaker == 3 {
+      return "ずんだもん（ノーマル） ID：3"
+    }
+    if speaker == 8 {
+      return "春日部つむぎ（ノーマル） ID：8"
+    }
+    return "ID：{speaker}"
+  }
+
+  fn speaker_choices(current: string) {
+    let choices = []
+    try {
+      for entry in tts_speakers() {
+        let choice_label = "{entry.id}：{entry.name}（{entry.style}）"
+        if current == "" or choice_label contains current {
+          if count(choices) < 25 {
+            append(choices, {name: choice_label, value: entry.id})
+          }
+        }
+      }
+    } catch error {
+      log warn "話者候補を取得できませんでした: {error.message}"
+    }
+    if count(choices) == 0 {
+      for entry in [{id: 0, name: "四国めたん", style: "あまあま"}, {id: 1, name: "ずんだもん", style: "あまあま"}, {id: 2, name: "四国めたん", style: "ノーマル"}, {id: 3, name: "ずんだもん", style: "ノーマル"}, {id: 8, name: "春日部つむぎ", style: "ノーマル"}] {
+        let choice_label = "{entry.id}：{entry.name}（{entry.style}）"
+        if current == "" or choice_label contains current {
+          append(choices, {name: choice_label, value: entry.id})
+        }
+      }
+    }
+    return choices
+  }
+
+  fn format_settings(enabled: boolean, speaker: number, speed: number, volume: number) {
+    let enabled_label = "無効"
+    if enabled {
+      enabled_label = "有効"
+    }
+    return "自動読み上げ：{enabled_label}\n話者：{speaker_label(speaker)}\n話速：{speed}\n音量：{volume}"
+  }
+
+  # 💡 最長一致・二重置換防止で置換します
+  fn spoken_text(text: string) {
+    let merged = dict_merge(guild_store.ra_dictionary, member_store.ra_dictionary)
+    return replace_dict(text, merged)
+  }
+
+  fn dictionary_omitted(total: number, page_number: number) {
+    let page_count = dictionary_page_count(total)
+    if page_count > 1 {
+      return "\n（{page_number}/{page_count}ページ。続きは page オプションで指定してください）"
+    }
+    return ""
+  }
+
+  fn dictionary_lines(dictionary: dict, page_number: number) {
+    let lines = []
+    let index = 0
+    for word, reading in dictionary {
+      index += 1
+      if index > (page_number - 1) * 20 and count(lines) < 20 {
+        append(lines, "{word} → {reading}")
+      }
+    }
+    return lines
+  }
+
+  fn dictionary_page_count(total: number) {
+    let page_count = 1
+    while page_count * 20 < total {
+      page_count += 1
+    }
+    return page_count
+  }
+
+  # 💡 サーバー設定・辞書の変更は近侍・月主（またはサーバー管理権限保持者）だけです
+  fn is_admin_staff() {
+    return staff_rank() >= 4
+  }
+
+  # 💡 運営ランク: 夜衛1・夜司2・宵守/月司3・近侍/月主4。サーバー管理権限は4相当
+  # 💡 同名ロールの漏れを防ぐため、登録ロールIDで引いたロール自体で判定します
+  fn staff_rank() {
+    if has_permission(author, "manage_guild") {
+      return 4
+    }
+    let rank = 0
+    for key, value in {yaei: 1, yaji: 2, yoimori: 3, tsukiji: 3, kinji: 4, tsukishu: 4} {
+      let role_id = dict_get(guild_store.staff_roles, key, "")
+      if role_id != "" {
+        let role = find_role(guild, role_id)
+        if role exists and author.has_role(role) and value > rank {
+          rank = value
+        }
+      }
+    }
+    return rank
+  }
+
+  fn author_in_bot_vc() {
+    if voice.connected == false {
+      return false
+    }
+    if author.voice_channel exists {
+      return author.voice_channel.id == voice.channel.id
+    }
+    return false
+  }
+
+  # 💡 参加後にサーバーがブラックリストへ登録された場合も機能を止めます
+  fn guild_blacklisted() {
+    return env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id
+  }
+}

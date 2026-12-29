@@ -28,10 +28,11 @@ saba test .                  # 偽Discordでテスト（接続しません）
 | `tsumugikoto.saba` | 紡言（read_aloud_b） | 読み上げBot（B）。言ノ葉と同一機能で、差分はbot名・表示名のみ |
 | `parts/seito/*.saba` | 星燈 | `seito.saba` から import する機能別ファイル（common / member_role / omikuji / ticket / tsukigakure / ai_invite / recruit / staff_owner / schedules / newyear） |
 | `parts/kagenui/*.saba` | 影縫 | `kagenui.saba` から import する機能別ファイル（common / log_format / log_mask / sticky / events / temp_vc / commands / schedules / ops） |
+| `parts/kotonoha/*.saba`、`parts/tsumugikoto/*.saba` | 言ノ葉・紡言 | 各入口ファイルから import する機能別ファイル（common / events / voice_commands / config / dictionary_speakers / transcribe / schedules） |
 | `*.test.json` | 各Bot | `saba test` 用の期待文字列 |
 | `MISSING_FEATURES.md` | — | 解消済み・残件・対象外と理由 |
 
-星燈・影縫は入口ファイルに bot 宣言・store・import だけを置き、残りは `parts/` 配下の `extension` ファイルへ機能ごとに分けています。宣言順は分割前と同じで、import 先は入口経由で検査され、単体ではテスト対象になりません。言ノ葉・紡言の共通部分は各ファイルへ複製しています。
+星燈・影縫・言ノ葉・紡言は入口ファイルに bot 宣言・store・import だけを置き、残りは `parts/` 配下の `extension` ファイルへ機能ごとに分けています。宣言順は分割前と同じで、import 先は入口経由で検査され、単体ではテスト対象になりません。言ノ葉・紡言は同じ構成ですが、フッターや履歴キーの文字列へBot名が埋め込まれているため、共通部分の切り出しには名前のパラメータ化が必要で、現状は複製のままです。月結（404行・単一目的）は分割せず1ファイルのままです。
 
 ## v0.20.1〜v0.21.0への追随（実接続監査修正・額縁生成）
 

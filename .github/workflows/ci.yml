@@ -62,7 +62,12 @@ jobs:
           python - <<'PY'
           import pathlib
           def normalized(name):
-              text = pathlib.Path(name).read_text(encoding="utf-8")
+              # 💡 入口と分割ファイル（parts/配下）をまとめて比べる
+              bot = name.removesuffix(".saba")
+              paths = [pathlib.Path(name)] + sorted(
+                  pathlib.Path("parts", bot).glob("*.saba"))
+              text = "\n".join(
+                  p.read_text(encoding="utf-8") for p in paths)
               for old, new in (
                       ("言ノ葉", "読み上げBot"), ("紡言", "読み上げBot"),
                       ("kotonoha", "read-aloud"),

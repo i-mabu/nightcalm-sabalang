@@ -40,15 +40,19 @@ write values into code).
 | `tsumugikoto.saba` | Tsumugikoto (read_aloud_b) | Read-aloud bot (B). Same features as Kotonoha; only the bot/display names differ |
 | `parts/seito/*.saba` | Seito | Feature files imported by `seito.saba` (common / member_role / omikuji / ticket / tsukigakure / ai_invite / recruit / staff_owner / schedules / newyear) |
 | `parts/kagenui/*.saba` | Kagenui | Feature files imported by `kagenui.saba` (common / log_format / log_mask / sticky / events / temp_vc / commands / schedules / ops) |
+| `parts/kotonoha/*.saba`, `parts/tsumugikoto/*.saba` | Kotonoha / Tsumugikoto | Feature files imported by each entry file (common / events / voice_commands / config / dictionary_speakers / transcribe / schedules) |
 | `*.test.json` | Each bot | Expected strings for `saba test` |
 | `MISSING_FEATURES.md` | — | Resolved items, remaining gaps, out-of-scope items and reasons (Japanese) |
 
-Seito and Kagenui keep only the bot declaration, stores and imports
-in the entry file; the rest lives in `parts/` as `extension` files,
-in the same declaration order as before the split. Imported files
-are checked through the entry file and are not standalone test
-targets. The shared parts of Kotonoha/Tsumugikoto are duplicated
-into each file.
+Seito, Kagenui, Kotonoha and Tsumugikoto keep only the bot
+declaration, stores and imports in the entry file; the rest lives
+in `parts/` as `extension` files, in the same declaration order as
+before the split. Imported files are checked through the entry
+file and are not standalone test targets. Kotonoha/Tsumugikoto
+share the same structure but keep duplicated parts, because bot
+names are embedded in footer and history-key literals; extracting
+shared parts would need name parameterization. Tsuyu (404 lines,
+single purpose) stays in one file.
 
 ## Highlights
 
