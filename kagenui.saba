@@ -699,7 +699,8 @@ fn secret_char_kind(ch: string) {
 # 🔐 文字列が英数字と記号だけのトークンらしい形か調べます
 fn token_charset_only(word: string) {
   let i = 0
-  while i < word.length {
+  # 💡 長い語でも命令数上限に当たらないよう走査は256文字まで
+  while i < word.length and i < 256 {
     let ch = substring(word, i, i + 1)
     if secret_char_kind(ch) == "other" and index_of("-._~+/=", ch) < 0 {
       return false
@@ -757,6 +758,32 @@ fn is_secret_label(word: string) {
 
 # 🔐 単語1件を調べ、秘匿らしい場合だけ伏せた形を返します
 fn mask_secret_word(word: string, after_label: boolean) {
+  # 💡 英数字で始まる200文字超の語は秘匿として伏せ、走査も省きます
+  # 💡 （長いURLは省略表示になります。日本語の長文は対象外です）
+  if word.length > 200 and secret_char_kind(substring(word, 0, 1)) != "other" {
+    return "（秘匿のため省略）"
+  }
+  # 💡 括弧などにくっついた秘匿も拾えるよう前後を剥がして調べます
+  # 💡 （剥がした中身が秘匿でなければ元の語をそのまま返します）
+  let trim_chars = "()[]<>\"'`|^*;,、。．！？；"
+  let start_at = 0
+  while start_at < word.length and index_of(trim_chars, substring(word, start_at, start_at + 1)) >= 0 {
+    start_at += 1
+  }
+  let end_at = word.length
+  while end_at > start_at and index_of(trim_chars, substring(word, end_at - 1, end_at)) >= 0 {
+    end_at -= 1
+  }
+  if start_at > 0 or end_at < word.length {
+    let core = substring(word, start_at, end_at)
+    if core != "" {
+      let masked_core = mask_secret_word(core, after_label)
+      if masked_core != core {
+        return "{substring(word, 0, start_at)}{masked_core}{substring(word, end_at, word.length)}"
+      }
+      return word
+    }
+  }
   let lowered = lower(word)
   if index_of(lowered, "api/webhooks/") >= 0 and index_of(lowered, "discord") >= 0 {
     return "（Webhook URLのため省略）"
@@ -835,31 +862,26 @@ fn mask_secrets(text: string) {
   if index_of(lowered, "begin") >= 0 and index_of(lowered, "private key") >= 0 {
     return "（秘密鍵のため省略）"
   }
-  let result = ""
-  let word = ""
+  # 💡 1文字ずつの走査は長文で命令数上限に当たるため、語単位で
+  # 💡 調べます
+  let padded = replace(text, "\t", " ")
+  # 💡 表示を崩さないよう区切り記号は空白で挟まず、語の前後を
+  # 💡 剥がして調べる形（mask_secret_word側）に任せます
+  let out_lines = []
   let after_label = false
-  let i = 0
-  while i < text.length {
-    let ch = substring(text, i, i + 1)
-    if secret_char_kind(ch) != "other" or index_of("-._~+/=:%@?&#", ch) >= 0 {
-      word = "{word}{ch}"
-    } else {
-      if word != "" {
-        result = "{result}{mask_secret_word(word, after_label)}"
-        after_label = is_secret_label(word)
-        word = ""
+  for line in split(padded, "\n") {
+    let out_tokens = []
+    for token in split(line, " ") {
+      if token == "" {
+        append(out_tokens, "")
+        continue
       }
-      result = "{result}{ch}"
-      if ch != " " and ch != "\n" and ch != "\t" and ch != ":" and ch != "=" {
-        after_label = false
-      }
+      append(out_tokens, mask_secret_word(token, after_label))
+      after_label = is_secret_label(token)
     }
-    i += 1
+    append(out_lines, join(out_tokens, " "))
   }
-  if word != "" {
-    result = "{result}{mask_secret_word(word, after_label)}"
-  }
-  return result
+  return join(out_lines, "\n")
 }
 
 fn embed_summary(msg: message) {
