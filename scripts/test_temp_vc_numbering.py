@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import pathlib
+from datetime import timedelta
 
 from sabalang.errors import SabaError
 from sabalang.fake import FakeChannel, FakeDiscord, FakeGuild, FakeMember
@@ -82,25 +83,31 @@ def check_behavior() -> None:
                 id=f"1000000000000001{member_seq:02d}",
                 name=f"joiner{member_seq}")
 
+        creators: dict[str, FakeMember] = {}
+
         def join(lobby: FakeChannel,
                  member: FakeMember | None = None) -> FakeChannel:
             """💡 ロビーへ入り、新しく作られた一時VCを返す。"""
+            creator = member or new_member()
             before_ids = {channel.id for channel in guild.channels}
             fake.dispatch_voice_state(
-                member or new_member(), before_channel=None,
+                creator, before_channel=None,
                 after_channel=lobby, guild=guild)
             created = [
                 channel for channel in guild.channels
                 if channel.id not in before_ids]
             assert len(created) == 1, \
                 f"一時VCが1件作られていません: {created}"
+            creators[created[0].id] = creator
             return created[0]
 
         def leave(channel: FakeChannel) -> None:
-            """💡 一時VCから退出し、空になった一時VCを消させる。"""
+            """💡 作成者が退出し、空確認（60秒）後に消えることを見る。"""
             fake.dispatch_voice_state(
-                new_member(), before_channel=channel,
+                creators[channel.id], before_channel=channel,
                 after_channel=None, guild=guild)
+            fake.set_clock(fake.clock + timedelta(seconds=61))
+            fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
             assert channel.deleted, f"空の一時VCが消えていません: {channel.name}"
 
         # 💡 各カテゴリーは壱から始まり、相手の採番に引きずられない
@@ -168,11 +175,13 @@ def check_behavior() -> None:
         def failing_delete(channel, options):
             raise SabaError("削除できませんでした（テスト）")
 
+        fake.dispatch_voice_state(
+            creators[retry_vc.id], before_channel=retry_vc,
+            after_channel=None, guild=guild)
+        fake.set_clock(fake.clock + timedelta(seconds=61))
         fake.adapter.delete_channel = failing_delete
         try:
-            fake.dispatch_voice_state(
-                new_member(), before_channel=retry_vc,
-                after_channel=None, guild=guild)
+            fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
         finally:
             fake.adapter.delete_channel = original_delete
         assert not retry_vc.deleted, "削除失敗のはずが消えています"
@@ -185,8 +194,10 @@ def check_behavior() -> None:
         ]
         assert "生成中の一時VC: 0件" not in descriptions[0], \
             f"削除失敗後に記録が消えています: {descriptions}"
-        # 💡 もう一度入って退出すると、残っていた記録で再試行される
-        leave(retry_vc)
+        # 💡 再試行間隔を過ぎたら、残っていた記録で定期掃除が消す
+        fake.set_clock(fake.clock + timedelta(seconds=121))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert retry_vc.deleted, "削除失敗後の再試行で消えていません"
 
         print("temp vc numbering ok")
     finally:
