@@ -249,6 +249,11 @@ fn jst_text(value: string) {
   }
 }
 
+# 💡 現在時刻を日本時間で「2026年 12月29日 16時48分」の形にします
+fn now_jst_text() {
+  return format_datetime(now(), "%Y年 %m月%d日 %H時%M分", "Asia/Tokyo")
+}
+
 # 📨 サイト通知ポーリング（application＝参加申請、contact＝お問い合わせ）
 # 💡 contactはDiscord IDの無い問い合わせだけが対象で、IDのあるものは星燈のチケット取り込みが担います
 # 💡 その振り分けはサイトAPI側の応答に含まれる前提で、ここでは種別ごとに取得して通知します
@@ -322,8 +327,7 @@ schedule site_poll {
                 field "申請番号" truncate_text("{item.number}", 1000) inline
                 field "申請者" clip("{item.displayName}", 1000) inline
                 field "受付日時（日本時間）" jst_text("{item.createdAt}")
-                footer "月結 | 夜凪"
-                timestamp now
+                footer "月結 | 夜凪 • {now_jst_text()}"
               }
             }
             guild_store.application_cursor = item.id
@@ -367,8 +371,7 @@ schedule site_poll {
                   field "問い合わせ番号" truncate_text("{item.number}", 1000) inline
                   field "送信者" clip("{item.displayName}", 1000) inline
                   field "受付日時（日本時間）" jst_text("{item.createdAt}")
-                  footer "月結 | 夜凪"
-                  timestamp now
+                  footer "月結 | 夜凪 • {now_jst_text()}"
                 }
               }
             }

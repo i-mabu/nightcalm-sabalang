@@ -34,14 +34,17 @@ def embeds(result) -> list[dict]:
 
 def main() -> None:
     """💡 VC入室埋め込みの削除など、実画面で見にくかった形を流す。"""
-    # 💡 全5体の埋め込みフッターは「Bot名 | 夜凪」形式のみ
-    # 💡 （日付・時刻はDiscord標準タイムスタンプに任せます）
+    # 💡 全5体の埋め込みフッターは
+    # 💡 「Bot名 | 夜凪 • ○○○○年 ○月○日 ○時○分」形式のみ
+    # 💡 （日時はnow_jst_text()で日本時間へ整形し、
+    # 💡 Discord標準タイムスタンプは付けません）
     for saba in sorted(ROOT.glob("*.saba")):
         for line in saba.read_text(encoding="utf-8").splitlines():
             stripped = line.strip()
             if stripped.startswith("footer "):
                 assert re.fullmatch(
-                    r'footer "[^"|]+ \| 夜凪"', stripped), (
+                    r'footer "[^"|]+ \| 夜凪 • \{now_jst_text\(\)\}"',
+                    stripped), (
                     f"{saba.name}: {stripped}")
     program = load_program(ROOT / "kagenui.saba")
     fake = FakeDiscord(program)
@@ -68,7 +71,7 @@ def main() -> None:
                 "description": "<@100000000000000006> → 評議の座",
                 "color": 0x57F287,
                 "timestamp": "2026-12-27T03:41:19+00:00",
-                "footer": "影縫 | 夜凪",
+                "footer": "影縫 | 夜凪 • 2026年 12月27日 12時41分",
                 "fields": [
                     {"name": "種別", "value": "voice_join",
                      "inline": True},
@@ -84,7 +87,10 @@ def main() -> None:
         embed = found[0]
         text = embed.get("description", "")
         assert embed.get("title") == "🗑️ メッセージ削除", embed
-        assert embed.get("footer", "") == "影縫 | 夜凪", embed
+        assert re.fullmatch(
+            r"影縫 \| 夜凪 • \d{4}年 \d{2}月\d{2}日 "
+            r"\d{2}時\d{2}分",
+            embed.get("footer", "")), embed
         assert not embed.get("fields"), (
             f"種別フィールドが残っています: {embed}")
         assert "**埋め込み** 🎙️ VC入室" in text, text

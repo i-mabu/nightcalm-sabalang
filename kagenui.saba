@@ -304,6 +304,11 @@ fn jst_text(value: string) {
   }
 }
 
+# 💡 現在時刻を日本時間で「2026年 12月29日 16時48分」の形にします
+fn now_jst_text() {
+  return format_datetime(now(), "%Y年 %m月%d日 %H時%M分", "Asia/Tokyo")
+}
+
 # 👤 ログ用の平文表示で装飾記号が効かないよう逃がします
 fn plain_label(text: string) {
   let shown = replace(text, "\\", "\\\\")
@@ -474,8 +479,7 @@ fn send_log_to(target_id: string, text: string, kind: string) {
             title log_title(kind)
             description clip(text, 4000)
             color log_color(kind)
-            footer "影縫 | 夜凪"
-            timestamp now
+            footer "影縫 | 夜凪 • {now_jst_text()}"
           }
         }
       } catch error {
@@ -546,8 +550,7 @@ fn send_role_log(member_shown: string, added: list, removed: list) {
           color "#ED4245"
           field "​" columns.first inline
           field "​" columns.second inline
-          footer "影縫 | 夜凪"
-          timestamp now
+          footer "影縫 | 夜凪 • {now_jst_text()}"
         }
       }
     } else {
@@ -561,8 +564,7 @@ fn send_role_log(member_shown: string, added: list, removed: list) {
           color "#57F287"
           field "​" columns.first inline
           field "​" columns.second inline
-          footer "影縫 | 夜凪"
-          timestamp now
+          footer "影縫 | 夜凪 • {now_jst_text()}"
         }
       }
     } else {
@@ -574,8 +576,7 @@ fn send_role_log(member_shown: string, added: list, removed: list) {
           color "#E67E22"
           field "追加（{count(added)}件）" clip(join(added, "\n"), 1000) inline
           field "削除（{count(removed)}件）" clip(join(removed, "\n"), 1000) inline
-          footer "影縫 | 夜凪"
-          timestamp now
+          footer "影縫 | 夜凪 • {now_jst_text()}"
         }
       }
     }
@@ -604,8 +605,7 @@ fn send_thread_log(target_id: string, thread_shown: string, parent_shown: string
         field "スレッド" clip(thread_shown, 1000)
         field "場所" clip(parent_shown, 1000) inline
         field "作った人" clip(owner_shown, 1000) inline
-        footer "影縫 | 夜凪"
-        timestamp now
+        footer "影縫 | 夜凪 • {now_jst_text()}"
       }
     }
   } catch error {
@@ -1132,8 +1132,7 @@ fn send_delete_log(text: string, files: list) {
               title log_title("message_delete")
               description clip(text, 4000)
               color log_color("message_delete")
-              footer "影縫 | 夜凪"
-              timestamp now
+              footer "影縫 | 夜凪 • {now_jst_text()}"
             }
             attach files
           }
@@ -2094,8 +2093,7 @@ command_group autorole {
         title "⚙️ 自動ロール設定"
         description "ユーザー用: {user_text}\nBot用: {bot_text}"
         color "#5865F2"
-        footer "影縫 | 夜凪"
-        timestamp now
+        footer "影縫 | 夜凪 • {now_jst_text()}"
       }
     }
   }
@@ -2203,8 +2201,7 @@ command_group blacklist {
             title "⛔ ブラックリスト一覧（全{total}件）"
             description clip(join(lines, "\n") + omitted, 3500)
             color "#FEE75C"
-            footer "影縫 | 夜凪"
-            timestamp now
+            footer "影縫 | 夜凪 • {now_jst_text()}"
           }
         }
       }
@@ -2217,8 +2214,7 @@ command_group blacklist {
           title "⛔ ブラックリスト状態"
           description "{user.mention} はブラックリスト対象です。\n理由: {target.blacklist_reason}"
           color "#FEE75C"
-          footer "影縫 | 夜凪"
-          timestamp now
+          footer "影縫 | 夜凪 • {now_jst_text()}"
         }
       }
     } else {
@@ -2227,8 +2223,7 @@ command_group blacklist {
           title "⛔ ブラックリスト状態"
           description "{user.mention} はブラックリスト対象ではありません。"
           color "#57F287"
-          footer "影縫 | 夜凪"
-          timestamp now
+          footer "影縫 | 夜凪 • {now_jst_text()}"
         }
       }
     }
@@ -2434,8 +2429,7 @@ command_group sticky {
           title "📌 固定メッセージ一覧（全{count(guild_store.sticky_messages)}件）"
           description clip(join(lines, "\n") + omitted, 3500)
           color "#5865F2"
-          footer "影縫 | 夜凪"
-          timestamp now
+          footer "影縫 | 夜凪 • {now_jst_text()}"
         }
       }
     }
@@ -2511,8 +2505,7 @@ command_group vc-auto {
           title "🎙️ 登録済みロビーVC"
           description "登録済みのロビーVCはありません"
           color "#5865F2"
-          footer "影縫 | 夜凪"
-          timestamp now
+          footer "影縫 | 夜凪 • {now_jst_text()}"
         }
       }
     } else {
@@ -2548,8 +2541,7 @@ command_group vc-auto {
           title "🎙️ 登録済みロビーVC"
           description clip("登録済みロビーVC（{count(guild_store.vc_lobbies)}件）\n{join(lines, \"\\n\")}\n生成中の一時VC: {count(guild_store.vc_temp_channels)}件", 3500)
           color "#5865F2"
-          footer "影縫 | 夜凪"
-          timestamp now
+          footer "影縫 | 夜凪 • {now_jst_text()}"
         }
       }
     }
@@ -2646,8 +2638,7 @@ command_group ops {
         title "⚙️ 式神設定: 現在の文面"
         description clip(join(lines, "\n"), 3500)
         color "#5865F2"
-        footer "影縫 | 夜凪"
-        timestamp now
+        footer "影縫 | 夜凪 • {now_jst_text()}"
       }
     }
   }
@@ -2781,8 +2772,7 @@ command_group ops {
         title "⚙️ 式神設定: 最近の変更"
         description clip(join(lines, "\n"), 3500)
         color "#5865F2"
-        footer "影縫 | 夜凪"
-        timestamp now
+        footer "影縫 | 夜凪 • {now_jst_text()}"
       }
     }
   }
