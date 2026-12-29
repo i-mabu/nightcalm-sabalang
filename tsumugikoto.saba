@@ -1,5 +1,5 @@
 # 📌 紡言（read_aloud_b）の
-# 💡 言ノ葉（read_aloud_a）と同じ機能の読み上げBot 2台のうちの1台で、差分はbot名・表示名だけです
+# 💡 紡言（read_aloud_b）と同じ機能の読み上げBot 2台のうちの1台で、差分はbot名・表示名だけです
 # 💡 本番nightcalmの紡言です。トークンや実ギルドIDは書かず、接続先は環境変数で渡します
 bot "tsumugikoto" {
   intents guilds, guild_messages, message_content, guild_voice_states
@@ -17,9 +17,10 @@ bot "tsumugikoto" {
     timeout 30
     max_bytes 262144
   }
-  # 💡 読み上げ上限は現行版と同じ1000字で、超えたら文で分割します
+  # 💡 合成待ちが長くならないよう200字ごとに分割します
+  # 💡 （1000字一括だと合成が制限時間を超えることがあります）
   speech {
-    max_chars 1000
+    max_chars 200
     on_exceed split
   }
   # 💡 音声受信・録音の明示opt-in（/transcribeでだけ使います）
@@ -56,6 +57,11 @@ store guild {
   transcribe_requested: boolean default false
   transcribe_channel: string default ""
   transcribe_started_by: string default ""
+  # 💡 告知を出した実行チャンネル（失敗案内の送り先にも使います）
+  transcribe_notice_channel: string default ""
+  # 💡 停止後、録音終了イベントと結果投稿が終わるまでの印です
+  transcribe_pending: boolean default false
+  transcribe_pending_since: number default 0
   # 💡 全員退出で自動退出した録音は、結果を投稿せず破棄するための印です
   transcribe_discard: boolean default false
   # 💡 星燈の/staff-roles登録を共有する運営役職ロールID（役職名→ロールID）
@@ -148,6 +154,16 @@ fn effective_settings() {
   if member_store.ra_volume > -1 {
     volume = member_store.ra_volume
   }
+  # 💡 取り消し等で範囲外の値が戻っても読み上げを止めない
+  if speaker < 0 or speaker > 10000 {
+    speaker = 1
+  }
+  if speed < 0.5 or speed > 2.0 {
+    speed = 1.0
+  }
+  if volume < 0.0 or volume > 2.0 {
+    volume = 1.0
+  }
   return {enabled: enabled, speaker: speaker, speed: speed, volume: volume}
 }
 
@@ -168,7 +184,36 @@ fn guild_settings() {
   if guild_store.ra_volume > -1 {
     volume = guild_store.ra_volume
   }
+  if speaker < 0 or speaker > 10000 {
+    speaker = 1
+  }
+  if speed < 0.5 or speed > 2.0 {
+    speed = 1.0
+  }
+  if volume < 0.0 or volume > 2.0 {
+    volume = 1.0
+  }
   return {enabled: enabled, speaker: speaker, speed: speed, volume: volume}
+}
+
+# 💡 エンジンから一覧が取れる場合だけ実在確認します
+# 💡 （エンジン停止中は範囲内のIDを受け付けます）
+fn speaker_exists(speaker: number) {
+  try {
+    let speakers = tts_speakers()
+    if count(speakers) == 0 {
+      return true
+    }
+    for entry in speakers {
+      if entry.id == speaker {
+        return true
+      }
+    }
+    return false
+  } catch error {
+    log warn "話者の実在確認ができませんでした: {error.message}"
+    return true
+  }
 }
 
 fn speaker_label(speaker: number) {
@@ -381,16 +426,22 @@ on voice_state {
   if voice.connected == false {
     stop
   }
-  # 💡 録音中にVCへ入ってきた人へ、投稿先経由で録音中であることを知らせます
+  # 💡 録音中にVCへ入ってきた人へ、投稿先と実行チャンネルで知らせます
   if voice.recording and after.channel exists and after.channel.id == voice.channel.id {
     if before.channel == none or before.channel.id != voice.channel.id {
-      if guild_store.transcribe_channel != "" {
-        let notice_target = find_channel(guild, guild_store.transcribe_channel)
-        if notice_target exists {
-          try {
-            send notice_target "🎙️ {member.mention} さん、現在このVCでは録音と文字起こし中です。結果はこのチャンネルへ投稿されます。停止は /transcribe stop で行えます。"
-          } catch error {
-            log warn "録音中の告知を送信できませんでした: {error.message}"
+      let notice_ids = [guild_store.transcribe_channel]
+      if guild_store.transcribe_notice_channel != guild_store.transcribe_channel {
+        append(notice_ids, guild_store.transcribe_notice_channel)
+      }
+      for notice_id in notice_ids {
+        if notice_id != "" {
+          let notice_target = find_channel(guild, notice_id)
+          if notice_target exists {
+            try {
+              send notice_target "🎙️ {member.mention} さん、現在このVCでは録音と文字起こし中です。結果は <#{guild_store.transcribe_channel}> へ投稿されます。停止は /transcribe stop で行えます。"
+            } catch error {
+              log warn "録音中の告知を送信できませんでした: {error.message}"
+            }
           }
         }
       }
@@ -399,20 +450,40 @@ on voice_state {
   if before.channel == none {
     stop
   }
+  # 💡 ミュート切替など、BotのVCから実際に退出・移動した場合だけ
+  # 💡 自動退出を判定します（参加者一覧の遅れで誤退出しないため）
+  let left_bot_vc = false
   if before.channel.id == voice.channel.id {
+    if after.channel == none or after.channel.id != voice.channel.id {
+      left_bot_vc = true
+    }
+  }
+  if left_bot_vc {
     let humans = 0
     for vc_member in voice.channel.members {
-      if vc_member.bot == false {
+      if vc_member.bot == false and vc_member.id != member.id {
         humans += 1
       }
     }
+    # 💡 人数と一覧が食い違う場合は、人が残っている側に倒します
+    if voice.channel.member_count > count(voice.channel.members) {
+      humans += 1
+    }
     if humans == 0 {
-      if voice.recording or guild_store.transcribe_requested {
-        guild_store.transcribe_discard = true
+      try {
+        let was_recording = voice.recording or guild_store.transcribe_requested or guild_store.transcribe_pending
+        leave_voice
+        guild_store.transcribe_requested = false
+        guild_store.transcribe_started_by = ""
+        guild_store.transcribe_pending = false
+        guild_store.transcribe_pending_since = 0
+        # 💡 遅れて録音終了イベントが来ても投稿しないよう印を残します
+        # 💡 （次の開始時に戻します）
+        guild_store.transcribe_discard = was_recording
+        log "VCに人間がいなくなったため自動で退出しました"
+      } catch error {
+        log warn "VCからの自動退出に失敗しました: {error.message}"
       }
-      guild_store.transcribe_requested = false
-      leave_voice
-      log "VCに人間がいなくなったため自動で退出しました"
     }
   }
 }
@@ -445,12 +516,22 @@ command join {
         stop
       }
     }
-    join_voice channel
-    reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+    try {
+      join_voice channel
+      reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+    } catch error {
+      log warn "VCへの接続に失敗しました: {error.message}"
+      reply ephemeral "ボイスチャンネルに接続できませんでした。（{truncate_text(error.message, 500)}）"
+    }
   } else {
     if author.voice_channel exists {
-      join_voice author.voice_channel
-      reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+      try {
+        join_voice author.voice_channel
+        reply ephemeral "{voice.channel.name} への接続を開始しました。接続が完了するまで少しお待ちください。"
+      } catch error {
+        log warn "VCへの接続に失敗しました: {error.message}"
+        reply ephemeral "ボイスチャンネルに接続できませんでした。（{truncate_text(error.message, 500)}）"
+      }
     } else {
       reply ephemeral "ボイスチャンネルに接続できませんでした。先にVCへ入るか、接続先のボイスチャンネルを指定してください。"
     }
@@ -471,10 +552,15 @@ command leave {
       reply ephemeral "ボイスチャンネルから退出できませんでした。Botと同じボイスチャンネルに参加している人か、近侍・月主だけが実行できます。"
       stop
     }
-    guild_store.transcribe_requested = false
-    guild_store.transcribe_started_by = ""
-    leave_voice
-    reply ephemeral "ボイスチャンネルから退出しました。"
+    try {
+      leave_voice
+      guild_store.transcribe_requested = false
+      guild_store.transcribe_started_by = ""
+      reply ephemeral "ボイスチャンネルから退出しました。"
+    } catch error {
+      log warn "VCからの退出に失敗しました: {error.message}"
+      reply ephemeral "ボイスチャンネルから退出できませんでした。（{truncate_text(error.message, 500)}）"
+    }
   } else {
     reply ephemeral "ボイスチャンネルには接続していませんでした。変更はありません。"
   }
@@ -486,7 +572,7 @@ command say {
   guild_only
 
   option text: string {
-    description "読み上げる文章（1000字まで）"
+    description "読み上げる文章（1000字まで、200字ごとに分割して読み上げます）"
     required
     max_length 1000
   }
@@ -512,7 +598,7 @@ command say {
     speak spoken_text(text) speaker settings.speaker rate settings.speed volume settings.volume
   } catch error {
     log warn "読み上げを受け付けできませんでした: {error.message}"
-    reply ephemeral "読み上げを受け付けできませんでした。エンジンの状態を確認して、時間をおいて再度お試しください。"
+    reply ephemeral "読み上げを受け付けできませんでした。（{truncate_text(error.message, 500)}）"
     stop
   }
   reply ephemeral "読み上げキューに追加しました。"
@@ -548,7 +634,7 @@ command_group config {
       option speaker: integer {
         description "話者ID（/speakers で確認できます）"
         min 0
-        max 100000
+        max 10000
         autocomplete speaker_choices
       }
 
@@ -564,6 +650,10 @@ command_group config {
         max 2.0
       }
 
+      if speaker exists and not speaker_exists(speaker) {
+        reply ephemeral "読み上げ設定を変更できませんでした。話者ID {speaker} はエンジンにありません。/speakers で確認してください。"
+        stop
+      }
       let changed = 0
       if enabled exists {
         if enabled {
@@ -661,7 +751,7 @@ command_group config {
       option speaker: integer {
         description "話者ID（/speakers で確認できます）"
         min 0
-        max 100000
+        max 10000
         autocomplete speaker_choices
       }
 
@@ -688,6 +778,10 @@ command_group config {
       }
       if channel exists and not is_admin_staff() {
         reply ephemeral "読み上げ対象チャンネルの変更は近侍・月主（またはサーバー管理権限保持者）だけができます。"
+        stop
+      }
+      if speaker exists and not speaker_exists(speaker) {
+        reply ephemeral "読み上げ設定を変更できませんでした。話者ID {speaker} はエンジンにありません。/speakers で確認してください。"
         stop
       }
       let changed = 0
@@ -771,7 +865,6 @@ command_group config {
       let before_speed_reset = guild_store.ra_speed
       let before_volume_reset = guild_store.ra_volume
       let before_channel_reset = guild_store.ra_channel
-      let before_dict_reset = ops_dict_text(guild_store.ra_dictionary)
       reset guild_store.ra_enabled
       reset guild_store.ra_speaker
       reset guild_store.ra_speed
@@ -915,12 +1008,21 @@ command_group dictionary {
       reply ephemeral "辞書に登録できませんでした。単語と読みは空欄にできません。"
       stop
     }
+    # 💡 取り消し履歴の「単語=読み」形式を壊す入力は受け付けません
+    if index_of(word, "=") >= 0 or index_of(word, "\n") >= 0 or index_of(reading, "\n") >= 0 {
+      reply ephemeral "辞書に登録できませんでした。単語に「=」や改行、読みに改行は入れられません。"
+      stop
+    }
     if target == "guild" {
       if staff_rank() < 2 {
         reply ephemeral "夜司以上の運営役職（またはサーバー管理権限保持者）だけが変更できます。サーバー用辞書は変更できませんでした。"
         stop
       }
       if ops_mention_denied(word) or ops_mention_denied(reading) {
+        stop
+      }
+      if not dict_has(guild_store.ra_dictionary, word) and count(guild_store.ra_dictionary) >= 500 {
+        reply ephemeral "辞書に登録できませんでした。サーバー用辞書は500件までです。不要な登録を削除してください。"
         stop
       }
       let before_dict = ops_dict_text(guild_store.ra_dictionary)
@@ -930,6 +1032,10 @@ command_group dictionary {
       ops_record("tsumugikoto:ra_dictionary", "読み上げ辞書", before_dict, ops_dict_text(guild_dictionary))
       reply ephemeral "サーバー用辞書に登録しました：「{word}」→「{reading}」"
     } else {
+      if not dict_has(member_store.ra_dictionary, word) and count(member_store.ra_dictionary) >= 500 {
+        reply ephemeral "辞書に登録できませんでした。自分用辞書は500件までです。不要な登録を削除してください。"
+        stop
+      }
       let member_dictionary = member_store.ra_dictionary
       member_dictionary[word] = reading
       member_store.ra_dictionary = member_dictionary
@@ -1005,46 +1111,64 @@ command_group dictionary {
         stop
       }
       let guild_lines = dictionary_lines(guild_store.ra_dictionary, page)
-      if count(guild_lines) == 0 {
-        reply ephemeral {
-          embed {
-            title "サーバー用辞書の登録一覧"
-            description "サーバー用辞書に登録されている単語はありません。"
-            color "#FEE75C"
-            footer "紡言 | 夜凪 • {now_jst_text()}"
-          }
-        }
-      } else {
+      if count(guild_lines) == 0 and count(guild_store.ra_dictionary) > 0 {
         reply ephemeral {
           embed {
             title "サーバー用辞書の登録一覧（{count(guild_store.ra_dictionary)}件）"
-            description truncate_text(join(guild_lines, "\n") + dictionary_omitted(count(guild_store.ra_dictionary), page), 4096)
-            color "#5865F2"
-            footer "紡言 | 夜凪 • {now_jst_text()}"
-          }
-        }
-      }
-    } else {
-      let member_lines = dictionary_lines(member_store.ra_dictionary, page)
-      if count(member_lines) == 0 {
-        reply ephemeral {
-          embed {
-            title "自分用辞書の登録一覧"
-            description "自分用辞書に登録されている単語はありません。"
+            description "そのページはありません。全{dictionary_page_count(count(guild_store.ra_dictionary))}ページです。page オプションで指定してください。"
             color "#FEE75C"
             footer "紡言 | 夜凪 • {now_jst_text()}"
           }
         }
-      } else {
+      } else { if count(guild_lines) == 0 {
+          reply ephemeral {
+            embed {
+              title "サーバー用辞書の登録一覧"
+              description "サーバー用辞書に登録されている単語はありません。"
+              color "#FEE75C"
+              footer "紡言 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        } else {
+          reply ephemeral {
+            embed {
+              title "サーバー用辞書の登録一覧（{count(guild_store.ra_dictionary)}件）"
+              description truncate_text(join(guild_lines, "\n") + dictionary_omitted(count(guild_store.ra_dictionary), page), 4096)
+              color "#5865F2"
+              footer "紡言 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        } }
+    } else {
+      let member_lines = dictionary_lines(member_store.ra_dictionary, page)
+      if count(member_lines) == 0 and count(member_store.ra_dictionary) > 0 {
         reply ephemeral {
           embed {
             title "自分用辞書の登録一覧（{count(member_store.ra_dictionary)}件）"
-            description truncate_text(join(member_lines, "\n") + dictionary_omitted(count(member_store.ra_dictionary), page), 4096)
-            color "#5865F2"
+            description "そのページはありません。全{dictionary_page_count(count(member_store.ra_dictionary))}ページです。page オプションで指定してください。"
+            color "#FEE75C"
             footer "紡言 | 夜凪 • {now_jst_text()}"
           }
         }
-      }
+      } else { if count(member_lines) == 0 {
+          reply ephemeral {
+            embed {
+              title "自分用辞書の登録一覧"
+              description "自分用辞書に登録されている単語はありません。"
+              color "#FEE75C"
+              footer "紡言 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        } else {
+          reply ephemeral {
+            embed {
+              title "自分用辞書の登録一覧（{count(member_store.ra_dictionary)}件）"
+              description truncate_text(join(member_lines, "\n") + dictionary_omitted(count(member_store.ra_dictionary), page), 4096)
+              color "#5865F2"
+              footer "紡言 | 夜凪 • {now_jst_text()}"
+            }
+          }
+        } }
     }
   }
 }
@@ -1087,7 +1211,7 @@ command speakers {
     reply ephemeral {
       embed {
         title "利用できる話者の一覧です（ID：キャラクター（スタイル））。"
-        description "0：四国めたん（あまあま）\n1：ずんだもん（あまあま）\n2：四国めたん（ノーマル）\n3：ずんだもん（ノーマル）\n8：春日部つむぎ（ノーマル）\n※エンジン未設定・取得失敗のため固定リストによる近似です。SABA_TTS_URLを設定すると実取得します。"
+        description "0：四国めたん（あまあま）\n1：ずんだもん（あまあま）\n2：四国めたん（ノーマル）\n3：ずんだもん（ノーマル）\n8：春日部つむぎ（ノーマル）\n※話者一覧を取得できなかったため、代表的な話者だけを表示しています。"
         color "#FEE75C"
         footer "紡言 | 夜凪 • {now_jst_text()}"
       }
@@ -1118,6 +1242,10 @@ command_group transcribe {
       reply ephemeral "文字起こしはすでに開始されています。停止は /transcribe stop で行ってください。"
       stop
     }
+    if guild_store.transcribe_pending {
+      reply ephemeral "文字起こしを開始できませんでした。前回の結果を処理中です。投稿が終わってから再度お試しください。"
+      stop
+    }
     if guild_blacklisted() or member_store.blacklisted {
       reply ephemeral "文字起こしを開始できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
       stop
@@ -1126,27 +1254,57 @@ command_group transcribe {
       reply ephemeral "文字起こしを開始できませんでした。Botと同じボイスチャンネルに参加してから実行してください。"
       stop
     }
+    let destination_id = interaction.channel.id
+    if channel exists {
+      destination_id = channel.id
+    }
+    let target = find_channel(guild, destination_id)
+    if target == none {
+      reply ephemeral "文字起こしを開始できませんでした。投稿先チャンネルが見つかりません。別のチャンネルを指定してください。"
+      stop
+    }
     guild_store.transcribe_requested = true
     guild_store.transcribe_started_by = author.id
     guild_store.transcribe_discard = false
-    if channel exists {
-      guild_store.transcribe_channel = channel.id
-    } else {
-      # 💡 オプション名channelが文脈変数を上書きするため、実行チャンネルはinteractionから取ります
-      guild_store.transcribe_channel = interaction.channel.id
-    }
+    guild_store.transcribe_pending = false
+    guild_store.transcribe_pending_since = 0
+    guild_store.transcribe_channel = destination_id
+    guild_store.transcribe_notice_channel = interaction.channel.id
+    let announced = false
     try {
-      # 💡 通常参加はself_deafのため、受信できるlisten参加へ入り直してから録音します。
-      # 💡 告知先はオプション名channelの上書きを避けるためinteractionから明示します
+      # 💡 投稿先と実行チャンネルが違う場合は両方へ告知します
+      # 💡 （VC参加者が投稿先を見られない場合にも知らせるため）
+      if destination_id != interaction.channel.id {
+        send interaction.channel "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先 <#{destination_id}> へ送信されます。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
+        announced = true
+      }
+      # 💡 通常参加はself_deafのため、受信できるlisten参加へ切り替えます
       join_voice voice.channel listen
-      let notice = interaction.channel
-      start_recording consent_notice "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先 <#{guild_store.transcribe_channel}> へ送信されます。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。" notice_channel notice max_seconds 600 language "ja" keep_recording
-      reply ephemeral "文字起こしを開始しました。投稿先は <#{guild_store.transcribe_channel}> です。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
+      # 💡 告知は投稿先へ送ります。送信できない場合は録音前に失敗します
+      start_recording consent_notice "🎙️ 録音と文字起こしを開始します。発言は文字起こしに使われ、投稿先 <#{destination_id}> へ送信されます。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。" notice_channel target max_seconds 600 language "ja" keep_recording
+      reply ephemeral "文字起こしを開始しました。投稿先は <#{destination_id}> です。停止は /transcribe stop で行ってください（最長600秒で自動停止します）。"
     } catch error {
       guild_store.transcribe_requested = false
       guild_store.transcribe_started_by = ""
+      guild_store.transcribe_pending = false
+      guild_store.transcribe_pending_since = 0
+      # 💡 開始に失敗したら受信参加のままにせず通常参加へ戻します
+      if voice.connected and voice.listening {
+        try {
+          join_voice voice.channel
+        } catch restore_error {
+          log warn "通常参加へ戻せませんでした: {restore_error.message}"
+        }
+      }
+      if announced {
+        try {
+          send interaction.channel "🎙️ 録音と文字起こしは開始できませんでした。"
+        } catch notice_error {
+          log warn "開始失敗の告知を送信できませんでした: {notice_error.message}"
+        }
+      }
       log error "文字起こしの開始に失敗しました: {error.message}"
-      reply ephemeral "文字起こしを開始できませんでした。（{error.message}）"
+      reply ephemeral "文字起こしを開始できませんでした。（{truncate_text(error.message, 500)}）"
     }
   }
 
@@ -1154,21 +1312,47 @@ command_group transcribe {
     description "文字起こしを停止します"
     bot_permission connect
     guild_only
-    if guild_store.transcribe_requested or voice.recording {
+    if guild_store.transcribe_requested or voice.recording or guild_store.transcribe_pending {
       if author.id != guild_store.transcribe_started_by and not author_in_bot_vc() and staff_rank() < 1 {
         reply ephemeral "文字起こしを停止できませんでした。開始した人、Botと同じボイスチャンネルに参加している人、または運営役職だけが停止できます。"
         stop
       }
-      guild_store.transcribe_requested = false
+      if guild_store.transcribe_pending and voice.recording == false {
+        # 💡 結果処理が長く止まった場合だけ、状態を戻して復旧できます
+        if timestamp() - guild_store.transcribe_pending_since >= 900 {
+          guild_store.transcribe_requested = false
+          guild_store.transcribe_started_by = ""
+          guild_store.transcribe_pending = false
+          guild_store.transcribe_pending_since = 0
+          reply ephemeral "文字起こしの処理が長く止まっていたため、状態を戻しました。結果が投稿されていない場合は、もう一度開始してください。"
+        } else {
+          reply ephemeral "文字起こしはすでに停止しています。結果を処理中です。投稿先を確認してください。"
+        }
+        stop
+      }
+      if voice.recording == false {
+        # 💡 サイドカー再起動等で録音が消えた場合の復旧です
+        guild_store.transcribe_requested = false
+        guild_store.transcribe_started_by = ""
+        guild_store.transcribe_pending = false
+        guild_store.transcribe_pending_since = 0
+        reply ephemeral "録音中ではなかったため、文字起こしの状態を戻しました。変更はありません。"
+        stop
+      }
+      guild_store.transcribe_pending = true
+      guild_store.transcribe_pending_since = timestamp()
       try {
         stop_recording keep_recording
         reply ephemeral "文字起こしを停止しました。録音を文字起こしして投稿先へ送信します。"
       } catch error {
-        if voice.recording {
-          guild_store.transcribe_requested = true
+        guild_store.transcribe_pending = false
+        guild_store.transcribe_pending_since = 0
+        if voice.recording == false {
+          guild_store.transcribe_requested = false
+          guild_store.transcribe_started_by = ""
         }
         log error "文字起こしの停止に失敗しました: {error.message}"
-        reply ephemeral "文字起こしを停止できませんでした。もう一度 /transcribe stop を試してください。（{error.message}）"
+        reply ephemeral "文字起こしを停止できませんでした。もう一度 /transcribe stop を試してください。（{truncate_text(error.message, 500)}）"
       }
     } else {
       reply ephemeral "文字起こしは開始されていませんでした。変更はありません。"
@@ -1177,7 +1361,7 @@ command_group transcribe {
 
   command status {
     description "文字起こしの状態を表示します"
-    if guild_store.transcribe_requested or voice.recording {
+    if guild_store.transcribe_requested or voice.recording or guild_store.transcribe_pending {
       if author.id != guild_store.transcribe_started_by and not author_in_bot_vc() and staff_rank() < 1 {
         reply ephemeral "文字起こしの状態は、開始した人、Botと同じボイスチャンネルに参加している人、または運営役職だけが確認できます。"
         stop
@@ -1193,11 +1377,13 @@ command_group transcribe {
     }
     let receiving = "停止しています"
     if voice.recording {
-      receiving = "録音中です"
-    }
+      receiving = "録音中です（最長600秒で自動停止します）"
+    } else { if guild_store.transcribe_pending {
+        receiving = "停止済みで、結果を処理中です"
+      } }
     reply ephemeral {
       embed {
-        title "文字起こし：whisper実接続（SABA_STT_URL設定時）"
+        title "🎙️ 文字起こし"
         description "開始要求：{requested}\n投稿先：{destination}\n受信状態：{receiving}"
         color "#5865F2"
         footer "紡言 | 夜凪 • {now_jst_text()}"
@@ -1207,24 +1393,45 @@ command_group transcribe {
 }
 
 on recording_end {
+  bot_permission connect
+  # 💡 投稿先・告知先は冒頭で固定します（処理中に次の録音が始まっても
+  # 💡 結果の投稿先がずれないようにするためです）
+  let result_channel_id = guild_store.transcribe_channel
+  let notice_channel_id = guild_store.transcribe_notice_channel
+  let discard_recording = guild_store.transcribe_discard
   guild_store.transcribe_requested = false
   guild_store.transcribe_started_by = ""
+  guild_store.transcribe_discard = false
+  # 💡 結果の投稿が終わるまでpendingを保持し、次の録音開始を止めます
+  # 💡 （自動停止ではstopコマンドを通らないため、ここで立てます）
+  if guild_store.transcribe_pending == false {
+    guild_store.transcribe_pending = true
+    guild_store.transcribe_pending_since = timestamp()
+  }
+  let pending_since = guild_store.transcribe_pending_since
   # 💡 全員退出で自動退出した録音は、文字起こしも投稿もせず破棄します
-  if guild_store.transcribe_discard {
-    guild_store.transcribe_discard = false
+  if discard_recording {
     log "全員退出のため、文字起こし結果を投稿せず録音を破棄しました"
     delete_kept_recording(recording.path, recording.filename)
+    restore_normal_voice()
+    clear_transcribe_pending(pending_since)
     stop
   }
-  if guild_store.transcribe_channel == "" {
+  if result_channel_id == "" {
     log warn "文字起こしの投稿先が未設定のため、結果を送れませんでした"
+    send_transcribe_failure("投稿先が未設定だったため、文字起こし結果を投稿できませんでした。録音は削除しました。", result_channel_id, notice_channel_id)
     delete_kept_recording(recording.path, recording.filename)
+    restore_normal_voice()
+    clear_transcribe_pending(pending_since)
     stop
   }
-  let target = find_channel(guild, guild_store.transcribe_channel)
+  let target = find_channel(guild, result_channel_id)
   if target == none {
     log warn "文字起こしの投稿先チャンネルが見つからないため、結果を送れませんでした"
+    send_transcribe_failure("投稿先チャンネルが見つからなかったため、文字起こし結果を投稿できませんでした。録音は削除しました。", result_channel_id, notice_channel_id)
     delete_kept_recording(recording.path, recording.filename)
+    restore_normal_voice()
+    clear_transcribe_pending(pending_since)
     stop
   }
   try {
@@ -1239,35 +1446,116 @@ on recording_end {
         }
       }
     } else {
-      # 💡 埋め込み説明の上限4096字で切り詰めて送ります
-      send target {
-        embed {
-          title "🎙️ 文字起こし"
-          description truncate_text(transcript.text, 4096)
-          color "#5865F2"
-          footer "紡言 | 夜凪 • {now_jst_text()}"
+      # 💡 長い結果は切り捨てず、埋め込み上限以内へ分割して送ります
+      let page_count = 1
+      while page_count * 3900 < transcript.text.length {
+        page_count += 1
+      }
+      let page_number = 1
+      let offset = 0
+      while offset < transcript.text.length {
+        let title_text = "🎙️ 文字起こし"
+        if page_count > 1 {
+          title_text = "🎙️ 文字起こし（{page_number}/{page_count}）"
         }
+        send target {
+          embed {
+            title title_text
+            description substring(transcript.text, offset, offset + 3900)
+            color "#5865F2"
+            footer "紡言 | 夜凪 • {now_jst_text()}"
+          }
+        }
+        offset += 3900
+        page_number += 1
       }
     }
   } catch error {
     log error "文字起こしに失敗しました: {error.message}"
-    # 💡 失敗案内の送信自体が失敗しても、録音ファイルの削除まで進めます
-    try {
-      send target {
-        embed {
-          title "🎙️ 文字起こしに失敗しました"
-          description "SABA_STT_URL（またはSABA_STT_COMMAND）の設定とエンジンの起動を確認してください。（{truncate_text(error.message, 1000)}）"
-          color "#ED4245"
-          footer "紡言 | 夜凪 • {now_jst_text()}"
-        }
-      }
-    } catch send_error {
-      log warn "文字起こし失敗の案内を送信できませんでした: {send_error.message}"
-    }
+    send_transcribe_failure("文字起こしエンジンへ接続できませんでした。時間をおいて再度お試しください。（{truncate_text(error.message, 1000)}）", result_channel_id, notice_channel_id)
   }
   # 💡 成功・失敗のどちらでも、保持した録音は残さず削除します（再試行の経路は
   # 💡 無く、同意は文字起こし目的のためです）
   delete_kept_recording(recording.path, recording.filename)
+  restore_normal_voice()
+  clear_transcribe_pending(pending_since)
+}
+
+# 💡 自分の処理分のpendingだけを解除します（復旧操作で状態を戻して
+# 💡 次の録音が始まっていた場合は、そちらの状態に触れません）
+fn clear_transcribe_pending(pending_since: number) {
+  if guild_store.transcribe_pending and guild_store.transcribe_pending_since == pending_since {
+    guild_store.transcribe_pending = false
+    guild_store.transcribe_pending_since = 0
+  }
+}
+
+# 💡 失敗案内は投稿先へ、送れなければ実行チャンネルへ送ります
+# 💡 （結果そのものは投稿先以外へ出しません）
+fn send_transcribe_failure(detail: string, result_channel_id: string, notice_channel_id: string) {
+  let sent = false
+  if result_channel_id != "" {
+    let target = find_channel(guild, result_channel_id)
+    if target exists {
+      try {
+        send target {
+          embed {
+            title "🎙️ 文字起こしに失敗しました"
+            description detail
+            color "#ED4245"
+            footer "紡言 | 夜凪 • {now_jst_text()}"
+          }
+        }
+        sent = true
+      } catch error {
+        log warn "文字起こし失敗の案内を投稿先へ送信できませんでした: {error.message}"
+      }
+    }
+  }
+  if sent == false and notice_channel_id != "" and notice_channel_id != result_channel_id {
+    let notice_target = find_channel(guild, notice_channel_id)
+    if notice_target exists {
+      try {
+        send notice_target {
+          embed {
+            title "🎙️ 文字起こしに失敗しました"
+            description detail
+            color "#ED4245"
+            footer "紡言 | 夜凪 • {now_jst_text()}"
+          }
+        }
+      } catch error {
+        log warn "文字起こし失敗の案内を送信できませんでした: {error.message}"
+      }
+    }
+  }
+}
+
+# 💡 録音後は受信参加のままにしません
+fn restore_normal_voice() {
+  bot_permission connect
+  guild_only
+  # 💡 次の録音がすでに始まっている場合は受信参加を維持します
+  if guild_store.transcribe_requested or voice.recording {
+    return
+  }
+  if voice.connected and voice.listening {
+    let humans = 0
+    for vc_member in voice.channel.members {
+      if vc_member.bot == false {
+        humans += 1
+      }
+    }
+    try {
+      if humans > 0 {
+        join_voice voice.channel
+      } else {
+        leave_voice
+      }
+    } catch error {
+      log warn "通常参加へ戻せませんでした: {error.message}"
+    }
+  }
 }
 
 # 💡 削除失敗で文字起こしの結果送信を巻き戻さないよう、失敗はログだけにします
