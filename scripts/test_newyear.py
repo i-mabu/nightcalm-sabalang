@@ -9,7 +9,10 @@
   23時59分50秒であと10秒、0時0分で開設直後の挨拶の最終形になる
 - 対象外サーバー・期間外では何も投稿されない
 - 年越し期間（1月1日〜3日）と事前確認サーバーでは、おみくじが
-  AA付き限定表示になる
+  AA付き限定表示になる。元日だけ「大吉」の代わりに「初日の出」が
+  出ることがあり、願い事などの欄付きで表示される
+- 最終形への🎍リアクションは元日0時30分台に集計され、
+  「一緒に年を越した人たち」として追記される（Botは除く・重複なし）
 
 使い方:
     python scripts/test_newyear.py
@@ -24,7 +27,8 @@ from datetime import datetime, timedelta, timezone
 # 💡 bearer_envは実環境変数を見るため、検査用のダミーを入れておく
 os.environ.setdefault("YANAGI_INTEGRATION_SECRET", "test-secret")
 
-from sabalang.fake import FakeChannel, FakeDiscord, FakeGuild
+from sabalang.fake import (FakeChannel, FakeDiscord, FakeGuild,
+                           FakeMember)
 from sabalang.loader import load_program
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -43,7 +47,21 @@ def embed_texts(result) -> list[str]:
         for embed in getattr(action, "embeds", []) or []:
             texts.append(embed.get("title", ""))
             texts.append(embed.get("description", ""))
+            for field in embed.get("fields", []) or []:
+                texts.append(field.get("name", ""))
+                texts.append(field.get("value", ""))
     return texts
+
+
+def add_footprint_reactions(channel) -> None:
+    """💡 最終形メッセージへ🎍リアクション（人2人＋Bot1体）を付ける。"""
+    message = channel.messages[0]
+    message.reaction_users["🎍"] = [
+        FakeMember(id="100000000000000011", display_name="あかり"),
+        FakeMember(id="100000000000000012", display_name="そら"),
+        FakeMember(id="100000000000000013", display_name="星燈",
+                   bot=True),
+    ]
 
 
 def build(environ: dict[str, str], guild_id: str):
@@ -82,7 +100,8 @@ def check_preview() -> None:
         assert any("あと4分" in text for text in texts), texts
         assert any("開いたばかりの夜凪" in text for text in texts), texts
         assert any("年越し限定おみくじ" in text for text in texts), texts
-        assert any("🌸" in text for text in texts), texts
+        assert any("初日の出おみくじ" in text for text in texts), texts
+        assert any("願い事" in text for text in texts), texts
 
         expected = [
             ("月明かりが見えてきました", "あと3分"),
@@ -96,6 +115,8 @@ def check_preview() -> None:
             assert any(title in text for text in texts), texts
             assert any(remaining in text for text in texts), texts
 
+        # 👣 最終形への🎍リアクションを先に付けておく（編集後も残る）
+        add_footprint_reactions(channel)
         # 💡 50秒後のリマインダーであと10秒、さらに10秒で最終形
         result = fake.advance_time(50)
         texts = embed_texts(result)
@@ -110,7 +131,19 @@ def check_preview() -> None:
                    for text in texts), texts
         assert any("今年も夜凪を" in text for text in texts), texts
 
-        # 💡 最終形のあとは再投稿・再編集されない（重複防止）
+        # 👣 最終形の翌分に足跡集計（Botは除き、人だけ記録される）
+        # 💡 advance_timeで毎分scheduleも回るため、集計済みの
+        # 💡 メッセージ自体を読み戻して確かめる
+        final_embed = channel.messages[0].embeds[0]
+        field_texts = [f.get("name", "") + f.get("value", "")
+                       for f in final_embed.get("fields", [])]
+        assert any("一緒に年を越した人たち" in text
+                   for text in field_texts), field_texts
+        assert any("あかり" in text and "そら" in text
+                   for text in field_texts), field_texts
+        assert not any("星燈" in text for text in field_texts), field_texts
+
+        # 💡 集計のあとは再投稿・再編集されない（重複防止）
         result = fake.dispatch_schedule("newyear_countdown", guild=guild)
         assert not embed_texts(result), embed_texts(result)
 
@@ -118,8 +151,12 @@ def check_preview() -> None:
         result = fake.run_command(
             "omikuji", {}, channel=omikuji, guild=guild)
         texts = embed_texts(result)
-        assert any("年越し限定おみくじ" in text for text in texts), texts
-        assert any("🌸" in text for text in texts), texts
+        assert any("年越し限定おみくじ" in text
+                   or "初日の出おみくじ" in text for text in texts), texts
+        assert any("🌸" in text or "初日の出" in text
+                   for text in texts), texts
+        # 🌅 元日扱いの事前確認では「大吉」は出ない
+        assert not any("**大吉**" in text for text in texts), texts
         print("newyear preview ok")
     finally:
         fake.close()
@@ -179,6 +216,19 @@ def check_production() -> None:
 
         # 💡 0時台に再実行されても最終形は重複投稿されない
         fake.set_clock(datetime(2027, 1, 1, 0, 1, tzinfo=JST))
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        assert not embed_texts(result), embed_texts(result)
+
+        # 👣 0時30分に足跡集計、再実行では重複集計されない
+        add_footprint_reactions(channel)
+        fake.set_clock(datetime(2027, 1, 1, 0, 30, tzinfo=JST))
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        texts = embed_texts(result)
+        assert any("一緒に年を越した人たち" in text
+                   for text in texts), texts
+        assert any("あかり" in text and "そら" in text
+                   for text in texts), texts
+        fake.set_clock(datetime(2027, 1, 1, 0, 31, tzinfo=JST))
         result = fake.dispatch_schedule("newyear_countdown", guild=guild)
         assert not embed_texts(result), embed_texts(result)
 

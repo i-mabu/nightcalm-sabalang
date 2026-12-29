@@ -89,6 +89,8 @@ store guild {
   newyear_preview_message_id: string default ""
   # 🎍 開設直後演出の事前確認用（0=未投稿 1=あと4分 2=あと3分 3=あと2分 4=あと1分 5=最終形済み）
   newyear_preview_opening_stage: number default 0
+  # 👣 年越しの足跡を記録した年（重複集計防止）
+  newyear_footprints_year: number default 0
 }
 
 # 💡 Bot全体: heartbeatの記録だけです。許可・ブラックリストはenv overrideで
@@ -1075,6 +1077,11 @@ fn newyear_aa() {
   return join(["        _..._", "      .:::::::.        *  .  *", "     :::::::::::    .     *", "     :::::::::::       *", "      `:::::::'   *       .", "        `'``'`", "   *        .        *        .", "        /\\", "       /  \\      🌸", "      / /\\ \\   🌸    🌸", "     / /  \\ \\     🌸", "    /_/    \\_\\  🌸", "       |  |", "       |  |", "    ___|  |___"], "\n")
 }
 
+# 🌅 初日の出AA（元日限定おみくじ用）
+fn newyear_sunrise_aa() {
+  return join(["           |", "       \\   |   /", "         .-\"\"\"-.", "    --- /       \\ ---", "   ~~~~|         |~~~~", "   ~  ~ \\_______/  ~  ~", "      ~    ~    ~"], "\n")
+}
+
 # 🎍 年越し演出で少しずつ現れる月と夜桜AA（途中経過）
 fn newyear_moon_aa() {
   return join(["        _..._", "      .:::::::.        *  .  *", "     :::::::::::    .     *", "     :::::::::::       *", "      `:::::::'   *       .", "        `'``'`"], "\n")
@@ -1140,6 +1147,15 @@ fn newyear_omikuji_active() {
   return current.month == 1 and current.day <= 3
 }
 
+# 🌅 元日か（事前確認サーバーでは初日の出おみくじを確認できるよう元日扱い）
+fn omikuji_is_newyear_day() {
+  if env_list("NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS") contains guild.id {
+    return true
+  }
+  let current = now("Asia/Tokyo")
+  return current.month == 1 and current.day == 1
+}
+
 # 🎍 おみくじ表示（年越し期間だけAA付き限定表示にします）
 fn omikuji_title() {
   if newyear_omikuji_active() {
@@ -1148,15 +1164,60 @@ fn omikuji_title() {
   return "🎴 今日のおみくじ"
 }
 
+fn omikuji_title_for(fortune: string) {
+  if fortune == "🌅 初日の出" {
+    return "🌅 初日の出おみくじ（元日限定）"
+  }
+  return omikuji_title()
+}
+
+fn omikuji_color(fortune: string) {
+  if fortune == "🌅 初日の出" {
+    return "#E67E22"
+  }
+  return "#5865F2"
+}
+
 fn omikuji_description(fortune: string, drawn: boolean) {
   let suffix = ""
   if drawn {
     suffix = "（本日分は引き済みです）"
   }
+  if fortune == "🌅 初日の出" {
+    return "```\n{newyear_sunrise_aa()}\n```\n🎍 年越し限定おみくじ\n元日だけ、「大吉」の代わりに「初日の出」が出ることがあります。{suffix}"
+  }
   if newyear_omikuji_active() {
     return "今日のおみくじは **{fortune}** です。{suffix}\n```\n{newyear_aa()}\n```\n月明かりと夜桜が、よい一年を運びますように。"
   }
   return "今日のおみくじは **{fortune}** です。{suffix}"
+}
+
+# 🌅 おみくじ結果の返信（初日の出だけ願い事などの欄付き）
+fn omikuji_reply(fortune: string, drawn: boolean) {
+  if fortune == "🌅 初日の出" {
+    reply ephemeral {
+      embed {
+        title omikuji_title_for(fortune)
+        description omikuji_description(fortune, drawn)
+        color omikuji_color(fortune)
+        field "運勢" "🌅 初日の出" inline
+        field "願い事" "夜明けとともに、叶う兆し" inline
+        field "待ち人" "朝の光と一緒にやってくる" inline
+        field "失せ物" "明るい場所で見つかる" inline
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+    }
+    return true
+  }
+  reply ephemeral {
+    embed {
+      title omikuji_title_for(fortune)
+      description omikuji_description(fortune, drawn)
+      color omikuji_color(fortune)
+      footer "星燈 | 夜凪 • {now_jst_text()}"
+    }
+  }
+  return true
 }
 
 # 💡 許可チャンネルはenv NIGHTCALM_OMIKUJI_CHANNEL_IDS（カンマ区切り）で
@@ -1187,27 +1248,17 @@ command omikuji {
     stop
   }
   if member_store.omikuji_date == today() {
-    reply ephemeral {
-      embed {
-        title omikuji_title()
-        description omikuji_description(member_store.omikuji_result, true)
-        color "#5865F2"
-        footer "星燈 | 夜凪 • {now_jst_text()}"
-      }
-    }
+    omikuji_reply(member_store.omikuji_result, true)
     stop
   }
+  # 🌅 元日だけ「大吉」の代わりに「初日の出」が出ます
   let fortune = choice(["大吉", "中吉", "小吉", "吉", "末吉", "凶"])
+  if omikuji_is_newyear_day() {
+    fortune = choice(["🌅 初日の出", "中吉", "小吉", "吉", "末吉", "凶"])
+  }
   member_store.omikuji_date = today()
   member_store.omikuji_result = fortune
-  reply ephemeral {
-    embed {
-      title omikuji_title()
-      description omikuji_description(fortune, false)
-      color "#5865F2"
-      footer "星燈 | 夜凪 • {now_jst_text()}"
-    }
-  }
+  omikuji_reply(fortune, false)
 }
 
 # 📌 /ticket チケット（個別相談）受付
@@ -3955,7 +4006,7 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
   if preview {
     heading = "【事前確認】🎍 あけましておめでとうございます"
   }
-  let body = "```\n{newyear_aa()}\n```\n開設して間もない夜凪で、みなさんと一緒に年を越せて嬉しいです。\n月明かりと夜桜のもと、新しい年がはじまりました。\n今年も夜凪を、どうぞよろしくお願いいたします。"
+  let body = "```\n{newyear_aa()}\n```\n開設して間もない夜凪で、みなさんと一緒に年を越せて嬉しいです。\n月明かりと夜桜のもと、新しい年がはじまりました。\n今年も夜凪を、どうぞよろしくお願いいたします。\n\n👣 一緒に年を越した印に、この投稿へ 🎍 リアクションをどうぞ。\n0時30分ごろに「年越しの足跡」として記録します。"
   if message_id != "" {
     try {
       let existing = fetch_message(target, message_id)
@@ -3967,6 +4018,11 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
             color "#1B2A4A"
             footer "星燈 | 夜凪 • {now_jst_text()}"
           }
+        }
+        try {
+          add_reaction existing "🎍"
+        } catch error {
+          log warn "星燈: 年越しの足跡用リアクションを付けられませんでした: {error.message}"
         }
         return message_id
       }
@@ -3982,7 +4038,66 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
       footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
+  try {
+    add_reaction sent "🎍"
+  } catch error {
+    log warn "星燈: 年越しの足跡用リアクションを付けられませんでした: {error.message}"
+  }
   return sent.id
+}
+
+# 👣 年越しの足跡（最終形への🎍リアクションを集計して追記します）
+# 💡 Bot自身のリアクションは除きます。成功したらtrueを返します
+fn newyear_collect_footprints(target: channel, message_id: string, preview: boolean) {
+  bot_permission read_message_history
+  if message_id == "" {
+    return false
+  }
+  try {
+    let existing = fetch_message(target, message_id)
+    if existing exists == false {
+      return false
+    }
+    let users = reaction_users(existing, "🎍", 100)
+    let names = []
+    for user in users {
+      if user.bot == false {
+        let shown = user.display_name
+        if shown == "" {
+          shown = user.name
+        }
+        if shown != "" and not (names contains shown) {
+          append(names, shown)
+        }
+      }
+    }
+    let names_text = "（🎍 リアクションはまだありませんでした）"
+    if count(names) > 0 {
+      names_text = join(names, " ・ ")
+      if count(users) >= 100 {
+        names_text = "{names_text} ほか"
+      }
+    }
+    let heading = "🎍 あけましておめでとうございます"
+    if preview {
+      heading = "【事前確認】🎍 あけましておめでとうございます"
+    }
+    let body = "```\n{newyear_aa()}\n```\n開設して間もない夜凪で、みなさんと一緒に年を越せて嬉しいです。\n月明かりと夜桜のもと、新しい年がはじまりました。\n今年も夜凪を、どうぞよろしくお願いいたします。"
+    edit_message existing {
+      embed {
+        title heading
+        description body
+        color "#1B2A4A"
+        field "👣 一緒に年を越した人たち" truncate_text(names_text, 1000)
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+    }
+    log "星燈: 年越しの足跡を記録しました（{count(names)}人）"
+    return true
+  } catch error {
+    log warn "星燈: 年越しの足跡の集計に失敗しました: {error.message}"
+    return false
+  }
 }
 
 # 🎍 23時59分50秒からの10秒刻み更新（リマインダーの秒指定で刻みます）
@@ -4044,15 +4159,25 @@ schedule newyear_countdown {
     if preview_target exists == false {
       stop
     }
+    if guild_store.newyear_preview_opening_stage == 5 {
+      # 👣 事前確認でも最終形の翌分に足跡集計まで通します
+      if newyear_collect_footprints(preview_target, guild_store.newyear_preview_message_id, true) {
+        guild_store.newyear_preview_opening_stage = 6
+      }
+    } else {
     if guild_store.newyear_preview_opening_stage == 0 {
       guild_store.newyear_preview_message_id = newyear_post_countdown(preview_target, true, 4)
       guild_store.newyear_preview_stage = 1
       guild_store.newyear_preview_opening_stage = 1
       let sample = send preview_target {
         embed {
-          title "🎍 【事前確認】年越し限定おみくじ"
-          description omikuji_description("大吉", false)
-          color "#5865F2"
+          title "【事前確認】🌅 初日の出おみくじ（元日限定）"
+          description omikuji_description("🌅 初日の出", false)
+          color "#E67E22"
+          field "運勢" "🌅 初日の出" inline
+          field "願い事" "夜明けとともに、叶う兆し" inline
+          field "待ち人" "朝の光と一緒にやってくる" inline
+          field "失せ物" "明るい場所で見つかる" inline
           footer "星燈 | 夜凪 • {now_jst_text()}"
         }
       }
@@ -4078,6 +4203,7 @@ schedule newyear_countdown {
         }
       }
     }
+    }
     stop
   }
   if not (env_list("NIGHTCALM_NEWYEAR_GUILD_IDS") contains guild.id) {
@@ -4093,7 +4219,9 @@ schedule newyear_countdown {
   let current = now("Asia/Tokyo")
   let is_countdown = current.month == 12 and current.day == 31 and current.hour == 23 and current.minute >= 50
   let is_final = current.month == 1 and current.day == 1 and current.hour == 0 and current.minute <= 5
-  if not is_countdown and not is_final {
+  # 👣 足跡集計は元日0時30分台（失敗したら同時間帯に再試行します）
+  let is_footprints = current.month == 1 and current.day == 1 and current.hour == 0 and current.minute >= 30
+  if not is_countdown and not is_final and not is_footprints {
     stop
   }
   let target = find_channel(guild, channel_id)
@@ -4120,6 +4248,18 @@ schedule newyear_countdown {
       } else {
         remind newyear_tick(remaining, false, channel_id) after 1 seconds
       }
+    }
+    stop
+  }
+  if is_footprints {
+    if guild_store.newyear_year != current.year or guild_store.newyear_finalized == false {
+      stop
+    }
+    if guild_store.newyear_footprints_year == current.year {
+      stop
+    }
+    if newyear_collect_footprints(target, guild_store.newyear_message_id, false) {
+      guild_store.newyear_footprints_year = current.year
     }
     stop
   }
