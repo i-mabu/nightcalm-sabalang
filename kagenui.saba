@@ -1542,6 +1542,8 @@ on member_join {
 
 on member_leave {
   bot_permission manage_guild
+  # 💡 退出した人の一時VC参加者記録は閉じます（空判定の誤りを防ぎます）
+  temp_vc_close_participant_elsewhere(member.id, "")
   let left = invite_leave()
   if left.known {
     send_log("invite_leave", "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**招待者** {user_id_label(left.inviter_id)}\n**コード** {left.code}")
@@ -2003,37 +2005,137 @@ fn temp_vc_snapshot(channel_id: string, grace_seconds: number, force: boolean) {
   return true
 }
 
+# 🎙️ 退出記録の無い人の参加者数です（入室中のはずの人の記録）
+# 💡 参加者一覧（音声状態キャッシュ由来）が空でも、こちらに退出記録の
+# 💡 無い人が残っていれば「空」とは断定しません。入室イベントの
+# 💡 取りこぼし・キャッシュ欠落で通話中の人を強制切断しないためです
+fn temp_vc_open_humans(info: dict) {
+  let open_humans = 0
+  for entry in dict_get(info, "participants", []) {
+    if dict_get(entry, "left_at", 0) == 0 and not dict_get(entry, "bot", false) {
+      open_humans += 1
+    }
+  }
+  return open_humans
+}
+
+# 🎙️ 一時VCの入室状態です（occupied／bot_only／empty）
+# 💡 人数と参加者一覧が食い違う場合は、参加者不明として入室中扱いに
+# 💡 します（確認できないものは空とみなしません）
+fn temp_vc_occupancy(target: channel) {
+  let humans = 0
+  let known_members = 0
+  for vc_member in target.members {
+    known_members += 1
+    if not vc_member.bot {
+      humans += 1
+    }
+  }
+  if humans > 0 or target.member_count > known_members {
+    return "occupied"
+  }
+  if known_members > 0 {
+    return "bot_only"
+  }
+  return "empty"
+}
+
+# 🎙️ 空確認の開始時刻を記録して返します（未来値は現在へ直します）
+fn temp_vc_mark_empty(channel_id: string) {
+  let meta = guild_store.vc_temp_meta
+  let info = dict_get(meta, channel_id, {})
+  if count(info) == 0 {
+    info = {key: "", number: 0, created_at: 0, empty_since: 0, participants: []}
+  }
+  let empty_since = dict_get(info, "empty_since", 0)
+  if empty_since == 0 or empty_since > timestamp() {
+    empty_since = timestamp()
+    dict_set(info, "empty_since", empty_since)
+    meta[channel_id] = info
+    guild_store.vc_temp_meta = meta
+  }
+  return empty_since
+}
+
+# 🎙️ 入室中と分かった一時VCの空確認・猶予を取り消します
+fn temp_vc_clear_empty(channel_id: string, confirmed: boolean) {
+  let meta = guild_store.vc_temp_meta
+  let info = dict_get(meta, channel_id, {})
+  if count(info) == 0 {
+    return false
+  }
+  let changed = false
+  if dict_get(info, "empty_since", 0) > 0 {
+    dict_set(info, "empty_since", 0)
+    changed = true
+  }
+  if confirmed {
+    dict_set(info, "occupancy_checked_at", timestamp())
+    changed = true
+  }
+  if changed {
+    meta[channel_id] = info
+    guild_store.vc_temp_meta = meta
+  }
+  return changed
+}
+
+# 🎙️ 別の場所で見かけた人の、古い一時VCの参加者記録を閉じます
+# 💡 退出を取りこぼしても、その人が別のVCへ入った時点で古い記録は
+# 💡 終わったものとして扱えます（空の一時VCが残り続けるのを防ぎます）
+fn temp_vc_close_participant_elsewhere(member_id: string, except_id: string) {
+  let meta_ids = []
+  for temp_id, info in guild_store.vc_temp_meta {
+    append(meta_ids, temp_id)
+  }
+  for temp_id in meta_ids {
+    if temp_id == except_id {
+      continue
+    }
+    let meta = guild_store.vc_temp_meta
+    let info = dict_get(meta, temp_id, {})
+    let participants = dict_get(info, "participants", [])
+    let updated = []
+    let changed = false
+    for entry in participants {
+      if dict_get(entry, "id", "") == member_id and dict_get(entry, "left_at", 0) == 0 {
+        append(updated, {id: dict_get(entry, "id", ""), name: dict_get(entry, "name", ""), bot: dict_get(entry, "bot", false), joined_at: dict_get(entry, "joined_at", 0), left_at: timestamp()})
+        changed = true
+      } else {
+        append(updated, entry)
+      }
+    }
+    if changed {
+      dict_set(info, "participants", updated)
+      meta[temp_id] = info
+      guild_store.vc_temp_meta = meta
+    }
+  }
+}
+
 # 🎙️ 空の一時VCを削除します。記録は削除に成功してから消します
 # 💡 先に記録を消すと、削除に失敗した一時VCが二度と対象にならず
 # 💡 空のまま残ってしまいます。失敗時は記録を残し、次の機会に再試行します
+# 🔐 空判定は参加者一覧・参加者記録・空確認の経過の3点で確かめ、
+# 🔐 削除の直前にもう一度読み直します。どれかで入室中・不明なら
+# 🔐 削除しません（通話中の強制切断を防ぐため、空の残置より優先します）
 fn delete_temp_vc(channel_id: string, force: boolean) {
   bot_permission manage_channels
   guild_only
   let target = find_channel(guild, channel_id)
   let info_now = dict_get(guild_store.vc_temp_meta, channel_id, {})
   let grace_seconds = temp_vc_effective_grace(info_now)
-  if target exists and target.member_count > 0 {
-    # 💡 Botだけが残っている場合は、猶予有効サーバーでは空として扱い
-    # 💡 猶予を始めます（読み上げBotの居残りで保全が始まらない・
-    # 💡 終わらない形を防ぎます）。参加者一覧が取れないときは安全側に
-    # 💡 倒して入室中として扱います
-    let humans = 0
-    let known_members = 0
-    for vc_member in target.members {
-      known_members += 1
-      if not vc_member.bot {
-        humans += 1
-      }
+  if target exists {
+    let occupancy = temp_vc_occupancy(target)
+    if occupancy == "occupied" {
+      temp_vc_clear_empty(channel_id, true)
+      return false
     }
-    if grace_seconds == 0 or known_members == 0 or humans > 0 {
-      # 💡 入室中なら猶予は取り消します（記録のずれ直しも兼ねます）
-      let meta_busy = guild_store.vc_temp_meta
-      let info_busy = dict_get(meta_busy, channel_id, {})
-      if dict_get(info_busy, "empty_since", 0) > 0 {
-        dict_set(info_busy, "empty_since", 0)
-        meta_busy[channel_id] = info_busy
-        guild_store.vc_temp_meta = meta_busy
-      }
+    if occupancy == "bot_only" and grace_seconds == 0 {
+      # 💡 Botだけが残っている場合は、猶予無効サーバーでは消しません
+      # 💡 （読み上げBotの居残りを空とみなして切断しないためです。
+      # 💡 猶予有効サーバーでは空として猶予を始めます）
+      temp_vc_clear_empty(channel_id, true)
       return false
     }
   }
@@ -2069,15 +2171,53 @@ fn delete_temp_vc(channel_id: string, force: boolean) {
     if timestamp() - empty_since < grace_seconds {
       return false
     }
+    # 🔐 猶予を過ぎても、退出記録の無い人が残っていれば消しません
+    # 🔐 （参加者一覧の欠落で通話中と分からない場合の最後の歯止め。
+    # 🔐 空確認から7日を超えた分だけ、退出取りこぼしとして片付けます）
+    if temp_vc_open_humans(info_grace) > 0 and timestamp() - empty_since < 604800 {
+      return false
+    }
+  }
+  if grace_seconds == 0 and target exists {
+    # 🔐 猶予無効サーバーでも、空と分かった直後には消しません
+    # 🔐 （掃除の最中に入室した人は音声状態キャッシュへまだ反映
+    # 🔐 されず、空に見えることがあります。60秒の空確認を挟み、
+    # 🔐 その間の入室で取り消される形にします）
+    let empty_since = temp_vc_mark_empty(channel_id)
+    if timestamp() - empty_since < 60 {
+      return false
+    }
+    let info_confirm = dict_get(guild_store.vc_temp_meta, channel_id, {})
+    if temp_vc_open_humans(info_confirm) > 0 and timestamp() - empty_since < 604800 {
+      return false
+    }
   }
   if target exists and (target.type == "voice" or target.type == "stage_voice") {
+    # 🔐 削除の直前に読み直します（確認から削除までの間に入室した
+    # 🔐 人や、参加者記録の変化を取りこぼさないためです）
+    let target_recheck = find_channel(guild, channel_id)
+    if target_recheck exists {
+      let occupancy_recheck = temp_vc_occupancy(target_recheck)
+      if occupancy_recheck == "occupied" or (occupancy_recheck == "bot_only" and grace_seconds == 0) {
+        temp_vc_clear_empty(channel_id, true)
+        return false
+      }
+      let info_recheck = dict_get(guild_store.vc_temp_meta, channel_id, {})
+      let empty_since_recheck = dict_get(info_recheck, "empty_since", 0)
+      if temp_vc_open_humans(info_recheck) > 0 and (empty_since_recheck == 0 or timestamp() - empty_since_recheck < 604800) {
+        return false
+      }
+      target = target_recheck
+    }
     # 💡 掃除経由の削除失敗直後の再試行連発を防ぎます（音声イベントの
     # 💡 たびに全件へAPIを叩く形にしません。退出・保全解除では即時再試行）
-    if not force and timestamp() - dict_get(info_now, "delete_failed_at", 0) < 120 {
+    if target_recheck exists and not force and timestamp() - dict_get(info_now, "delete_failed_at", 0) < 120 {
       return false
     }
     try {
-      delete_channel target reason "一時VCが空になったため"
+      if target_recheck exists {
+        delete_channel target reason "一時VCが空になったため"
+      }
     } catch error {
       let meta_warn = guild_store.vc_temp_meta
       let info_warn = dict_get(meta_warn, channel_id, {})
@@ -2177,16 +2317,28 @@ fn sweep_temp_vcs(exclude_id: string) {
     }
     let created_at = dict_get(info, "created_at", 0)
     let empty_since = dict_get(info, "empty_since", 0)
-    let existing = find_channel(guild, temp_id)
-    if existing == none {
+    # 💡 空確認・猶予の途中は読み直しません（入室があれば参加者記録側で
+    # 💡 空確認が取り消され、期限が来た掃除で入室状態を確かめ直します）
+    if empty_since > 0 {
+      let wait_seconds = temp_vc_effective_grace(info)
+      if wait_seconds < 60 {
+        wait_seconds = 60
+      }
+      if timestamp() - empty_since < wait_seconds {
+        continue
+      }
+      if temp_vc_open_humans(info) > 0 and timestamp() - empty_since < 604800 {
+        continue
+      }
+    }
+    # 💡 入室中と確認済みの分は10分間読み直しません（退出時は音声
+    # 💡 イベント側で直接判定します。掃除のたびの全件取得を避けます）
+    if empty_since == 0 and temp_vc_open_humans(info) > 0 and timestamp() - dict_get(info, "occupancy_checked_at", 0) < 600 {
+      continue
+    }
+    if empty_since > 0 or created_at == 0 or timestamp() - created_at >= 60 {
       delete_temp_vc(temp_id, false)
-    } else { if empty_since > 0 {
-        delete_temp_vc(temp_id, false)
-      } else { if created_at > 0 and timestamp() - created_at >= 60 {
-          delete_temp_vc(temp_id, false)
-        } else { if created_at == 0 {
-            delete_temp_vc(temp_id, false)
-          } } } }
+    }
   }
   # 💡 metaの無い孤児（tempsだけ残った分）も取り残しません
   let temp_ids = []
@@ -2241,6 +2393,15 @@ on voice_state {
   }
   if before.channel exists and is_temp_vc(before.channel.id) and (after.channel == none or after.channel.id != before.channel.id) {
     temp_vc_touch(before.channel.id, member, false)
+  }
+  # 💡 別の場所で見かけたら、古い一時VCの参加者記録は閉じます
+  # 💡 （退出取りこぼしで空の一時VCが残り続けるのを防ぎます）
+  if (before.channel == none and after.channel exists) or (before.channel exists and after.channel == none) or (before.channel exists and after.channel exists and before.channel.id != after.channel.id) {
+    let seen_channel_id = ""
+    if after.channel exists {
+      seen_channel_id = after.channel.id
+    }
+    temp_vc_close_participant_elsewhere(member.id, seen_channel_id)
   }
   # 💡 ロビー内でのミュート等の状態変化では作り直しません
   if after.channel exists and dict_has(guild_store.vc_lobbies, after.channel.id) and not member.bot and (before.channel == none or before.channel.id != after.channel.id) {
@@ -2983,7 +3144,7 @@ command_group vc-auto {
     guild_store.vc_temp_meta = meta_release
     send_log_to(guild_store.ops_channel_id, "**チャンネル** {channel_label(target.name, target.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\n一時VCの保全を解除しました。", "temp_vc_grace")
     delete_temp_vc(target.id, true)
-    reply ephemeral "一時VC {target.mention} の保全を解除しました。空の場合は猶予を数え直してから削除します（猶予が無効なサーバーでは即時削除します）。"
+    reply ephemeral "一時VC {target.mention} の保全を解除しました。空の場合は、空であることを確認してから削除します（猶予が有効なサーバーでは猶予を数え直します）。"
   }
 }
 
@@ -3000,10 +3161,10 @@ schedule sticky_reconcile {
 }
 
 # 🎙️ 空の一時VCを定期的に掃除します（全サーバー共通の受け皿）
-# 💡 猶予有効サーバーでは猶予経過分だけ、無効サーバーでは削除失敗で
-# 💡 残った空の一時VCだけを消します。猶予は日単位なので10分ごとで十分です
+# 💡 空確認（60秒）を終えた分・猶予経過分・削除失敗で残った分だけを
+# 💡 消します。確認待ちと入室確認済みの分は掃除側で読み直しを省きます
 schedule temp_vc_grace_sweep {
-  every 10 minutes
+  every 1 minutes
   bot_permission manage_channels
   sweep_temp_vcs("")
 }

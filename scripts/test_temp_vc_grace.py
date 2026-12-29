@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import pathlib
+import tempfile
 from datetime import timedelta
 
 from sabalang.fake import FakeChannel, FakeDiscord, FakeGuild, FakeMember
@@ -110,15 +111,97 @@ def check_default_grace() -> None:
         fake.close()
 
 
-# 💡 猶予無効サーバー: 従来どおり即時削除
+# 💡 猶予無効サーバー: 空確認（60秒）を挟んでから削除
 def check_no_grace() -> None:
-    """💡 対象サーバー以外では空になったらすぐ消える。"""
+    """💡 対象サーバー以外でも空直後には消さず、確認後に消える。"""
     fake, guild, member, temp, operator = build({})
     try:
         fake.dispatch_voice_state(
             member, before_channel=temp, after_channel=None, guild=guild)
-        assert temp.deleted, "猶予無効なのに一時VCが残っています"
+        assert not temp.deleted, "空確認前に一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(seconds=30))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, "空確認の途中で一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(seconds=31))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.deleted, "空確認後も一時VCが残っています"
         print("temp vc no-grace ok")
+    finally:
+        fake.close()
+
+
+# 💡 参加者一覧が空に見えても、退出記録の無い人がいれば消さない
+def check_occupied_cache_miss() -> None:
+    """💡 キャッシュ欠落で空に見える通話中VCを強制削除しない。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        other = FakeMember(id="100000000000000202", name="stayer")
+        fake.dispatch_voice_state(
+            other, before_channel=None, after_channel=temp, guild=guild)
+        # 💡 作成者だけ退出し、参加者一覧は空に見える状態にする
+        # 💡 （音声状態キャッシュ欠落の再現。otherは入室中の記録が残る）
+        temp.members = []
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        assert not temp.deleted, "入室中の人がいる一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(hours=1))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, \
+            "定期掃除で入室中の人がいる一時VCが消えています"
+        # 💡 残っていた人が退出すれば、空確認済みとして消える
+        fake.dispatch_voice_state(
+            other, before_channel=temp, after_channel=None, guild=guild)
+        assert temp.deleted, "全員退出後も一時VCが残っています"
+        print("temp vc occupied cache-miss ok")
+    finally:
+        fake.close()
+
+
+# 💡 空確認中の再入室で確認が取り消され、退出から数え直しになる
+def check_empty_confirmation_rejoin() -> None:
+    """💡 空確認の途中で入室した人を、その後の掃除で切断しない。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        fake.set_clock(fake.clock + timedelta(seconds=30))
+        fake.dispatch_voice_state(
+            member, before_channel=None, after_channel=temp, guild=guild)
+        fake.set_clock(fake.clock + timedelta(seconds=3600))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, "再入室した一時VCが掃除で消えています"
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        fake.set_clock(fake.clock + timedelta(seconds=30))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, "退出直後の一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(seconds=31))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.deleted, "空確認後も一時VCが残っています"
+        print("temp vc empty confirmation rejoin ok")
+    finally:
+        fake.close()
+
+
+# 💡 退出を取りこぼしても、別のVCで見かけたら古い記録は閉じる
+def check_close_participant_elsewhere() -> None:
+    """💡 退出記録の残りで空の一時VCが残り続けないことを確かめる。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        elsewhere = FakeChannel(
+            id="200000000000000053", name="elsewhere", type="voice")
+        guild.channels.append(elsewhere)
+        # 💡 一時VCからの退出イベントが届かず、別のVC入室だけ届いた形
+        fake.dispatch_voice_state(
+            member, before_channel=None, after_channel=elsewhere,
+            guild=guild)
+        fake.set_clock(fake.clock + timedelta(seconds=61))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, "空確認前に一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(seconds=61))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.deleted, "古い参加者記録で一時VCが残り続けています"
+        print("temp vc close participant elsewhere ok")
     finally:
         fake.close()
 
@@ -137,6 +220,9 @@ def check_hold_without_grace() -> None:
         fake.run_command(
             "vc-auto release", {"target": temp},
             member=operator, guild=guild)
+        assert not temp.deleted, "保全解除直後に一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(seconds=61))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
         assert temp.deleted, "保全解除後に一時VCが消えていません（猶予無効）"
         print("temp vc hold without grace ok")
     finally:
@@ -229,11 +315,12 @@ def check_schedule_sweep_without_grace() -> None:
         def failing_delete(channel, options):
             raise SabaError("削除できませんでした（テスト）")
 
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        fake.set_clock(fake.clock + timedelta(seconds=61))
         fake.adapter.delete_channel = failing_delete
         try:
-            fake.dispatch_voice_state(
-                member, before_channel=temp, after_channel=None,
-                guild=guild)
+            fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
         finally:
             fake.adapter.delete_channel = original_delete
         assert not temp.deleted, "削除失敗のはずが消えています"
@@ -273,17 +360,112 @@ def check_lobby_category_validation() -> None:
         fake.close()
 
 
+# 💡 再起動を挟んでも参加者記録・空確認・入室状態が引き継がれる
+def check_restart_persistence() -> None:
+    """💡 再起動直後に入室中VCを消さず、空VCも残し続けない。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        store_path = pathlib.Path(tmp) / "kagenui.store.db"
+        shared_path = pathlib.Path(tmp) / "shared.db"
+        program = load_program(ROOT / "kagenui.saba")
+
+        def new_fake(clock=None):
+            fake = FakeDiscord(
+                program, store_path=store_path,
+                shared_store_path=shared_path)
+            if clock is not None:
+                fake.set_clock(clock)
+            return fake
+
+        category = FakeChannel(
+            id="200000000000000051", name="cat", type="category")
+        lobby = FakeChannel(
+            id="200000000000000052", name="lobby", type="voice",
+            category=category)
+        guild = FakeGuild(id=GRACE_GUILD_ID, channels=[category, lobby])
+        operator = FakeMember(permissions={"manage_guild"})
+        member = FakeMember(id="100000000000000201", name="joiner")
+        other = FakeMember(id="100000000000000202", name="stayer")
+
+        fake = new_fake()
+        try:
+            fake.run_command(
+                "vc-auto set",
+                {"lobby": lobby, "mode": "numbered", "base": "甲の宴"},
+                member=operator, guild=guild)
+            before_ids = {channel.id for channel in guild.channels}
+            fake.dispatch_voice_state(
+                member, before_channel=None, after_channel=lobby,
+                guild=guild)
+            temp = [channel for channel in guild.channels
+                    if channel.id not in before_ids][0]
+            fake.dispatch_voice_state(
+                other, before_channel=None, after_channel=temp,
+                guild=guild)
+            fake.dispatch_voice_state(
+                member, before_channel=temp, after_channel=None,
+                guild=guild)
+            clock = fake.clock
+        finally:
+            fake.close()
+
+        # 💡 再起動直後: otherが入室中（参加者一覧・記録とも残る）
+        temp.members = [other]
+        fake = new_fake(clock)
+        try:
+            fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+            assert not temp.deleted, "再起動直後に入室中VCが消えています"
+            fake.set_clock(fake.clock + timedelta(hours=1))
+            fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+            assert not temp.deleted, "再起動後の掃除で入室中VCが消えています"
+            # 💡 全員退出すれば空確認後に消える
+            temp.members = []
+            fake.dispatch_voice_state(
+                other, before_channel=temp, after_channel=None,
+                guild=guild)
+            fake.set_clock(fake.clock + timedelta(seconds=61))
+            fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+            assert temp.deleted, "再起動後の全員退出でもVCが残っています"
+            # 💡 空になった直後に再起動しても、空確認が引き継がれる
+            before_objs = {id(channel) for channel in guild.channels}
+            fake.dispatch_voice_state(
+                member, before_channel=None, after_channel=lobby,
+                guild=guild)
+            temp2 = [channel for channel in guild.channels
+                     if id(channel) not in before_objs][0]
+            fake.dispatch_voice_state(
+                member, before_channel=temp2, after_channel=None,
+                guild=guild)
+            assert not temp2.deleted, "空確認前にVCが消えています"
+            clock = fake.clock
+        finally:
+            fake.close()
+
+        temp2.members = []
+        fake = new_fake(clock + timedelta(seconds=61))
+        try:
+            fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+            assert temp2.deleted, \
+                "再起動を挟んだ空VCが残り続けています（empty_since未引継ぎ）"
+            print("temp vc restart persistence ok")
+        finally:
+            fake.close()
+
+
 def main() -> None:
     """💡 猶予あり・なしの両方を流す。"""
     check_grace()
     check_default_grace()
     check_no_grace()
+    check_occupied_cache_miss()
+    check_empty_confirmation_rejoin()
+    check_close_participant_elsewhere()
     check_hold_without_grace()
     check_grace_survives_env_removal()
     check_bot_only_grace()
     check_missing_category_aborts()
     check_schedule_sweep_without_grace()
     check_lobby_category_validation()
+    check_restart_persistence()
 
 
 if __name__ == "__main__":
