@@ -28,14 +28,24 @@ jobs:
       - name: Compare IR with main
         shell: bash
         run: |
-          set -euo pipefail
+          set -uo pipefail
+          saba --version
+          saba compile --help
           mkdir -p /tmp/main-tree /tmp/ir-main /tmp/ir-branch
           git archive origin/main | tar -x -C /tmp/main-tree
+          fail=0
           for bot in seito kagenui tsuyu kotonoha tsumugikoto; do
+            echo "== $bot main"
             (cd /tmp/main-tree && saba compile "$bot.saba" \
-              --out "/tmp/ir-main/$bot.ir.json")
-            saba compile "$bot.saba" --out "/tmp/ir-branch/$bot.ir.json"
+              --out "/tmp/ir-main/$bot.ir.json") || fail=1
+            echo "== $bot branch"
+            saba compile "$bot.saba" \
+              --out "/tmp/ir-branch/$bot.ir.json" || fail=1
           done
+          if [ "$fail" -ne 0 ]; then
+            echo "::error::IR変換に失敗したBotがあります（上のログ参照）"
+            exit 1
+          fi
           python - <<'PY'
           import json, pathlib, sys
 
@@ -62,11 +72,5 @@ jobs:
               print(bot, "IR identical:", same)
               if not same:
                   failed = True
-                  pathlib.Path(f"/tmp/{bot}-main.json").write_text(
-                      json.dumps(main, ensure_ascii=False, indent=1,
-                                 sort_keys=True))
-                  pathlib.Path(f"/tmp/{bot}-branch.json").write_text(
-                      json.dumps(branch, ensure_ascii=False, indent=1,
-                                 sort_keys=True))
           sys.exit(1 if failed else 0)
           PY

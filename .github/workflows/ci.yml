@@ -55,14 +55,6 @@ jobs:
             echo "check $f"
             saba check "$f"
           done
-      # 💡 本番のRust実行系が読むIRへ全Botが変換できるか確かめる
-      - name: Compile IR
-        shell: bash
-        run: |
-          for f in ./*.saba; do
-            echo "compile $f"
-            saba compile "$f" --out "/tmp/$(basename "$f" .saba).ir.json"
-          done
       # 💡 言ノ葉と紡言は名前以外同一のはずなので、片方だけの直し忘れを出す
       - name: Check kotonoha and tsumugikoto stay in sync
         shell: bash
@@ -153,6 +145,14 @@ jobs:
         run: python scripts/test_voice_read_aloud.py
       - name: Test ops panel
         run: python -m unittest discover -s panel
+      # 💡 本番のRust実行系が読むIRへ全Botが変換できるか確かめる
+      - name: Compile IR
+        shell: bash
+        run: |
+          for f in ./*.saba; do
+            echo "compile $f"
+            saba compile "$f" --out "/tmp/$(basename "$f" .saba).ir.json"
+          done
 
   # 📌 既知の脆弱性がある依存で失敗させる
   audit:
