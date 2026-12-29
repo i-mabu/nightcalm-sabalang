@@ -138,6 +138,8 @@ jobs:
         run: python scripts/test_omikuji_channel.py
       - name: Test site notification stop switch
         run: python scripts/test_site_notify_stop.py
+      - name: Test new year countdown and omikuji
+        run: python scripts/test_newyear.py
       - name: Test ops panel
         run: python -m unittest discover -s panel
 

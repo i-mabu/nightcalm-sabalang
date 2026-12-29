@@ -1,10 +1,12 @@
 # 📌 年越しカウントダウンと年越し限定おみくじの回帰検査
 """星燈の年越し企画を偽Discordで確かめる。
 
-- 事前確認サーバーでは、あと2分→あと1分→あと10秒→最終形の順に
-  同じメッセージが編集更新され、おみくじサンプルも投稿される
-- 本番想定サーバーでは12月31日23時50分にあと10分で投稿され、
-  1分ごとに編集され、23時59分50秒であと10秒、0時0分で最終形になる
+- 事前確認サーバーでは、あと4分（準備）→あと3分（月明かり）→
+  あと2分（夜桜）→あと1分→あと10秒→最終形の順に同じメッセージが
+  編集更新され、おみくじサンプルも投稿される
+- 本番想定サーバーでは12月31日23時50分に準備シーンで投稿され、
+  1分ごとに編集され（あと3分で月明かり、あと2分で夜桜）、
+  23時59分50秒であと10秒、0時0分で開設直後の挨拶の最終形になる
 - 対象外サーバー・期間外では何も投稿されない
 - 年越し期間（1月1日〜3日）と事前確認サーバーでは、おみくじが
   AA付き限定表示になる
@@ -70,27 +72,47 @@ def base_environ() -> dict[str, str]:
 
 
 def check_preview() -> None:
-    """💡 事前確認: あと2分→1分→10秒→最終形とおみくじサンプル。"""
+    """💡 事前確認: 全シーン（あと4分→3分→2分→1分→10秒→最終形）。"""
     fake, guild, channel, omikuji = build(base_environ(), PREVIEW_GUILD)
     try:
         result = fake.dispatch_schedule("newyear_countdown", guild=guild)
         texts = embed_texts(result)
-        assert any("あと2分" in text for text in texts), texts
+        assert any("式神たちが何か準備している" in text
+                   for text in texts), texts
+        assert any("あと4分" in text for text in texts), texts
+        assert any("開いたばかりの夜凪" in text for text in texts), texts
         assert any("年越し限定おみくじ" in text for text in texts), texts
         assert any("🌸" in text for text in texts), texts
 
-        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
-        texts = embed_texts(result)
-        assert any("あと1分" in text for text in texts), texts
+        expected = [
+            ("月明かりが見えてきました", "あと3分"),
+            ("夜桜も咲きはじめました", "あと2分"),
+            ("もうすぐ新しい年です", "あと1分"),
+        ]
+        for title, remaining in expected:
+            result = fake.dispatch_schedule(
+                "newyear_countdown", guild=guild)
+            texts = embed_texts(result)
+            assert any(title in text for text in texts), texts
+            assert any(remaining in text for text in texts), texts
 
         # 💡 50秒後のリマインダーであと10秒、さらに10秒で最終形
         result = fake.advance_time(50)
         texts = embed_texts(result)
+        assert any("もうすぐ新しい年です" in text
+                   for text in texts), texts
         assert any("あと10秒" in text for text in texts), texts
         result = fake.advance_time(10)
         texts = embed_texts(result)
         assert any("あけましておめでとう" in text
                    for text in texts), texts
+        assert any("開設して間もない夜凪" in text
+                   for text in texts), texts
+        assert any("今年も夜凪を" in text for text in texts), texts
+
+        # 💡 最終形のあとは再投稿・再編集されない（重複防止）
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        assert not embed_texts(result), embed_texts(result)
 
         # 💡 事前確認サーバーではおみくじもAA付き限定表示
         result = fake.run_command(
@@ -115,9 +137,17 @@ def check_production() -> None:
         fake.set_clock(datetime(2026, 12, 31, 23, 50, tzinfo=JST))
         result = fake.dispatch_schedule("newyear_countdown", guild=guild)
         texts = embed_texts(result)
+        assert any("式神たちが何か準備している" in text
+                   for text in texts), texts
         assert any("あと10分" in text for text in texts), texts
+        assert any("開いたばかりの夜凪" in text for text in texts), texts
         assert not any("事前確認" in text for text in texts), texts
 
+        scenes = {
+            57: "月明かりが見えてきました",
+            58: "夜桜も咲きはじめました",
+            59: "もうすぐ新しい年です",
+        }
         for minute in range(51, 60):
             fake.set_clock(
                 datetime(2026, 12, 31, 23, minute, tzinfo=JST))
@@ -126,15 +156,31 @@ def check_production() -> None:
             texts = embed_texts(result)
             assert any(f"あと{60 - minute}分" in text
                        for text in texts), (minute, texts)
+            if minute in scenes:
+                assert any(scenes[minute] in text
+                           for text in texts), (minute, texts)
+            else:
+                assert any("式神たちが何か準備している" in text
+                           for text in texts), (minute, texts)
 
         # 💡 23時59分50秒であと10秒、0時0分で最終形
         result = fake.advance_time(50)
         texts = embed_texts(result)
+        assert any("もうすぐ新しい年です" in text
+                   for text in texts), texts
         assert any("あと10秒" in text for text in texts), texts
         result = fake.advance_time(10)
         texts = embed_texts(result)
         assert any("あけましておめでとう" in text
                    for text in texts), texts
+        assert any("開設して間もない夜凪" in text
+                   for text in texts), texts
+        assert any("今年も夜凪を" in text for text in texts), texts
+
+        # 💡 0時台に再実行されても最終形は重複投稿されない
+        fake.set_clock(datetime(2027, 1, 1, 0, 1, tzinfo=JST))
+        result = fake.dispatch_schedule("newyear_countdown", guild=guild)
+        assert not embed_texts(result), embed_texts(result)
 
         # 💡 1月1日はおみくじがAA付き限定表示
         fake.set_clock(datetime(2027, 1, 1, 12, 0, tzinfo=JST))
