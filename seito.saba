@@ -3937,22 +3937,30 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
 # 🎍 23時59分50秒からの10秒刻み更新（リマインダーの秒指定で刻みます）
 reminder newyear_tick(remaining: number, preview: boolean, channel_id: string) {
   bot_permission read_message_history
+  # 💡 dry-runのダミー引数でも落ちないよう、数値と真偽へ寄せ直します
+  let remaining_value = 0
+  try {
+    remaining_value = parse_number("{remaining}")
+  } catch error {
+    remaining_value = 0
+  }
+  let is_preview = "{preview}" == "true"
   let target = find_channel(guild, channel_id)
   if target exists == false {
     stop
   }
-  if remaining > 0 {
-    if preview {
-      guild_store.newyear_preview_message_id = newyear_edit_countdown(target, guild_store.newyear_preview_message_id, true, remaining, "秒")
-      log "星燈: 年越し事前確認をあと{remaining}秒へ編集しました（{guild_store.newyear_preview_message_id}）"
+  if remaining_value > 0 {
+    if is_preview {
+      guild_store.newyear_preview_message_id = newyear_edit_countdown(target, guild_store.newyear_preview_message_id, true, remaining_value, "秒")
+      log "星燈: 年越し事前確認をあと{remaining_value}秒へ編集しました（{guild_store.newyear_preview_message_id}）"
     } else {
-      guild_store.newyear_message_id = newyear_edit_countdown(target, guild_store.newyear_message_id, false, remaining, "秒")
-      log "星燈: 年越しカウントダウンをあと{remaining}秒へ編集しました（{guild_store.newyear_message_id}）"
+      guild_store.newyear_message_id = newyear_edit_countdown(target, guild_store.newyear_message_id, false, remaining_value, "秒")
+      log "星燈: 年越しカウントダウンをあと{remaining_value}秒へ編集しました（{guild_store.newyear_message_id}）"
     }
-    remind newyear_tick(0, preview, channel_id) after remaining seconds
+    remind newyear_tick(0, is_preview, channel_id) after remaining_value seconds
     stop
   }
-  if preview {
+  if is_preview {
     guild_store.newyear_preview_message_id = newyear_post_final(target, guild_store.newyear_preview_message_id, true)
     guild_store.newyear_preview_stage = 3
     log "星燈: 年越し事前確認を最終形へ編集しました（{guild_store.newyear_preview_message_id}）"
