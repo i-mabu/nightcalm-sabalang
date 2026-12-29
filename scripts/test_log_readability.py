@@ -38,14 +38,37 @@ def main() -> None:
     # 💡 「Bot名 | 夜凪 • ○○○○年 ○月○日 ○時○分」形式のみ
     # 💡 （日時はnow_jst_text()で日本時間へ整形し、
     # 💡 Discord標準タイムスタンプは付けません）
+    bot_names = {
+        "seito.saba": "星燈",
+        "kagenui.saba": "影縫",
+        "tsuyu.saba": "月結",
+        "kotonoha.saba": "言ノ葉",
+        "tsumugikoto.saba": "紡言",
+    }
+    total_embeds = 0
     for saba in sorted(ROOT.glob("*.saba")):
-        for line in saba.read_text(encoding="utf-8").splitlines():
-            stripped = line.strip()
-            if stripped.startswith("footer "):
-                assert re.fullmatch(
-                    r'footer "[^"|]+ \| 夜凪 • \{now_jst_text\(\)\}"',
-                    stripped), (
-                    f"{saba.name}: {stripped}")
+        lines = saba.read_text(encoding="utf-8").splitlines()
+        embed_lines = [
+            line for line in lines
+            if re.search(r"\bembed\s*\{", line)
+        ]
+        footers = [
+            line.strip() for line in lines
+            if line.strip().startswith("footer ")
+        ]
+        total_embeds += len(embed_lines)
+        # 💡 埋め込み1件につきフッター1件。付け忘れを数で検出します
+        assert len(footers) == len(embed_lines), (
+            f"{saba.name}: embed={len(embed_lines)} footer={len(footers)}")
+        assert not any(
+            line.strip() == "timestamp now" for line in lines), (
+            f"{saba.name}: timestamp now が残っています")
+        expected = (
+            f'footer "{bot_names[saba.name]} | 夜凪 • '
+            '{now_jst_text()}"')
+        for footer in footers:
+            assert footer == expected, f"{saba.name}: {footer}"
+    assert total_embeds == 100, total_embeds
     program = load_program(ROOT / "kagenui.saba")
     fake = FakeDiscord(program)
     try:

@@ -124,6 +124,10 @@ fn jst_text(value: string) {
   }
 }
 
+fn now_jst_text() {
+  return format_datetime(now(), "%Y年 %m月%d日 %H時%M分", "Asia/Tokyo")
+}
+
 fn guild_join_allowed() {
   if env_list("NIGHTCALM_BLACKLISTED_GUILD_IDS") contains guild.id {
     return false
@@ -524,7 +528,7 @@ fn close_ticket(target: channel, ticket: dict, closer_label: string) {
             title "🎫 チケット記録: {record_name}"
             description truncate_text(body, 2000)
             color "#99AAB5"
-            timestamp now
+            footer "星燈 | 夜凪 • {now_jst_text()}"
           }
         }
       }
@@ -550,7 +554,7 @@ fn close_ticket(target: channel, ticket: dict, closer_label: string) {
       title "🎫 チケットを閉じました"
       description "このチャンネルは閲覧のみになりました。7日後に自動で削除されます。続きが必要な場合は下のボタンで再オープンしてください。"
       color "#99AAB5"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
     buttons {
       button ticket_reopen "再オープンする" style success persistent
@@ -585,7 +589,7 @@ fn cancel_ticket(target: channel, ticket: dict) {
       title "🎫 チケットを取り消しました"
       description "このチャンネルは閲覧のみになりました。7日後に自動で削除されます。相談が必要な場合は、受付パネルから新しいチケットを開いてください。"
       color "#99AAB5"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
   return "cancelled"
@@ -612,7 +616,7 @@ fn reopen_ticket(target: channel, ticket: dict) {
       title "🎫 チケットを再オープンしました"
       description "相談を続けてください。閉じるときは下の「閉じる」ボタンを使ってください。"
       color "#57F287"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
     buttons {
       button ticket_assign "担当する" style secondary persistent
@@ -827,7 +831,7 @@ command ping {
       title "🏓 Pong! 星燈は正常に稼働しています"
       description "応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)} / サーバー: {guild.name} / メンバー: {guild.member_count}人"
       color "#5865F2"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
 }
@@ -949,7 +953,7 @@ command_group role-panel {
         title "🎭 ロールパネル"
         description "{title}\n{join(label_lines, \"\\n\")}\nボタンを押すとロールの付け外しができます。"
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
       buttons {
         button role_panel_1 "ロール1" style primary persistent
@@ -1177,7 +1181,7 @@ command omikuji {
         title omikuji_title()
         description omikuji_description(member_store.omikuji_result, true)
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
     }
     stop
@@ -1190,7 +1194,7 @@ command omikuji {
       title omikuji_title()
       description omikuji_description(fortune, false)
       color "#5865F2"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
 }
@@ -1270,7 +1274,7 @@ command_group ticket {
         title "🎫 チケット受付"
         description "運営への個別相談は、下のボタンからチケットを開いてください。\n押すと確認画面が出るので、誤って押しても大丈夫です。チケット内はあなたと運営だけが見られます（同時に開けるのは1人1件まで）。\n閉じたチケットは閲覧のみで7日間残り、再オープンもできます。誤って開いた場合は、5分以内で発言が無ければ取り消せます。"
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
       buttons {
         button ticket_open "チケットを開く" style primary persistent
@@ -1374,7 +1378,7 @@ on button ticket_open {
       title "🎫 チケットを開きますか？"
       description "あなたと運営だけが見られる個別相談チャンネルを作ります。誤って押した場合は「やめる」を押してください。"
       color "#5865F2"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
     buttons {
       button ticket_open_confirm "開く" style primary persistent
@@ -1422,7 +1426,7 @@ on button ticket_open_confirm {
       title "🎫 チケット受付"
       description "相談内容を書いてください。操作は下のボタンが基本です。誤って開いた場合は、5分以内でまだ発言が無ければ「取り消す」で取り消せます（cancelledチャンネルとして7日間残ります）。"
       color "#57F287"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
     buttons {
       button ticket_assign "担当する" style secondary persistent
@@ -1456,7 +1460,7 @@ on button ticket_close_btn {
         title "🌙 月隠れ相談を閉じますか？"
         description "閉じるとこの部屋は記録なしに削除されます。元に戻せません。"
         color "#ED4245"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
       buttons {
         button ticket_close_confirm "閉じて削除する" style danger persistent
@@ -1469,7 +1473,7 @@ on button ticket_close_btn {
         title "🎫 チケットを閉じますか？"
         description "閉じると閲覧のみのclosedチャンネルになり、7日後に自動で削除されます。再オープンもできます。"
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
       buttons {
         button ticket_close_confirm "閉じる" style danger persistent
@@ -1556,7 +1560,7 @@ on button ticket_assign {
       title "🎫 担当が決まりました"
       description "担当: {author.display_name}"
       color "#5865F2"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
   reply ephemeral "このチケットの担当になりました。"
@@ -1596,7 +1600,7 @@ on button ticket_priority {
         title "🚨 優先度: 緊急"
         description "このチケットは緊急対応として扱います。"
         color "#ED4245"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
     }
   } else {
@@ -1605,7 +1609,7 @@ on button ticket_priority {
         title "🎫 優先度: {next_priority}"
         description "このチケットの優先度を「{next_priority}」にしました。"
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
     }
   }
@@ -1689,7 +1693,7 @@ command_group tsukigakure {
         title "🌙 月隠れ相談受付"
         description "特定のメンバーとの相性や人間関係で浮上しづらい方は、下のボタンから非公開で相談できます。\n押すと確認画面が出ます。相談内容は運営メンバー全員が閲覧し、記録には残しません。閉じると部屋は削除されます。\n苦手という理由だけで相手が処罰されることはありません。同時に開けるのは1人1件までです。"
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
       buttons {
         button tsuki_open "月隠れ相談を開く" style primary persistent
@@ -1738,7 +1742,7 @@ command_group tsukigakure {
         title "🌙 月隠れ相談"
         description "月隠れ相談の部屋です。ここは相談者と運営メンバー全員だけが見られます。閉じるときは下の「閉じる」ボタンを使ってください（記録は残しません）。"
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
       buttons {
         button ticket_assign "担当する" style secondary persistent
@@ -1814,7 +1818,7 @@ on button tsuki_open {
       title "🌙 月隠れ相談を開きますか？"
       description "あなたと運営メンバー全員だけが見られる非公開の相談部屋を作ります。記録は残しません。誤って押した場合は「やめる」を押してください。"
       color "#5865F2"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
     buttons {
       button tsuki_open_confirm "開く" style primary persistent
@@ -1858,7 +1862,7 @@ on button tsuki_open_confirm {
       title "🌙 月隠れ相談"
       description "ここはあなたと運営メンバー全員だけが見られます。記録は残しません。閉じるときは /ticket close を実行してください。"
       color "#5865F2"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
   reply ephemeral "月隠れ相談の部屋 {channel_link(created.name, created.id)} を開きました。"
@@ -1905,7 +1909,7 @@ command ai {
           title "🤖 ローカルAI"
           description truncate_text(answer, 3500)
           color "#5865F2"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
       }
     } else {
@@ -1914,7 +1918,7 @@ command ai {
           title "🤖 ローカルAI"
           description "ローカルAIから応答がありませんでした（状態コード {response.status}）。llamaが起動しているか確認してください。"
           color "#ED4245"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
       }
     }
@@ -1925,7 +1929,7 @@ command ai {
         title "🤖 ローカルAI"
         description truncate_text("ローカルAIに接続できませんでした。llamaが起動しているか確認してください。（{error.message}）", 3500)
         color "#ED4245"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
     }
   }
@@ -1958,7 +1962,7 @@ command_group invite {
         title "🔗 招待リンク"
         description "下のボタンで、審査を通過した方への招待リンクを発行します（1回だけ・24時間有効）。"
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
       buttons {
         button invite_issue "招待リンクを作成" style primary persistent
@@ -2000,7 +2004,7 @@ command_group invite {
         title "🔗 {target.display_name} さんの招待実績"
         description "招待で参加: {stats.joins}人 / 退出: {stats.leaves}人 / 現在: {stats.current}人\n招待リンク: {link_text}"
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
     }
   }
@@ -2030,7 +2034,7 @@ command_group invite {
           title "🔗 招待ランキング"
           description "招待ランキングはまだありません。（招待経由の参加が記録されると載ります）"
           color "#99AAB5"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
       }
       stop
@@ -2040,7 +2044,7 @@ command_group invite {
         title "🔗 招待ランキング"
         description truncate_text(join(lines, "\n") + missing_staff_roles_text(), 3500)
         color "#FEE75C"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
     }
   }
@@ -2065,7 +2069,7 @@ command_group invite {
           title "🔗 最近の参加記録"
           description "最近の参加記録はまだありません。"
           color "#99AAB5"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
       }
       stop
@@ -2075,7 +2079,7 @@ command_group invite {
         title "🔗 最近の参加記録"
         description truncate_text(join(lines, "\n") + missing_staff_roles_text(), 3500)
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
     }
   }
@@ -2097,7 +2101,7 @@ command_group invite {
           title "🔗 招待リンク発行"
           description "審査を通過した方への招待リンクを発行します（宵守・月司以上のみ、1回だけ・24時間有効）。"
           color "#5865F2"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
         buttons {
           button invite_issue "招待リンクを作成" style primary persistent
@@ -2110,7 +2114,7 @@ command_group invite {
           title "🔗 招待リンク発行"
           description "審査を通過した方への招待リンクを発行します（宵守・月司以上のみ、1回だけ・24時間有効）。"
           color "#5865F2"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
         buttons {
           button invite_issue "招待リンクを作成" style primary persistent
@@ -2142,7 +2146,7 @@ on button invite_issue {
       title "🔗 招待リンク"
       description "招待リンクです: {invite.url}\nこのリンクは1回だけ・24時間有効です。審査を通過した本人にだけ渡してください。"
       color "#57F287"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
 }
@@ -2253,7 +2257,7 @@ command_group recruit {
           title "📣 募集"
           description "下の「募集を作る」ボタンから募集を作成できます。ゲームジャンルを選んでタイトル・日時・募集内容・募集人数（1〜50人）・備考を入力すると、対応するゲームチャンネルへ星燈名義で投稿されます。参加・辞退は募集投稿のボタンからどうぞ。"
           color "#5865F2"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
         buttons {
           button recruit_create "募集を作る" style primary persistent
@@ -2266,7 +2270,7 @@ command_group recruit {
           title "📣 募集"
           description "下の「募集を作る」ボタンから募集を作成できます。ゲームジャンルを選んでタイトル・日時・募集内容・募集人数（1〜50人）・備考を入力すると、対応するゲームチャンネルへ星燈名義で投稿されます。参加・辞退は募集投稿のボタンからどうぞ。"
           color "#5865F2"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
         buttons {
           button recruit_create "募集を作る" style primary persistent
@@ -2345,7 +2349,7 @@ command_group recruit {
           title "📣 募集ジャンル対応"
           description join(lines, "\n")
           color "#5865F2"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
       }
     }
@@ -3101,7 +3105,7 @@ on modal recruit_form {
         title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
         description truncate_text(recruit_text(state), 3500)
         color recruit_color(state)
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
       buttons {
         button recruit_join "参加する" style success persistent
@@ -3118,7 +3122,7 @@ on modal recruit_form {
       title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
       description truncate_text(recruit_text(state), 3500)
       color recruit_color(state)
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
     buttons {
       button recruit_join "参加する" style success persistent
@@ -3163,7 +3167,7 @@ on button recruit_join {
       title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
       description truncate_text(recruit_text(state), 3500)
       color recruit_color(state)
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
     buttons {
       button recruit_join "参加する" style success persistent
@@ -3206,7 +3210,7 @@ on button recruit_leave {
       title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
       description truncate_text(recruit_text(state), 3500)
       color recruit_color(state)
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
     buttons {
       button recruit_join "参加する" style success persistent
@@ -3234,7 +3238,7 @@ on button recruit_toggle {
       title "📣 募集: {dict_get(state, \"title\", \"\")}（{recruit_status(state)}）"
       description truncate_text(recruit_text(state), 3500)
       color recruit_color(state)
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
     buttons {
       button recruit_join "参加する" style success persistent
@@ -3362,7 +3366,7 @@ command_group staff-roles {
           title "👥 運営役職ロール"
           description truncate_text("役職ロールを登録しました。\n" + join(updated, "\n") + missing_staff_roles_text() + warning_text, 3500)
           color "#57F287"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
       }
     }
@@ -3393,7 +3397,7 @@ command_group staff-roles {
         title "👥 運営役職ロール"
         description truncate_text(join(lines, "\n") + missing_staff_roles_text(), 3500)
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
     }
   }
@@ -3433,7 +3437,7 @@ command_group owner {
         title "🛠️ 星燈の状態"
         description "現在のサーバー: {guild.name}（メンバー {guild.member_count}人）\n許可サーバー: {allowed_count} 件（環境変数の上書き適用後）\nブラックリスト: {blacklisted_count} 件（環境変数の上書き適用後）\nサイト連携: {site_state} / heartbeat送信 {global_store.heartbeat_count} 回（失敗 {global_store.heartbeat_failures} 回）\n応答速度: {bot.ping}ms / 稼働時間: {duration_text(bot.uptime)}"
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
     }
   }
@@ -3547,7 +3551,7 @@ command_group owner {
         title "🛠️ 許可・ブラックリスト"
         description truncate_text("許可サーバー（環境変数の上書き適用後）: {allowed}\nブラックリスト（環境変数の上書き適用後）: {blacklisted}\n現在のサーバー: {guild.name}（{guild.id}）", 3500)
         color "#5865F2"
-        timestamp now
+        footer "星燈 | 夜凪 • {now_jst_text()}"
       }
     }
   }
@@ -3693,7 +3697,7 @@ schedule site_contact_poll {
             title truncate_text("📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）", 200)
             description "呼び名：{item.displayName}\n分類：{contact_category_label(item.category)}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{jst_text(item.createdAt)}（日本時間）\n\n{truncate_text(item.body, 3500)}"
             color "#5865F2"
-            timestamp now
+            footer "星燈 | 夜凪 • {now_jst_text()}"
           }
           buttons {
             button ticket_assign "担当する" style secondary persistent
@@ -3807,7 +3811,7 @@ schedule ticket_maintenance {
           title "🎫 未担当チケットの再通知"
           description "開いてから24時間がたちました。"
           color "#FEE75C"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
         buttons {
           button ticket_assign "担当する" style secondary persistent
@@ -3827,7 +3831,7 @@ schedule ticket_maintenance {
             title "🎫 放置チケットの確認"
             description "このまま1日発言が無い場合、このチケットは自動で閉じられます。続きが必要な場合は何か発言してください。"
             color "#FEE75C"
-            timestamp now
+            footer "星燈 | 夜凪 • {now_jst_text()}"
           }
           buttons {
             button ticket_close_btn "閉じる" style danger persistent
@@ -3857,7 +3861,7 @@ fn newyear_post_countdown(target: channel, preview: boolean, minutes: number) {
       title newyear_countdown_heading(preview, "あと{minutes}分")
       description "```\n{newyear_countdown_aa(minutes)}\n```\nまもなく新しい年がはじまります。"
       color "#5865F2"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
   return sent.id
@@ -3877,7 +3881,7 @@ fn newyear_edit_countdown(target: channel, message_id: string, preview: boolean,
             title heading
             description body
             color "#5865F2"
-            timestamp now
+            footer "星燈 | 夜凪 • {now_jst_text()}"
           }
         }
         return message_id
@@ -3891,7 +3895,7 @@ fn newyear_edit_countdown(target: channel, message_id: string, preview: boolean,
       title heading
       description body
       color "#5865F2"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
   return sent.id
@@ -3914,7 +3918,7 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
             title heading
             description body
             color "#FEE75C"
-            timestamp now
+            footer "星燈 | 夜凪 • {now_jst_text()}"
           }
         }
         return message_id
@@ -3928,7 +3932,7 @@ fn newyear_post_final(target: channel, message_id: string, preview: boolean) {
       title heading
       description body
       color "#FEE75C"
-      timestamp now
+      footer "星燈 | 夜凪 • {now_jst_text()}"
     }
   }
   return sent.id
@@ -3997,7 +4001,7 @@ schedule newyear_countdown {
           title "🎍 【事前確認】年越し限定おみくじ"
           description omikuji_description("大吉", false)
           color "#5865F2"
-          timestamp now
+          footer "星燈 | 夜凪 • {now_jst_text()}"
         }
       }
       log "星燈: 年越し事前確認を投稿しました（カウントダウン {guild_store.newyear_preview_message_id}、おみくじ {sample.id}）"
