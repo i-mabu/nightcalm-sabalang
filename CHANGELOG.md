@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- 全5体の埋め込みフッターを「Bot名 | 夜凪 • ○○○○年 ○月○日
+  ○時○分」形式へ統一した。星燈53件・言ノ葉15件・紡言15件は
+  Discord標準タイムスタンプ（`timestamp now`）からフッターへ
+  置き換え、年越しカウントダウン・年越し限定おみくじも含む。
+  影縫15件・月結2件は既存形式を維持し、全100件が同形式になった。
+  回帰検査（`scripts/test_log_readability.py`）で埋め込み数と
+  フッター数の一致・Bot名・`timestamp now` 残存なしを数えて確かめる。
+
 - 星燈に年越しカウントダウンと年越し限定おみくじを追加した。
   対象サーバー・投稿先はenv（`NIGHTCALM_NEWYEAR_GUILD_IDS` /
   `NIGHTCALM_NEWYEAR_CHANNEL_ID`）で指定し、未設定の間は何もしない。
