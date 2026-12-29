@@ -1,22 +1,5 @@
-# 📌 星燈（general）SabaLang版（v0.31.1追随）
-# 💡 nightcalm 5体のうち星燈です（本番稼働中）
+# 📌 星燈（general）
 # 💡 トークン・実ギルドIDは書かず環境変数で渡します。秘密情報は書きません
-# 💡 第15〜20段階へ追随済み: bot_permission、env許可リスト＋owner_env＋
-# 💡 bot_owner_only、共有store、allow_local経由の/ai、guild_leaveで許可外
-# 💡 サーバーから実際に退出、許可・ブラックリストはenv override、ゲーム履歴は
-# 💡 共有履歴、商品・所持品・チケット・パネル・募集はstore辞書型＋セッション
-# 💡 状態で複数保持、招待追跡の実績集計、ブラックジャックの手札表示まで
-# 💡 既知の近似: 永続ボタンのラベルは固定のため、ロール表示名は本文の対応表で
-# 💡 示します。既存DB移行は対象外です（import-storeの手順はREADME参照）
-# 💡 v0.20.1〜v0.21.0追随: intent名対応表の修正でguild_members・
-# 💡 guild_invites等が実接続でも有効になり、2秒自動defer・期限切れ時の
-# 💡 送信先倒し・部品容量とID重複の検査が入りました。額縁生成
-# 💡 frame_imageは現行星燈に額縁コマンドが無いため使っていません
-# 💡 v0.22.0追随: 永続部品の登録漏れ解消・容量分割、ボタン連打ロック、
-# 💡 Bot権限ゲートのチャンネル上書き反映、コマンド同期失敗時の起動継続は
-# 💡 本体側で効き、試作側の回避策はありませんでした
-# 💡 主要メッセージ（パネル・募集・情報表示・チャンネル通知）はembedで
-# 💡 送ります。短いエラー・完了の一言はプレーンテキストのままです
 bot "星燈" {
   # 💡 message_contentは/ticket closeの会話要約（fetch_messagesの本文）に必要です
   # 💡 特権intentのため、実接続時は開発者ポータル側でも有効化してください
@@ -33,9 +16,7 @@ bot "星燈" {
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
   }
   http {
-    # 💡 サイトAPI（プレースホルダ。実ホストへ差し替えてください）
     allow "yanagisaba.pages.dev"
-    # 💡 /aiの同一マシンllama（llama-server、ポート8083）
     allow_local "127.0.0.1:8083"
     timeout 30
     max_bytes 262144
@@ -43,10 +24,8 @@ bot "星燈" {
 }
 
 # 📌 保存領域
-# 💡 メンバーごと: ポイント・ゲーム成績・おみくじ・所持品・招待・ゲーム途中状態
 # 💡 points/plays/winsとブラックリストは影縫と共有します（shared）。起動時に全Botへ
 # 💡 同じ共有store（--shared-store か SABA_SHARED_STORE_PATH）を渡してください
-# 💡 所持品は辞書型（商品ID→true）、ブラックジャックの手札はセッション状態です
 store member {
   points: number default 0 shared
   plays: number default 0 shared
@@ -71,25 +50,19 @@ store member {
   hl_current: number default 0
 }
 
-# 💡 サーバーごと: ショップ・役職登録・受付設定・ロールパネル・募集・チケット一覧
-# 💡 商品・チケット・パネル・募集は辞書型で複数保持し、パネル・募集は
-# 💡 セッション状態にも同じ内容を持ちます（再起動時は辞書から復元します）。
 # 💡 運営役職は共有storeで影縫・言ノ葉・紡言の判定にも効きます
 store guild {
   shop_items: dict default {}
   staff_roles: dict default {} shared
-  # 💡 操作パネル・式神設定コマンド共通の変更履歴（entriesに最新200件）
   ops_history: dict default {} shared
   # 💡 式神設定チャンネルID（空ならチャンネル制限なし）
   ops_channel_id: string default "" shared
-  # 💡 抽選設定（ゲーム系廃止後も既存データとして残置）
   game_lottery_cost: number default 10 shared
   game_lottery_prize: number default 50 shared
   game_lottery_chance: number default 20 shared
   ticket_category: string default ""
   ticket_staff_role: string default ""
   ticket_record_channel: string default ""
-  # 💡 closedチケットの移動先カテゴリーと、作成時メンション先ロールです
   # 💡 （未設定の間は移動なし・従来の運営役職メンションへ倒します）
   ticket_closed_category: string default ""
   ticket_mention_role: string default ""
@@ -103,11 +76,9 @@ store guild {
   tsuki_staff_role: string default ""
   role_panels: dict default {}
   recruits: dict default {}
-  # 💡 ジャンル名→{channel_id, channel_name}。募集パネルからゲームチャンネルへ流します
   recruit_routes: dict default {}
   site_contact_cursor: number default -1
   site_contact_attempts: dict default {}
-  # 💡 未設定警告を毎分出さないための印です
   site_poll_warned: boolean default false
 }
 
@@ -116,11 +87,9 @@ store guild {
 store global {
   heartbeat_count: number default 0
   heartbeat_failures: number default 0
-  # 💡 未設定警告を毎分出さないための印です
   heartbeat_warned: boolean default false
 }
 
-# 💡 履歴: ゲーム系コマンドは2026-12-28に廃止しましたが、既存の共有履歴・
 # 💡 ポイント等のデータは削除せず残置します。参加記録は招待者つきで残します
 history shared game_logs {
   limit 10000
@@ -137,7 +106,6 @@ on ready {
 
 # 💡 許可判定: env overrideで上書きされた許可リストにあり、
 # 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
-# 💡 ISO時刻を日本時間の短い表記にします（読めなければ空を返します）
 fn jst_text(value: string) {
   if value == "" {
     return ""
@@ -167,7 +135,6 @@ on guild_join {
   }
 }
 
-# 📌 共通関数
 # 💡 区切り文字入りの保存形式を壊さないよう、入力中の区切りを置換します
 fn sanitize(text: string) {
   let cleaned = replace(text, "|", "／")
@@ -176,7 +143,6 @@ fn sanitize(text: string) {
   return trim(cleaned)
 }
 
-# 💡 リストに値が含まれるか（in演算子が無いため関数で書きます）
 fn list_contains(values: list, target: string) {
   for value in values {
     if value == target {
@@ -185,7 +151,6 @@ fn list_contains(values: list, target: string) {
   }
   return false
 }
-
 
 # 📌 操作パネル共通の変更履歴へ1件記録します（最新200件保持）
 fn ops_record(item: string, item_label: string, before: string, after: string) {
@@ -229,8 +194,6 @@ fn ops_mention_denied(text: string) {
 
 # 💡 登録済み運営役職ロールを本人が持つか（同名ロールの漏れを避けるため、
 # 💡 ロール名ではなく登録ロールIDで引いたロール自体で判定します。
-# 💡 登録は共有storeのstaff_roles（役職名→ロールID）で、影縫・言ノ葉・
-# 💡 紡言の運営判定にも同じ登録が効きます。引けない登録は無視します）
 fn has_registered_role(key: string) {
   let role_id = dict_get(guild_store.staff_roles, key, "")
   # 🔐 @everyoneが登録されていても全員を運営扱いしないよう判定から外します
@@ -244,12 +207,10 @@ fn has_registered_role(key: string) {
   return false
 }
 
-# 💡 日常対応（夜衛以上相当）です
 fn is_staff() {
   return staff_rank() >= 1
 }
 
-# 💡 設定変更（近侍・月主相当）です
 fn is_admin_staff() {
   return staff_rank() >= 4
 }
@@ -273,7 +234,6 @@ fn staff_rank() {
   return rank
 }
 
-
 # 🔗 チャンネル名を平文＋リンクで出します（見れない人にも「不明」にならない形）
 fn channel_link(channel_name: string, channel_id: string) {
   let safe_name = replace(replace(channel_name, "[", "［"), "]", "］")
@@ -283,7 +243,6 @@ fn channel_link(channel_name: string, channel_id: string) {
   return "[#{safe_name}](https://discord.com/channels/{guild.id}/{channel_id})"
 }
 
-# 🔗 IDだけ分かっているチャンネルの平文名＋リンクです（見つからなければIDで出します）
 fn channel_link_by_id(channel_id: string) {
   let found = find_channel(guild, channel_id)
   if found exists {
@@ -292,7 +251,6 @@ fn channel_link_by_id(channel_id: string) {
   return "[#チャンネル {channel_id}](https://discord.com/channels/{guild.id}/{channel_id})"
 }
 
-# 💡 サイト問い合わせの分類コードの日本語表示です（未知の値はそのまま出します）
 fn contact_category_label(category: string) {
   if category == "general" {
     return "一般"
@@ -335,7 +293,6 @@ fn is_distributable_role_id(role_id: string) {
   return true
 }
 
-# 💡 未登録の運営役職名を並べた案内文です（全て登録済みなら空文字）
 fn missing_staff_roles_text() {
   let missing = []
   for pair in [["月主", "tsukishu"], ["近侍", "kinji"], ["月司", "tsukiji"], ["宵守", "yoimori"], ["夜司", "yaji"], ["夜衛", "yaei"]] {
@@ -349,8 +306,6 @@ fn missing_staff_roles_text() {
   return "\n未登録の役職: " + join(missing, "、") + "（未登録の役職は判定に使われません。近侍・月主が /staff-roles set で登録してください）"
 }
 
-# 💡 担当は運営メンバー全員です。登録済み6役職（月主・近侍・月司・
-# 💡 宵守・夜司・夜衛）と、パネル設定時の担当ロールを重複なく集めます
 # 🔐 @everyoneは全員に見えてしまうため担当から外します
 fn all_staff_role_ids(extra_role_id: string) {
   let role_ids = []
@@ -366,7 +321,6 @@ fn all_staff_role_ids(extra_role_id: string) {
   return role_ids
 }
 
-# 💡 作成した部屋を運営メンバー全員が閲覧・送信できるようにします
 fn grant_all_staff_text(target: channel, extra_role_id: string, reason: string) {
   bot_permission manage_roles
   guild_only
@@ -378,7 +332,6 @@ fn grant_all_staff_text(target: channel, extra_role_id: string, reason: string) 
   }
 }
 
-# 💡 専用VCを運営メンバー全員が閲覧・接続できるようにします
 fn grant_all_staff_voice(target: channel, extra_role_id: string, reason: string) {
   bot_permission manage_roles
   guild_only
@@ -418,7 +371,6 @@ fn ticket_mention_text() {
   return all_staff_mention_text(guild_store.ticket_staff_role)
 }
 
-# 🎫 チケット記録を辞書へ保存します
 fn save_ticket(channel_id: string, ticket: dict) {
   let tickets = guild_store.ticket_channels
   tickets[channel_id] = ticket
@@ -442,7 +394,6 @@ fn allocate_ticket_id() {
   return next_id
 }
 
-# 🎫 チケット番号を返します。旧形式のチケットにはこの場で採番して保存します
 fn ticket_id_of(channel_id: string, ticket: dict) {
   let ticket_id = dict_get(ticket, "ticket_id", 0)
   if ticket_id < 1 {
@@ -453,8 +404,6 @@ fn ticket_id_of(channel_id: string, ticket: dict) {
   return ticket_id
 }
 
-# 🎫 状態ごとのチャンネル名です（open: ticket-<id>、closed: closed-<id>、
-# 🎫 cancelled: cancelled-<id>）。idは状態が変わっても同じものを使います
 fn ticket_channel_name(state: string, ticket_id: number) {
   if state == "closed" {
     return "closed-{ticket_id}"
@@ -465,7 +414,6 @@ fn ticket_channel_name(state: string, ticket_id: number) {
   return "ticket-{ticket_id}"
 }
 
-# 🎫 チャンネル名を状態に合わせます（旧形式 ticket-<名前> 等の改名も兼ねます）
 fn rename_ticket_channel(target: channel, ticket: dict, state: string) {
   bot_permission manage_channels
   guild_only
@@ -476,7 +424,6 @@ fn rename_ticket_channel(target: channel, ticket: dict, state: string) {
   return desired
 }
 
-# 🎫 開いているチケット（closed・cancelledでない通常チケット）を探します
 fn open_ticket_channel_id(owner_id: string, kind: string) {
   for channel_id, ticket in guild_store.ticket_channels {
     if dict_get(ticket, "owner_id", "") == owner_id and dict_get(ticket, "kind", "") == kind and dict_get(ticket, "state", "open") == "open" {
@@ -486,7 +433,6 @@ fn open_ticket_channel_id(owner_id: string, kind: string) {
   return ""
 }
 
-# 🎫 閉じた直後の再作成クールダウン（10分）の残り分数です（0なら作成可）
 fn ticket_cooldown_left(owner_id: string, kind: string) {
   let closed_at = dict_get(guild_store.ticket_cooldowns, "{kind}:{owner_id}", "")
   if closed_at == "" {
@@ -499,7 +445,6 @@ fn ticket_cooldown_left(owner_id: string, kind: string) {
   return left
 }
 
-# 🎫 クールダウンを記録します
 fn mark_ticket_cooldown(owner_id: string, kind: string) {
   let cooldowns = guild_store.ticket_cooldowns
   cooldowns["{kind}:{owner_id}"] = now_text()
@@ -639,7 +584,6 @@ fn cancel_ticket(target: channel, ticket: dict) {
   return "cancelled"
 }
 
-# 🎫 closedチケットを再オープンします
 fn reopen_ticket(target: channel, ticket: dict) {
   bot_permission manage_channels, manage_roles
   guild_only
@@ -671,7 +615,6 @@ fn reopen_ticket(target: channel, ticket: dict) {
   }
 }
 
-# 💡 ショップ商品を商品IDで探します。無ければ空のレコードを返します
 fn prune_old_states() {
   let now = timestamp()
   let panels = guild_store.role_panels
@@ -704,8 +647,6 @@ fn save_panel(message_id: string, state: dict) {
   guild_store.role_panels = panels
 }
 
-# 💡 ロールパネルの状態を引きます。セッションに無ければ辞書から復元します。
-# 💡 メッセージIDで引けなければ空を返し、呼び出し側のエラー案内へ倒します
 # 💡 （保持1件を無条件に使うと、古いパネルが別件を操作してしまいます）
 fn load_panel(message_id: string) {
   prune_old_states()
@@ -719,7 +660,6 @@ fn load_panel(message_id: string) {
   return state
 }
 
-# 💡 募集の状態をセッションと辞書の両方へ保持します（複数募集対応）
 fn save_recruit(message_id: string, state: dict) {
   if dict_get(state, "created_at", 0) == 0 {
     dict_set(state, "created_at", timestamp())
@@ -730,10 +670,7 @@ fn save_recruit(message_id: string, state: dict) {
   guild_store.recruits = recruits
 }
 
-# 💡 募集の状態を引きます。セッションに無ければ辞書から復元します。
-# 💡 メッセージIDで引けなければ空を返し、呼び出し側のエラー案内へ倒します
 # 💡 （保持1件を無条件に使うと、古い募集ボタンが別件を操作してしまいます）。
-# 💡 保存先IDはstateの_message_idに入れて返します
 fn load_recruit(message_id: string) {
   prune_old_states()
   if session_exists("recruit:" + message_id) {
@@ -749,7 +686,6 @@ fn load_recruit(message_id: string) {
   return state
 }
 
-# 💡 募集の状態表示（募集中・満員・締切）を返します
 fn recruit_status(state: dict) {
   if dict_get(state, "closed", false) {
     return "締切"
@@ -760,7 +696,6 @@ fn recruit_status(state: dict) {
   return "募集中"
 }
 
-# 💡 募集embedの色は状態で分けます（締切は控えめ、満員は警告色です）
 fn recruit_color(state: dict) {
   let status = recruit_status(state)
   if status == "締切" {
@@ -772,8 +707,6 @@ fn recruit_color(state: dict) {
   return "#5865F2"
 }
 
-# 💡 募集パネルの本文（embedの説明部分）を募集の状態から組み立てます。
-# 💡 見出しはembedのタイトルへ移すため、ここには含めません
 fn recruit_text(state: dict) {
   let participants = dict_get(state, "participants", [])
   let names = dict_get(state, "participant_names", [])
@@ -861,8 +794,6 @@ fn make_private_channel(name: string, kind: string, category_id: string, topic: 
   return created
 }
 
-
-# 💡 参加記録はinvite_join()で招待者を特定して残します（実績集計の元です）
 on member_join {
   bot_permission manage_guild
   let joined = invite_join()
@@ -872,7 +803,6 @@ on member_join {
   }
 }
 
-# 💡 退出もinvite_leave()で参加時の招待者を引いて記録します
 on member_leave {
   bot_permission manage_guild
   let left = invite_leave()
@@ -896,8 +826,6 @@ command ping {
 }
 
 # 📌 /role-panel ロール付与パネル
-# 💡 パネルごとにsendの戻り値（メッセージID）でセッション状態を持ち、
-# 💡 複数パネルを同時に保持できます（辞書にも残して再起動後に復元します）
 command_group role-panel {
   description "ロール付与パネルを投稿します"
   guild_only
@@ -973,7 +901,6 @@ command_group role-panel {
       reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
       stop
     }
-    # 💡 永続ボタンはラベル固定のため、表示名は本文の対応表で示します
     let roles = [role1]
     let labels = [label1]
     if role2 exists {
@@ -1063,7 +990,6 @@ command_group role-panel {
   }
 }
 
-# 💡 ロールパネルのボタン共通処理（押されたメッセージIDで状態を引きます）
 fn toggle_panel_role(slot: number) {
   bot_permission manage_roles
   guild_only
@@ -1131,9 +1057,7 @@ on button role_panel_5 {
   toggle_panel_role(5)
 }
 
-# 🎴 おみくじ専用チャンネル以外なら案内して止めます
 # 💡 許可チャンネルはenv NIGHTCALM_OMIKUJI_CHANNEL_IDS（カンマ区切り）で
-# 💡 設定します。本番では夜凪のおみくじチャンネル、開発環境ではテスト用
 # 💡 チャンネルを入れます。未設定の間はどこでも引けません（設定漏れで
 # 💡 全チャンネルへ広がらないようにするため）
 fn omikuji_channel_denied() {
@@ -1372,13 +1296,11 @@ on button ticket_open {
   }
 }
 
-# 💡 確認画面の「やめる」です（何も作りません）
 on button ticket_open_cancel {
   guild_only
   reply ephemeral "チケットは開きませんでした。"
 }
 
-# 💡 確認画面の「開く」です（本人と運営全員だけが見えるチャンネルを作ります）
 on button ticket_open_confirm {
   bot_permission manage_channels, manage_roles
   guild_only
@@ -1405,7 +1327,6 @@ on button ticket_open_confirm {
   let ticket = {ticket_id: ticket_id, owner_id: author.id, owner_name: author.display_name, opened_at: now_text(), last_activity_at: now_text(), state: "open", priority: "通常"}
   set_ticket_overwrites(created, ticket, true)
   save_ticket(created.id, ticket)
-  # 💡 専用ロール（未設定時は運営役職）へサイレントメンションします
   send created {
     content "{author.mention} さん、チケットを開きました。（担当: {ticket_mention_text()}）"
     silent
@@ -1426,7 +1347,6 @@ on button ticket_open_confirm {
   reply ephemeral "チケット {channel_link(created.name, created.id)} を開きました。"
 }
 
-# 💡 チケット内の「閉じる」ボタン。確認画面を挟んでから閉じます
 on button ticket_close_btn {
   guild_only
   let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
@@ -1472,13 +1392,11 @@ on button ticket_close_btn {
   }
 }
 
-# 💡 close確認画面の「やめる」です
 on button ticket_close_cancel {
   guild_only
   reply ephemeral "チケットは閉じませんでした。"
 }
 
-# 💡 close確認画面の「閉じる」です
 on button ticket_close_confirm {
   bot_permission manage_channels, manage_roles, read_message_history, create_public_threads
   guild_only
@@ -1504,7 +1422,6 @@ on button ticket_close_confirm {
   }
 }
 
-# 💡 closedチケットの「再オープンする」ボタンです
 on button ticket_reopen {
   bot_permission manage_channels, manage_roles
   guild_only
@@ -1558,7 +1475,6 @@ on button ticket_assign {
   reply ephemeral "このチケットの担当になりました。"
 }
 
-# 💡 運営の「優先度」ボタンです（通常→優先→緊急を切り替えます）
 on button ticket_priority {
   guild_only
   let ticket = dict_get(guild_store.ticket_channels, channel.id, {})
@@ -1727,12 +1643,11 @@ command_group tsukigakure {
     let tickets = guild_store.ticket_channels
     tickets[created.id] = {owner_id: member.id, owner_name: member.display_name, opened_at: now_text(), last_activity_at: now_text(), state: "open", kind: "tsukigakure"}
     guild_store.ticket_channels = tickets
-    # 💡 担当の運営役職へサイレントメンションします（通知は届きません）
     send created {
       content "{member.mention} さん、月隠れ相談の部屋を開きました。（担当: {all_staff_mention_text(guild_store.tsuki_staff_role)}）"
       silent
       allow_mentions roles
-        embed {
+      embed {
         title "🌙 月隠れ相談"
         description "月隠れ相談の部屋です。ここは相談者と運営メンバー全員だけが見られます。閉じるときは下の「閉じる」ボタンを使ってください（記録は残しません）。"
         color "#5865F2"
@@ -1821,7 +1736,6 @@ on button tsuki_open {
   }
 }
 
-# 💡 月隠れ相談の確認画面の「開く」です
 on button tsuki_open_confirm {
   bot_permission manage_channels, manage_roles
   guild_only
@@ -1849,7 +1763,6 @@ on button tsuki_open_confirm {
   let tickets = guild_store.ticket_channels
   tickets[created.id] = {owner_id: author.id, owner_name: author.display_name, opened_at: now_text(), last_activity_at: now_text(), state: "open", kind: "tsukigakure"}
   guild_store.ticket_channels = tickets
-  # 💡 担当の運営役職へサイレントメンションします（通知は届きません）
   send created {
     content "{author.mention} さん、月隠れ相談の部屋を開きました。（担当: {all_staff_mention_text(guild_store.tsuki_staff_role)}）"
     silent
@@ -1866,7 +1779,6 @@ on button tsuki_open_confirm {
 
 # 💡 手動で削除されたチケット・月隠れ相談の部屋は、記録が残ると
 # 💡 「すでに開いている」判定などに残り続けるため、記録から除去します
-# 💡 （月隠れ部屋の記録も同じticket_channelsにkind付きで入っています）
 on channel_delete {
   if dict_has(guild_store.ticket_channels, channel.id) {
     let tickets = guild_store.ticket_channels
@@ -1878,8 +1790,6 @@ on channel_delete {
 
 # 📌 /ai ローカルAI（同一マシンのllamaへallow_localで接続）
 # 💡 接続先はbot宣言のallow_local "127.0.0.1:8083"（llama-server）。
-# 💡 モデル名は環境変数NIGHTCALM_AI_MODELで渡します。
-# 💡 dry-run / saba testでは実通信せず、スタブ応答なしとして案内まで通ります
 command ai {
   description "ローカルAIに質問します"
   guild_only
@@ -1897,7 +1807,6 @@ command ai {
   }
   # 💡 本体の自動deferは非ephemeralの「考え中」のため、質問と回答を
   # 💡 本人だけに見せる目的で明示のdefer ephemeralを残します
-  # 💡 （自動defer後に明示deferが来ても成功扱いになる修正済みです）
   defer ephemeral
   try {
     let model = env("NIGHTCALM_AI_MODEL", "local-model")
@@ -1936,8 +1845,6 @@ command ai {
 }
 
 # 📌 /invite 招待リンクと実績
-# 💡 参加・退出はinvite_join() / invite_leave()で記録し、実績は
-# 💡 invite_stats() / invite_stats_for()で集計します（参加・退出・現在数）
 command_group invite {
   description "招待リンクを作成し、招待の記録と実績を確認します"
   guild_only
@@ -2097,7 +2004,6 @@ command_group invite {
       reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
       stop
     }
-    # 💡 チャンネル省略時は、実行したチャンネルへパネル自体を返信します
     if channel exists {
       send channel {
         embed {
@@ -2127,7 +2033,6 @@ command_group invite {
   }
 }
 
-# 💡 招待リンク発行ボタン（作成先はコマンド指定チャンネルか、押した場所です）
 on button invite_issue {
   bot_permission create_instant_invite
   guild_only
@@ -2156,7 +2061,6 @@ on button invite_issue {
 }
 
 # 📌 募集ジャンルの送信先（ゲームチャンネル）対応
-# 💡 対応はguild_store.recruit_routes（ジャンル名→{channel_id, channel_name}）へ
 # 💡 永続化します。選択メニューは件数が構文上固定のため、登録上限は25件です
 fn recruit_route_genres() {
   return sort_list(keys(guild_store.recruit_routes))
@@ -2174,7 +2078,6 @@ fn recruit_genre_choices(current: string) {
   return choices
 }
 
-# 💡 選択中のジャンルは本人単位のセッションへ短時間だけ保持し、モーダル送信で使います
 fn recruit_pending_key() {
   return "recruit_genre:" + guild.id + ":" + author.id
 }
@@ -2213,9 +2116,6 @@ modal recruit_form {
   }
 }
 
-# 📌 募集まわり（作成・パネル・ジャンル対応を /recruit 配下へ統合）
-# 💡 旧 /recruit は /recruit create、旧 /recruit-panel は /recruit panel、
-# 💡 旧 /recruit-route は /recruit route へ移しました
 command_group recruit {
   description "募集の作成・パネル設置・ジャンル対応設定"
   guild_only
@@ -2247,7 +2147,6 @@ command_group recruit {
 
   # 📌 募集パネル（送信権限のないチャンネル用、旧 /recruit-panel）
   # 💡 設置は他の受付パネル（ticket／tsukigakure／invite）と同格で近侍・月主のみ。
-  # 💡 ボタンは永続部品のため再起動後も効き、古いパネルもそのまま使えます。
   # 💡 重複設置しても募集の保存先は投稿ごとに分かれるため、別件を操作しません
   command panel {
     description "募集パネルを設置します（近侍・月主のみ）"
@@ -2261,7 +2160,6 @@ command_group recruit {
       reply ephemeral "実行できませんでした。この操作は近侍・月主（またはサーバー管理権限保持者）だけができます。"
       stop
     }
-    # 💡 チャンネル省略時は、実行したチャンネルへパネル自体を返信します
     if channel exists {
       send channel {
         embed {
@@ -2510,8 +2408,6 @@ command_group recruit {
   }
 }
 
-# 💡 募集パネルのボタンは、ジャンル対応があれば本人だけに見える選択メニューで
-# 💡 ジャンルを選ばせ、無ければそのまま入力フォームを開きます。
 # 💡 選択メニューは件数が構文上固定のため、登録上限25件ぶん分岐を持ちます
 on button recruit_create {
   guild_only
@@ -3146,7 +3042,6 @@ on modal recruit_form {
   save_recruit(sent.id, state)
 }
 
-# 💡 募集ボタンは押されたメッセージIDで募集を引きます（複数募集対応）
 on button recruit_join {
   if member_store.blacklisted {
     reply ephemeral "募集に参加できませんでした。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
@@ -3266,7 +3161,6 @@ on button recruit_toggle {
     reply ephemeral "募集を再開しました。"
   }
 }
-
 
 # 📌 /staff-roles 運営役職ロールの登録
 # 💡 登録は共有storeのstaff_rolesへ入り、影縫・言ノ葉・紡言の運営判定にも効きます
@@ -3431,7 +3325,6 @@ command_group staff-roles {
 # 📌 /owner Botオーナー専用（bot_owner_only＋env overrideで実効化）
 # 💡 オーナーは環境変数NIGHTCALM_OWNER_IDSの本人だけです（未設定なら誰も実行不可）。
 # 💡 許可・ブラックリストの変更はenv overrideとして共有storeへ入り、5体すべてへ
-# 💡 効きます。環境変数の初期リストも削除印で無効化でき、再度追加で戻ります。
 # 💡 現在のサーバーが対象のallow-remove・blacklist-addでは、返信の後に
 # 💡 leave_guildでBot自身が退出します（他サーバーは次回そのサーバーへ参加したときに退出します）
 command_group owner {
@@ -3531,10 +3424,10 @@ command_group owner {
       reply ephemeral "サーバー {guild_id} をブラックリストへ登録しました（現在 {count(updated)} 件、5体すべてに反映されます）。このサーバーから退出します。"
       leave_guild guild reason "ブラックリストに登録されました"
     } else { if already {
-      reply ephemeral "サーバー {guild_id} はすでにブラックリストにあります（現在 {count(updated)} 件）。"
-    } else {
-      reply ephemeral "サーバー {guild_id} をブラックリストへ登録しました（現在 {count(updated)} 件、5体すべてに反映されます）。参加中の場合は次回そのサーバーへ参加したときに退出します。"
-    } }
+        reply ephemeral "サーバー {guild_id} はすでにブラックリストにあります（現在 {count(updated)} 件）。"
+      } else {
+        reply ephemeral "サーバー {guild_id} をブラックリストへ登録しました（現在 {count(updated)} 件、5体すべてに反映されます）。参加中の場合は次回そのサーバーへ参加したときに退出します。"
+      } }
   }
 
   command blacklist-remove {
@@ -3573,7 +3466,6 @@ command_group owner {
   }
 }
 
-# 💡 サーバーIDの形式確認（17〜20桁の数字）
 fn valid_guild_id(guild_id: string) {
   if count(guild_id) < 17 or count(guild_id) > 20 {
     return false
@@ -3623,7 +3515,6 @@ schedule heartbeat {
 }
 
 # 📨 サイト問い合わせ取り込み（Discord IDのある問い合わせをチケット化します）
-# 💡 contacts APIで詳細を取り、チケット作成後にチャンネルIDを書き戻します。
 # 💡 IDの無い件・書き戻し済みの件は飛ばし、失敗は10回まで再試行します
 # 🔐 取り込み対象はenv（NIGHTCALM_SITE_CONTACT_GUILD_IDS）で指定した
 # 🔐 サーバーだけです。開発環境等でチケット受付を設定しても、サイト
@@ -3707,12 +3598,11 @@ schedule site_contact_poll {
         if item.wantsReply {
           wants = "希望する"
         }
-        # 💡 担当の運営役職へサイレントメンションします（通知は届きません）
         send created {
           content "<@{item.discordId}> さん（担当: {ticket_mention_text()}）"
           silent
           allow_mentions roles
-                embed {
+          embed {
             title truncate_text("📩 サイトのお問い合わせを受け付けました（受付番号 {item.number}）", 200)
             description "呼び名：{item.displayName}\n分類：{contact_category_label(item.category)}\n件名：{item.subject}\n返信希望：{wants}\n受付日時：{jst_text(item.createdAt)}（日本時間）\n\n{truncate_text(item.body, 3500)}"
             color "#5865F2"
@@ -3770,7 +3660,6 @@ schedule cleanup_old_states {
   log "古いロールパネル・募集の掃除を行いました"
 }
 
-# 🎫 チケット内の発言で最終活動時刻を更新します（放置判定用）
 on message {
   guild_only
   if not message.author.bot and dict_has(guild_store.ticket_channels, channel.id) {
@@ -3784,7 +3673,6 @@ on message {
 }
 
 # 🎫 チケットの定期保守（1時間ごと）
-# 🎫 旧形式の名前を ticket-<id> / closed-<id> / cancelled-<id> へ改名し、
 # 🎫 closed・cancelledは7日後に削除、未担当は24時間で再通知、
 # 🎫 放置は警告のうえ自動closeします（月隠れ相談は改名・保持の対象外）
 schedule ticket_maintenance {
@@ -3799,8 +3687,6 @@ schedule ticket_maintenance {
       log "チケット保守: 消えたチャンネルの記録を除去しました（{channel_id}）"
       continue
     }
-    # 🎫 旧形式（ticket-<名前> / closed-ticket-<名前> 等）の既存チケットも
-    # 🎫 状態に合わせた新形式へ改名します（月隠れ相談は対象外）
     if dict_get(ticket, "kind", "") != "tsukigakure" {
       let desired_name = ticket_channel_name(dict_get(ticket, "state", "open"), ticket_id_of(channel_id, ticket))
       if target.name != desired_name {
@@ -3842,7 +3728,6 @@ schedule ticket_maintenance {
         }
       }
     }
-    # 💡 7日発言が無ければ警告し、さらに1日無ければ自動で閉じます
     let last_activity = dict_get(ticket, "last_activity_at", dict_get(ticket, "opened_at", now_text()))
     if days_between(last_activity, now_text()) >= 7 {
       if dict_get(ticket, "warned_at", "") == "" {
