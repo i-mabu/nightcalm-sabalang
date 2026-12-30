@@ -164,6 +164,7 @@ extension kagenui_temp_vc {
     dict_set(info, "participants_omitted", omitted)
     if joining and not target_member.bot {
       dict_set(info, "empty_since", 0)
+      dict_set(info, "stale_occupancy_at", 0)
       dict_set(info, "delete_failed_at", 0)
     }
     meta[channel_id] = info
@@ -261,6 +262,53 @@ extension kagenui_temp_vc {
     return open_humans
   }
 
+  # 🎙️ 参加者記録の最終退出時刻です（退出記録が無ければ0）
+  fn temp_vc_last_left_at(info: dict) {
+    let last_left_at = 0
+    for entry in dict_get(info, "participants", []) {
+      let left_at = dict_get(entry, "left_at", 0)
+      if left_at > last_left_at {
+        last_left_at = left_at
+      }
+    }
+    return last_left_at
+  }
+
+  # 🎙️ 音声状態キャッシュのずれとして空扱いへ回復できるかです
+  # 💡 参加者一覧では入室中・Botのみに見えても、退出記録の無い人が
+  # 💡 0人で最終退出から30分以上経っていれば、キャッシュに残った
+  # 💡 古い音声状態とみなします（空の一時VCが残り続けるのを防ぎます。
+  # 💡 退出記録の無い人がいる分と、退出記録自体が無い分は回復しません）
+  fn temp_vc_stale_occupancy(info: dict) {
+    if temp_vc_open_humans(info) > 0 {
+      return false
+    }
+    let last_left_at = temp_vc_last_left_at(info)
+    if last_left_at == 0 {
+      return false
+    }
+    return timestamp() - last_left_at >= 1800
+  }
+
+  # 🎙️ キャッシュずれ回復の判定の中身を警告ログへ残します
+  # 💡 空確認の開始時に1回だけ出すため、毎分の掃除では連投しません
+  fn temp_vc_warn_stale_occupancy(target: channel, occupancy: string, info: dict) {
+    let member_ids = []
+    let humans = 0
+    for vc_member in target.members {
+      append(member_ids, vc_member.id)
+      if not vc_member.bot {
+        humans += 1
+      }
+    }
+    let ids_text = join(member_ids, ",")
+    if ids_text == "" {
+      ids_text = "なし"
+    }
+    let last_left_at = temp_vc_last_left_at(info)
+    log warn "一時VCの音声状態キャッシュずれを検知し、空として空確認を開始します（チャンネル: {target.name} / {target.id}、判定: {occupancy}、member_count: {target.member_count}、キャッシュ上のメンバーID: {ids_text}、キャッシュ上の人数: {count(member_ids)}（人 {humans}）、退出記録の無い人: 0、最終退出: {last_left_at}、最終退出からの経過秒: {timestamp() - last_left_at}）"
+  }
+
   # 🎙️ 一時VCの入室状態です（occupied／bot_only／empty）
   # 💡 人数と参加者一覧が食い違う場合は、参加者不明として入室中扱いに
   # 💡 します（確認できないものは空とみなしません）
@@ -309,6 +357,10 @@ extension kagenui_temp_vc {
     let changed = false
     if dict_get(info, "empty_since", 0) > 0 {
       dict_set(info, "empty_since", 0)
+      changed = true
+    }
+    if dict_get(info, "stale_occupancy_at", 0) > 0 {
+      dict_set(info, "stale_occupancy_at", 0)
       changed = true
     }
     if confirmed {
@@ -367,19 +419,36 @@ extension kagenui_temp_vc {
     let target = find_channel(guild, channel_id)
     let info_now = dict_get(guild_store.vc_temp_meta, channel_id, {})
     let grace_seconds = temp_vc_effective_grace(info_now)
+    let occupancy = ""
+    let stale_started = false
     if target exists {
-      let occupancy = temp_vc_occupancy(target)
-      if occupancy == "occupied" {
-        temp_vc_clear_empty(channel_id, true)
-        return false
+      occupancy = temp_vc_occupancy(target)
+      if occupancy == "occupied" or (occupancy == "bot_only" and grace_seconds == 0) {
+        if temp_vc_stale_occupancy(info_now) {
+          # 💡 音声状態キャッシュのずれとして、空扱いで下の空確認・
+          # 💡 猶予へ進めます（警告と空確認の数え直しは開始時の
+          # 💡 1回だけにし、毎分の掃除で連投・先延ばししません）
+          let stale_at = dict_get(info_now, "stale_occupancy_at", 0)
+          let empty_before = dict_get(info_now, "empty_since", 0)
+          if stale_at == 0 or empty_before == 0 or empty_before < stale_at {
+            stale_started = true
+          }
+        } else {
+          # 💡 入室中と分かったら古い空確認・猶予を取り消します
+          # 💡 （Botだけが残っている場合も、猶予無効サーバーでは
+          # 💡 読み上げBotの居残りを空とみなして消しません。
+          # 💡 猶予有効サーバーでは空として猶予を始めます）
+          temp_vc_clear_empty(channel_id, true)
+          return false
+        }
       }
-      if occupancy == "bot_only" and grace_seconds == 0 {
-        # 💡 Botだけが残っている場合は、猶予無効サーバーでは消しません
-        # 💡 （読み上げBotの居残りを空とみなして切断しないためです。
-        # 💡 猶予有効サーバーでは空として猶予を始めます）
-        temp_vc_clear_empty(channel_id, true)
-        return false
-      }
+    }
+    if target exists and temp_vc_open_humans(info_now) > 0 and (occupancy == "empty" or (occupancy == "bot_only" and grace_seconds > 0)) {
+      # 🔐 参加者一覧は空判定でも退出記録の無い人が残っている矛盾では、
+      # 🔐 空確認・猶予を取り消して削除へ進みません（その人が退出した
+      # 🔐 時点から空確認・猶予を数え直し、即時削除を防ぎます）
+      temp_vc_clear_empty(channel_id, false)
+      return false
     }
     if target exists and dict_get(info_now, "hold", false) {
       # 🔐 保全中は猶予の有無によらず削除しません（通報対応用）
@@ -396,12 +465,20 @@ extension kagenui_temp_vc {
         empty_since = timestamp()
         dict_set(info_grace, "empty_since", empty_since)
       }
-      if empty_since == 0 {
+      if empty_since == 0 or stale_started {
+        # 💡 キャッシュずれ回復の開始時は、古い空確認を引き継がず
+        # 💡 猶予を数え直します（警告はこの開始時に1回だけ出します）
         empty_since = timestamp()
         dict_set(info_grace, "empty_since", empty_since)
         dict_set(info_grace, "grace_seconds", grace_seconds)
+        if stale_started {
+          dict_set(info_grace, "stale_occupancy_at", empty_since)
+        }
         meta_grace[channel_id] = info_grace
         guild_store.vc_temp_meta = meta_grace
+        if stale_started {
+          temp_vc_warn_stale_occupancy(target, occupancy, info_now)
+        }
         temp_vc_snapshot(channel_id, grace_seconds, false)
         return false
       }
@@ -414,9 +491,9 @@ extension kagenui_temp_vc {
         return false
       }
       # 🔐 猶予を過ぎても、退出記録の無い人が残っていれば消しません
-      # 🔐 （参加者一覧の欠落で通話中と分からない場合の最後の歯止め。
-      # 🔐 空確認から7日を超えた分だけ、退出取りこぼしとして片付けます）
-      if temp_vc_open_humans(info_grace) > 0 and timestamp() - empty_since < 604800 {
+      # 🔐 （参加者一覧の欠落で通話中と分からない場合の最後の歯止めです）
+      if temp_vc_open_humans(info_grace) > 0 {
+        temp_vc_clear_empty(channel_id, false)
         return false
       }
     }
@@ -425,12 +502,29 @@ extension kagenui_temp_vc {
       # 🔐 （掃除の最中に入室した人は音声状態キャッシュへまだ反映
       # 🔐 されず、空に見えることがあります。60秒の空確認を挟み、
       # 🔐 その間の入室で取り消される形にします）
+      if stale_started {
+        # 💡 キャッシュずれ回復の開始時は、古い空確認を引き継がず
+        # 💡 60秒を数え直します（警告はこの開始時に1回だけ出します）
+        let meta_stale = guild_store.vc_temp_meta
+        let info_stale = dict_get(meta_stale, channel_id, {})
+        if count(info_stale) == 0 {
+          info_stale = {key: "", number: 0, created_at: 0, empty_since: 0, participants: []}
+        }
+        let stale_now = timestamp()
+        dict_set(info_stale, "empty_since", stale_now)
+        dict_set(info_stale, "stale_occupancy_at", stale_now)
+        meta_stale[channel_id] = info_stale
+        guild_store.vc_temp_meta = meta_stale
+        temp_vc_warn_stale_occupancy(target, occupancy, info_now)
+        return false
+      }
       let empty_since = temp_vc_mark_empty(channel_id)
       if timestamp() - empty_since < 60 {
         return false
       }
       let info_confirm = dict_get(guild_store.vc_temp_meta, channel_id, {})
-      if temp_vc_open_humans(info_confirm) > 0 and timestamp() - empty_since < 604800 {
+      if temp_vc_open_humans(info_confirm) > 0 {
+        temp_vc_clear_empty(channel_id, false)
         return false
       }
     }
@@ -440,13 +534,18 @@ extension kagenui_temp_vc {
       let target_recheck = find_channel(guild, channel_id)
       if target_recheck exists {
         let occupancy_recheck = temp_vc_occupancy(target_recheck)
-        if occupancy_recheck == "occupied" or (occupancy_recheck == "bot_only" and grace_seconds == 0) {
-          temp_vc_clear_empty(channel_id, true)
-          return false
-        }
         let info_recheck = dict_get(guild_store.vc_temp_meta, channel_id, {})
-        let empty_since_recheck = dict_get(info_recheck, "empty_since", 0)
-        if temp_vc_open_humans(info_recheck) > 0 and (empty_since_recheck == 0 or timestamp() - empty_since_recheck < 604800) {
+        if occupancy_recheck == "occupied" or (occupancy_recheck == "bot_only" and grace_seconds == 0) {
+          # 💡 再確認でも同じキャッシュずれ回復を適用します（空確認を
+          # 💡 終えた分が occupied に戻って残り続けないようにします。
+          # 💡 回復に当てはまらなければ入室中として取り消します）
+          if not temp_vc_stale_occupancy(info_recheck) {
+            temp_vc_clear_empty(channel_id, true)
+            return false
+          }
+        }
+        if temp_vc_open_humans(info_recheck) > 0 {
+          temp_vc_clear_empty(channel_id, false)
           return false
         }
         target = target_recheck
@@ -559,9 +658,10 @@ extension kagenui_temp_vc {
       }
       let created_at = dict_get(info, "created_at", 0)
       let empty_since = dict_get(info, "empty_since", 0)
-      # 💡 空確認・猶予の途中は読み直しません（入室があれば参加者記録側で
-      # 💡 空確認が取り消され、期限が来た掃除で入室状態を確かめ直します）
-      if empty_since > 0 {
+      # 💡 空確認・猶予の途中でも、退出記録の無い人が残っている分は
+      # 💡 読み直します（在室中・矛盾と分かれば古い空確認・猶予を
+      # 💡 取り消し、退出直後の即時削除を防ぐためです）
+      if empty_since > 0 and temp_vc_open_humans(info) == 0 {
         let wait_seconds = temp_vc_effective_grace(info)
         if wait_seconds < 60 {
           wait_seconds = 60
@@ -569,15 +669,9 @@ extension kagenui_temp_vc {
         if timestamp() - empty_since < wait_seconds {
           continue
         }
-        if temp_vc_open_humans(info) > 0 and timestamp() - empty_since < 604800 {
-          continue
-        }
       }
-      # 💡 入室中と確認済みの分は10分間読み直しません（退出時は音声
-      # 💡 イベント側で直接判定します。掃除のたびの全件取得を避けます）
-      if empty_since == 0 and temp_vc_open_humans(info) > 0 and timestamp() - dict_get(info, "occupancy_checked_at", 0) < 600 {
-        continue
-      }
+      # 💡 入室中と確認済みの分も毎回読み直します（音声状態キャッシュの
+      # 💡 ずれや古い空確認を、確認済み時刻で省略して見逃さないためです）
       if empty_since > 0 or created_at == 0 or timestamp() - created_at >= 60 {
         delete_temp_vc(temp_id, false)
       }

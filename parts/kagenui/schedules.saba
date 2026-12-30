@@ -14,8 +14,8 @@ extension kagenui_schedules {
   }
 
   # 🎙️ 空の一時VCを定期的に掃除します（全サーバー共通の受け皿）
-  # 💡 空確認（60秒）を終えた分・猶予経過分・削除失敗で残った分だけを
-  # 💡 消します。確認待ちと入室確認済みの分は掃除側で読み直しを省きます
+  # 💡 空確認（60秒）を終えた分・猶予経過分・削除失敗で残った分を
+  # 💡 消します。入室中・矛盾の分も毎回読み直して古い空確認を直します
   schedule temp_vc_grace_sweep {
     every 1 minutes
     bot_permission manage_channels
