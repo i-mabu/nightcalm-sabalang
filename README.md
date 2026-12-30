@@ -68,7 +68,7 @@ single purpose) stays in one file.
   Kotonoha, Tsumugikoto) — and game history is shared, so Kagenui's
   `/game-logs` and `/game-stats` also show Seito's games
 - **Seito**: all 10 commands implemented (approximations included):
-  `/ping`, `/role-panel`, `/omikuji` (dedicated channel only, see `NIGHTCALM_OMIKUJI_CHANNEL_IDS`), `/ticket` (with conversation-summary records),
+  `/ping`, `/role-panel`, `/omikuji` (dedicated channel only, see `NIGHTCALM_OMIKUJI_CHANNEL_IDS`; fortune-slip display with slip number, a poem, eight fortune categories, and lucky color/item), `/ticket` (with conversation-summary records),
   `/tsukigakure`, `/ai` (local LLM via
   `allow_local`), `/invite` (with invite tracking), `/recruit` (create/panel/route: recruitment creation, panel for channels where members cannot send messages, and genre-to-channel routing),
   `/staff-roles`, `/owner`; plus heartbeat and site-inquiry intake
