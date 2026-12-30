@@ -24,7 +24,7 @@ bot "kagenui" {
     max_bytes 262144
   }
   env {
-    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_VC_DELETE_GRACE_GUILD_IDS", "NIGHTCALM_VC_DELETE_GRACE_SECONDS"
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_VC_DELETE_GRACE_GUILD_IDS", "NIGHTCALM_VC_DELETE_GRACE_SECONDS", "NIGHTCALM_VC_HISTORY_RETENTION_DAYS"
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
   }
 }
@@ -61,6 +61,14 @@ store guild {
   # 💡 生成中は「pending:メンバーID」キーで予約し、二重生成と
   # 💡 同時生成での番号重複を防ぎます
   vc_temp_meta: dict default {}
+  # 🎙️ 削除済み一時VCの履歴（チャンネルID→関係情報一式）。
+  # 🎙️ VC削除と同時に参加者記録が消えないよう、削除時にここへ
+  # 🎙️ 控えます。既定90日で自動失効し、保全中の案件は残します
+  vc_temp_history: dict default {}
+  # 🎙️ 履歴の索引（ユーザーID→チャンネルID一覧／削除日（日本時間
+  # 🎙️ YYYY-MM-DD）→チャンネルID一覧）。後から引ける形にします
+  vc_temp_history_by_user: dict default {}
+  vc_temp_history_by_date: dict default {}
   # 💡 メンバーID→最後に一時VC生成を始めた時刻（短時間の二重生成防止）
   vc_create_locks: dict default {}
   staff_roles: dict default {} shared

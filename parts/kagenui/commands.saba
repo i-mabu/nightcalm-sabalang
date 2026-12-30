@@ -581,6 +581,10 @@ extension kagenui_commands {
       dict_set(info_hold, "held_at", timestamp())
       dict_set(info_hold, "held_by", author.id)
       dict_set(info_hold, "hold_reminded_at", 0)
+      # 🎙️ 保全の実行記録を残し、削除後の履歴へ控えます
+      let hold_events = dict_get(info_hold, "hold_events", [])
+      append(hold_events, {action: "hold", by: author.id, at: timestamp()})
+      dict_set(info_hold, "hold_events", hold_events)
       meta_hold[target.id] = info_hold
       guild_store.vc_temp_meta = meta_hold
       send_log_to(guild_store.ops_channel_id, "**チャンネル** {channel_label(target.name, target.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\n一時VCを保全しました。解除するまで削除されません。", "temp_vc_grace")
@@ -616,6 +620,11 @@ extension kagenui_commands {
       dict_set(info_release, "grace_seconds", 0)
       dict_set(info_release, "delete_failed_at", 0)
       dict_set(info_release, "snapshot_at", 0)
+      # 🎙️ 保全解除の実行記録を残し、削除後の履歴へ控えます
+      # 🎙️ （解除でheld_at等は消えるため、こちらが正本になります）
+      let release_events = dict_get(info_release, "hold_events", [])
+      append(release_events, {action: "release", by: author.id, at: timestamp()})
+      dict_set(info_release, "hold_events", release_events)
       meta_release[target.id] = info_release
       guild_store.vc_temp_meta = meta_release
       send_log_to(guild_store.ops_channel_id, "**チャンネル** {channel_label(target.name, target.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\n一時VCの保全を解除しました。", "temp_vc_grace")

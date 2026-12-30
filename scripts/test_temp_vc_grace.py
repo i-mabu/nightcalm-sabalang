@@ -771,6 +771,105 @@ def check_excluded_event_vc() -> None:
         fake.close()
 
 
+# 💡 削除後も関係情報が履歴として残り、索引で引けて失効する
+def check_history_archive() -> None:
+    """💡 履歴・索引・hold記録・スナップショット・失効を確かめる。"""
+    fake, guild, member, temp, operator = build({
+        "NIGHTCALM_VC_DELETE_GRACE_GUILD_IDS": GRACE_GUILD_ID,
+        "NIGHTCALM_VC_DELETE_GRACE_SECONDS": "600",
+        "NIGHTCALM_VC_HISTORY_RETENTION_DAYS": "1",
+    })
+    try:
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        # 💡 猶予開始でスナップショットが記録へ残る
+        meta = temp_meta(fake, guild, temp)
+        assert meta["snapshots"], "スナップショットが記録されていません"
+        assert meta["snapshots"][0]["participants"], meta["snapshots"]
+        # 💡 hold／releaseの実行記録が残る
+        fake.run_command(
+            "vc-auto hold", {"target": temp},
+            member=operator, guild=guild)
+        fake.run_command(
+            "vc-auto release", {"target": temp},
+            member=operator, guild=guild)
+        fake.set_clock(fake.clock + timedelta(seconds=660))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.deleted, "猶予経過後の一時VCが消えていません"
+        history = fake.store._data[
+            ("guild", guild.id, "vc_temp_history")][temp.id]
+        assert history["channel_name"] == temp.name, history
+        assert history["guild_id"] == guild.id, history
+        assert history["lobby_id"], history
+        assert history["category_id"], history
+        assert history["created_at"] > 0, history
+        assert history["deleted_at"] >= history["created_at"], history
+        assert history["deleted_date"], history
+        assert history["delete_reason"] == "deleted", history
+        assert history["snapshots"], history
+        actions = [event["action"] for event in history["hold_events"]]
+        assert actions == ["hold", "release"], history["hold_events"]
+        assert all(event["by"] for event in history["hold_events"])
+        participants = history["participants"]
+        assert participants[0]["id"] == member.id, participants
+        assert participants[0]["joined_at"] > 0, participants
+        assert participants[0]["left_at"] >= participants[0]["joined_at"]
+        assert participants[0]["stay_known"], participants
+        # 💡 ユーザー別・削除日別の索引で引ける
+        by_user = fake.store._data[
+            ("guild", guild.id, "vc_temp_history_by_user")]
+        assert temp.id in by_user[member.id], by_user
+        by_date = fake.store._data[
+            ("guild", guild.id, "vc_temp_history_by_date")]
+        assert temp.id in by_date[history["deleted_date"]], by_date
+        # 💡 保持期間（1日）を過ぎたら失効し、索引からも消える
+        fake.set_clock(fake.clock + timedelta(days=2))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.id not in fake.store._data[
+            ("guild", guild.id, "vc_temp_history")], \
+            "保持期間を過ぎた履歴が残っています"
+        by_user = fake.store._data[
+            ("guild", guild.id, "vc_temp_history_by_user")]
+        assert temp.id not in by_user.get(member.id, []), by_user
+        print("temp vc history archive ok")
+    finally:
+        fake.close()
+
+
+# 💡 保全中の案件の履歴は保持期間を過ぎても失効しない
+def check_history_hold_exempt() -> None:
+    """💡 hold中の履歴が失効対象から外れることを確かめる。"""
+    fake, guild, member, temp, operator = build({
+        "NIGHTCALM_VC_HISTORY_RETENTION_DAYS": "1",
+    })
+    try:
+        old = int(fake.clock.timestamp()) - 86400 * 30
+        fake.store._data[("guild", guild.id, "vc_temp_history")] = {
+            "200000000000000070": {
+                "channel_id": "200000000000000070",
+                "deleted_at": old, "deleted_date": "2026-11-30",
+                "hold": True,
+                "participants": [{"id": member.id}],
+            },
+            "200000000000000071": {
+                "channel_id": "200000000000000071",
+                "deleted_at": old, "deleted_date": "2026-11-30",
+                "hold": False,
+                "participants": [{"id": member.id}],
+            },
+        }
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        history = fake.store._data[
+            ("guild", guild.id, "vc_temp_history")]
+        assert "200000000000000070" in history, \
+            "保全中の履歴が失効しています"
+        assert "200000000000000071" not in history, \
+            "保全中でない古い履歴が残っています"
+        print("temp vc history hold exempt ok")
+    finally:
+        fake.close()
+
+
 def main() -> None:
     """💡 猶予あり・なしの両方を流す。"""
     check_grace()
@@ -794,6 +893,8 @@ def main() -> None:
     check_contradiction_clears_grace()
     check_sweep_rereads_occupied()
     check_excluded_event_vc()
+    check_history_archive()
+    check_history_hold_exempt()
 
 
 if __name__ == "__main__":
