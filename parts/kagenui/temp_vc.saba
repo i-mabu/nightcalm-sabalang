@@ -227,10 +227,18 @@ extension kagenui_temp_vc {
   # 🔐 URLは秘匿クエリを伏せ、ファイル名・説明もマスキングします
   fn vc_message_attachments(msg: message) {
     let attachments = []
-    for att in msg.attachments {
-      if count(attachments) < 10 {
-        append(attachments, {id: att.id, filename: truncate_text(mask_secrets(att.filename), 200), size: att.size, content_type: att.content_type, extension: att.extension, url: mask_url(att.url), width: att.width, height: att.height, duration_seconds: att.duration_seconds, spoiler: att.spoiler, description: truncate_text(mask_secrets(att.description), 300), is_image: att.is_image, is_video: att.is_video, is_audio: att.is_audio, is_gif: att.is_gif})
+    if msg.attachment_count == 0 {
+      return attachments
+    }
+    try {
+      for att in msg.attachments {
+        if count(attachments) < 10 {
+          append(attachments, {id: att.id, filename: truncate_text(mask_secrets(att.filename), 200), size: att.size, content_type: att.content_type, extension: att.extension, url: mask_url(att.url), width: att.width, height: att.height, duration_seconds: att.duration_seconds, spoiler: att.spoiler, description: truncate_text(mask_secrets(att.description), 300), is_image: att.is_image, is_video: att.is_video, is_audio: att.is_audio, is_gif: att.is_gif})
+        }
       }
+    } catch error {
+      # 💡 添付メタ情報が取れなくても本文の控えは続けます
+      log warn "VC内テキストの添付メタ情報を控えられませんでした: {error.message}"
     }
     return attachments
   }
@@ -246,35 +254,63 @@ extension kagenui_temp_vc {
     if msg.content == "" and msg.attachment_count == 0 and msg.sticker_count == 0 and msg.embed_count == 0 {
       return {}
     }
+    # 💡 一覧系の項目は実行系で空の表し方が違う場合があるため、
+    # 💡 件数が0の分は回さず、取れなくても本文の控えは続けます
     let embeds = []
-    for emb in msg.embeds {
-      if count(embeds) < 5 {
-        append(embeds, {title: truncate_text(mask_secrets_upto(dict_get(emb, "title", ""), 300), 256), description: truncate_text(mask_secrets_upto(dict_get(emb, "description", ""), 1000), 1000), url: mask_url(dict_get(emb, "url", ""))})
+    if msg.embed_count > 0 {
+      try {
+        for emb in msg.embeds {
+          if count(embeds) < 5 {
+            append(embeds, {title: truncate_text(mask_secrets_upto(dict_get(emb, "title", ""), 300), 256), description: truncate_text(mask_secrets_upto(dict_get(emb, "description", ""), 1000), 1000), url: mask_url(dict_get(emb, "url", ""))})
+          }
+        }
+      } catch error {
+        log warn "VC内テキストの埋め込みを控えられませんでした: {error.message}"
       }
     }
     let stickers = []
-    for sticker in msg.stickers {
-      if count(stickers) < 5 {
-        append(stickers, {id: sticker.id, name: sticker.name, format: sticker.format})
+    if msg.sticker_count > 0 {
+      try {
+        for sticker in msg.stickers {
+          if count(stickers) < 5 {
+            append(stickers, {id: sticker.id, name: sticker.name, format: sticker.format})
+          }
+        }
+      } catch error {
+        log warn "VC内テキストのスタンプを控えられませんでした: {error.message}"
       }
     }
     let mention_ids = []
-    for mentioned in msg.mentions {
-      if count(mention_ids) < 20 {
-        append(mention_ids, mentioned.id)
+    if msg.mention_count > 0 {
+      try {
+        for mentioned in msg.mentions {
+          if count(mention_ids) < 20 {
+            append(mention_ids, mentioned.id)
+          }
+        }
+      } catch error {
+        log warn "VC内テキストのメンションを控えられませんでした: {error.message}"
       }
     }
     let role_mention_ids = []
-    for mentioned_role in msg.role_mentions {
-      if count(role_mention_ids) < 20 {
-        append(role_mention_ids, mentioned_role.id)
+    try {
+      for mentioned_role in msg.role_mentions {
+        if count(role_mention_ids) < 20 {
+          append(role_mention_ids, mentioned_role.id)
+        }
       }
+    } catch error {
+      log warn "VC内テキストのロールメンションを控えられませんでした: {error.message}"
     }
     let channel_mention_ids = []
-    for mentioned_channel in msg.channel_mentions {
-      if count(channel_mention_ids) < 20 {
-        append(channel_mention_ids, mentioned_channel.id)
+    try {
+      for mentioned_channel in msg.channel_mentions {
+        if count(channel_mention_ids) < 20 {
+          append(channel_mention_ids, mentioned_channel.id)
+        }
       }
+    } catch error {
+      log warn "VC内テキストのチャンネルメンションを控えられませんでした: {error.message}"
     }
     return {id: msg.id, channel_id: channel_id, author_id: msg.author.id, author_name: msg.author.name, author_display_name: msg.author.display_name, author_bot: msg.author.bot, webhook_id: msg.webhook_id, type: msg.type, content: mask_secrets_upto(msg.content, 4000), created_at: msg.created_at, recorded_at: timestamp(), edited_at: msg.edited_at, attachments: vc_message_attachments(msg), attachment_count: msg.attachment_count, embeds: embeds, embed_count: msg.embed_count, stickers: stickers, sticker_count: msg.sticker_count, reference_id: msg.reference_id, mention_ids: mention_ids, role_mention_ids: role_mention_ids, channel_mention_ids: channel_mention_ids, mention_everyone: msg.mention_everyone, pinned: msg.pinned, edits: [], edits_omitted: 0, deleted_at: 0, source: source}
   }
@@ -299,13 +335,13 @@ extension kagenui_temp_vc {
   fn vc_message_container(channel_id: string) {
     if is_vc_excluded(channel_id) {
       let record = dict_get(guild_store.vc_excluded_channels, channel_id, {})
-      return {kind: "excluded", messages: dict_get(record, "messages", []), messages_omitted: dict_get(record, "messages_omitted", 0), messages_backfilled_at: dict_get(record, "messages_backfilled_at", 0), messages_backfill_attempted_at: dict_get(record, "messages_backfill_attempted_at", 0)}
+      return {kind: "excluded", messages: dict_get(record, "messages", []), messages_omitted: dict_get(record, "messages_omitted", 0), messages_backfilled_at: dict_get(record, "messages_backfilled_at", 0), messages_backfill_attempted_at: dict_get(record, "messages_backfill_attempted_at", 0), messages_backfill_failed_at: dict_get(record, "messages_backfill_failed_at", 0)}
     }
     if is_temp_vc(channel_id) {
       let info = dict_get(guild_store.vc_temp_meta, channel_id, {})
-      return {kind: "temp", messages: dict_get(info, "messages", []), messages_omitted: dict_get(info, "messages_omitted", 0), messages_backfilled_at: dict_get(info, "messages_backfilled_at", 0), messages_backfill_attempted_at: dict_get(info, "messages_backfill_attempted_at", 0)}
+      return {kind: "temp", messages: dict_get(info, "messages", []), messages_omitted: dict_get(info, "messages_omitted", 0), messages_backfilled_at: dict_get(info, "messages_backfilled_at", 0), messages_backfill_attempted_at: dict_get(info, "messages_backfill_attempted_at", 0), messages_backfill_failed_at: dict_get(info, "messages_backfill_failed_at", 0)}
     }
-    return {kind: "", messages: [], messages_omitted: 0, messages_backfilled_at: 0, messages_backfill_attempted_at: 0}
+    return {kind: "", messages: [], messages_omitted: 0, messages_backfilled_at: 0, messages_backfill_attempted_at: 0, messages_backfill_failed_at: 0}
   }
 
   # 🎙️ 控え一覧を保存先へ書き戻します（他の記録は壊しません）
@@ -453,10 +489,11 @@ extension kagenui_temp_vc {
     return vc_messages_save(channel_id, updated, dict_get(container, "messages_omitted", 0))
   }
 
-  # 🎙️ 既存のVC内テキストを一度だけ読み取って控えます
+  # 🎙️ 既存のVC内テキストを読み取って控えます
   # 💡 反映前からある一時VC・イベントVCの直近100件が対象です。
-  # 💡 読み取りのみで投稿はしません。失敗したら1日空けて再試行し、
-  # 💡 掃除のたびにAPIを叩き続けないようにします
+  # 💡 読み取りのみで投稿はしません。掃除1回では10件ずつ取り込み、
+  # 💡 命令数上限や掃除の遅れを避けます。失敗したら1日空けて
+  # 💡 再試行し、掃除のたびにAPIを叩き続けないようにします
   fn vc_messages_backfill(target_channel: channel) {
     bot_permission read_message_history
     let container = vc_message_container(target_channel.id)
@@ -466,7 +503,7 @@ extension kagenui_temp_vc {
     if dict_get(container, "messages_backfilled_at", 0) > 0 {
       return false
     }
-    if timestamp() - dict_get(container, "messages_backfill_attempted_at", 0) < 86400 and dict_get(container, "messages_backfill_attempted_at", 0) > 0 {
+    if timestamp() - dict_get(container, "messages_backfill_failed_at", 0) < 86400 and dict_get(container, "messages_backfill_failed_at", 0) > 0 {
       return false
     }
     let fetched = []
@@ -483,21 +520,71 @@ extension kagenui_temp_vc {
     for entry in messages {
       append(known_ids, dict_get(entry, "id", ""))
     }
+    let imported = 0
+    let failed = 0
+    let remaining = 0
     let backfill_index = count(fetched) - 1
     while backfill_index >= 0 {
       let fetched_msg = fetched[backfill_index]
       if not (known_ids contains fetched_msg.id) {
-        let record = vc_message_record(target_channel.id, fetched_msg, "backfill")
-        if count(record) > 0 {
-          append(messages, record)
-          append(known_ids, fetched_msg.id)
+        if imported >= 10 {
+          remaining += 1
+        } else {
+          try {
+            let record = vc_message_record(target_channel.id, fetched_msg, "backfill")
+            if count(record) > 0 {
+              append(messages, record)
+              imported += 1
+            }
+            append(known_ids, fetched_msg.id)
+          } catch error {
+            failed += 1
+            log warn "VC内テキストの既存分を控えられませんでした（チャンネル: {target_channel.name} / {target_channel.id}、メッセージ: {fetched_msg.id}）: {error.message}"
+          }
         }
       }
       backfill_index -= 1
     }
     vc_messages_save(target_channel.id, messages, dict_get(container, "messages_omitted", 0))
-    vc_messages_backfill_mark(target_channel.id, true)
+    if failed > 0 {
+      vc_messages_backfill_mark(target_channel.id, false)
+      return false
+    }
+    if remaining == 0 {
+      vc_messages_backfill_mark(target_channel.id, true)
+    } else {
+      vc_messages_backfill_mark(target_channel.id, false)
+      # 💡 続きがある分は失敗ではないため、再試行の間隔は付けません
+      vc_messages_backfill_clear_failure(target_channel.id)
+    }
     return true
+  }
+
+  # 🎙️ 既存分取り込みの失敗時刻だけを取り消します（続きがある場合）
+  fn vc_messages_backfill_clear_failure(channel_id: string) {
+    if is_vc_excluded(channel_id) {
+      let excluded = guild_store.vc_excluded_channels
+      let record = dict_get(excluded, channel_id, {})
+      if count(record) == 0 {
+        return false
+      }
+      dict_set(record, "messages_backfill_failed_at", 0)
+      excluded[channel_id] = record
+      guild_store.vc_excluded_channels = excluded
+      return true
+    }
+    if is_temp_vc(channel_id) {
+      let meta = guild_store.vc_temp_meta
+      let info = dict_get(meta, channel_id, {})
+      if count(info) == 0 {
+        return false
+      }
+      dict_set(info, "messages_backfill_failed_at", 0)
+      meta[channel_id] = info
+      guild_store.vc_temp_meta = meta
+      return true
+    }
+    return false
   }
 
   # 🎙️ 既存分の読み取り済み・試行時刻を記録します
@@ -511,6 +598,9 @@ extension kagenui_temp_vc {
       dict_set(record, "messages_backfill_attempted_at", timestamp())
       if done {
         dict_set(record, "messages_backfilled_at", timestamp())
+        dict_set(record, "messages_backfill_failed_at", 0)
+      } else {
+        dict_set(record, "messages_backfill_failed_at", timestamp())
       }
       excluded[channel_id] = record
       guild_store.vc_excluded_channels = excluded
@@ -525,6 +615,9 @@ extension kagenui_temp_vc {
       dict_set(info, "messages_backfill_attempted_at", timestamp())
       if done {
         dict_set(info, "messages_backfilled_at", timestamp())
+        dict_set(info, "messages_backfill_failed_at", 0)
+      } else {
+        dict_set(info, "messages_backfill_failed_at", timestamp())
       }
       meta[channel_id] = info
       guild_store.vc_temp_meta = meta
@@ -1260,8 +1353,13 @@ extension kagenui_temp_vc {
           excluded_all[excluded_id] = excluded_record
           guild_store.vc_excluded_channels = excluded_all
         }
-        # 🎙️ 既存のVC内テキストを一度だけ読み取って控えます
-        vc_messages_backfill(excluded_target)
+        # 🎙️ 既存のVC内テキストを少しずつ読み取って控えます
+        # 💡 控えに失敗しても掃除の後続処理は止めません
+        try {
+          vc_messages_backfill(excluded_target)
+        } catch error {
+          log warn "VC内テキストの既存分取り込みに失敗しました: {error.message}"
+        }
       } else {
         let missing_since = dict_get(excluded_record, "missing_since", 0)
         if missing_since == 0 {
@@ -1303,10 +1401,15 @@ extension kagenui_temp_vc {
         }
         continue
       }
-      # 🎙️ 既存のVC内テキストを一度だけ読み取って控えます
+      # 🎙️ 既存のVC内テキストを少しずつ読み取って控えます
+      # 💡 控えに失敗しても空判定・削除の後続処理は止めません
       let backfill_target = find_channel(guild, temp_id)
       if backfill_target exists {
-        vc_messages_backfill(backfill_target)
+        try {
+          vc_messages_backfill(backfill_target)
+        } catch error {
+          log warn "VC内テキストの既存分取り込みに失敗しました: {error.message}"
+        }
       }
       if dict_get(info, "hold", false) {
         # 💡 保全の置き忘れ防止に、7日を超えたら1日1回だけ知らせます

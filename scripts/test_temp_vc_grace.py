@@ -1058,10 +1058,21 @@ def check_excluded_message_history() -> None:
         old = fake.add_message(
             "イベントの既存投稿", author=member, channel=event,
             guild=guild, id="400000000000000020")
+        for index in range(11):
+            fake.add_message(
+                f"既存投稿{index}", author=member, channel=event,
+                guild=guild, id=f"4000000000000001{index:02d}")
+        # 💡 既存分は掃除1回で10件ずつ取り込む
         fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
         record = fake.store._data[
             ("guild", guild.id, "vc_excluded_channels")][event.id]
-        assert [m["id"] for m in record["messages"]] == [old.id], record
+        assert len(record["messages"]) == 10, record
+        assert record["messages"][0]["id"] == old.id, record
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        record = fake.store._data[
+            ("guild", guild.id, "vc_excluded_channels")][event.id]
+        assert len(record["messages"]) == 12, record
+        assert record["messages_backfilled_at"] > 0, record
         assert not event.deleted, "対象外VCが掃除で削除されています"
         # 💡 手動削除で控えごと履歴へ確定する
         guild.channels = [
