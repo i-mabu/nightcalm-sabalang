@@ -1,7 +1,10 @@
 # 📌 一時VC削除猶予（対象サーバーだけ残し、再入室で取消）の回帰検査
 """猶予が有効なサーバーでは空の一時VCをすぐ消さず、猶予経過後に
 定期掃除で消すこと、再入室で猶予が取り消されること、猶予が
-無効なサーバーでは従来どおり即時削除されることを確かめる。
+無効なサーバーでは空確認を挟んで削除されることを確かめる。
+あわせて、音声状態キャッシュのずれで入室中・空の判定が参加者記録と
+食い違っても、空の一時VCが残り続けたり在室中のVCが即時削除されたり
+しないことを確かめる。
 
 使い方:
     python scripts/test_temp_vc_grace.py
@@ -44,6 +47,29 @@ def build(environ: dict[str, str]):
                if channel.id not in before_ids]
     assert len(created) == 1, f"一時VCが1件作られていません: {created}"
     return fake, guild, member, created[0], operator
+
+
+# 💡 一時VCの記録（empty_since等）をstoreから読む
+def temp_meta(fake, guild, temp):
+    """💡 対象一時VCのmeta記録を返す。"""
+    return fake.store._data[
+        ("guild", guild.id, "vc_temp_meta")][temp.id]
+
+
+# 💡 一時VCの記録へ古い状態を仕込む（キャッシュずれの再現用）
+def set_temp_meta(fake, guild, temp, **fields) -> None:
+    """💡 対象一時VCのmeta記録の項目を差し替える。"""
+    key = ("guild", guild.id, "vc_temp_meta")
+    all_meta = dict(fake.store._data[key])
+    all_meta[temp.id] = {**all_meta[temp.id], **fields}
+    fake.store._data[key] = all_meta
+
+
+# 💡 キャッシュずれ回復の警告ログ件数を数える
+def stale_warn_texts(fake) -> list[str]:
+    """💡 回復開始時の警告ログ本文の一覧を返す。"""
+    return [action.text for action in fake.adapter.actions
+            if action.kind == "log" and "キャッシュずれ" in action.text]
 
 
 # 💡 猶予有効サーバー: 残る・再入室で取消・経過後に消える
@@ -148,9 +174,16 @@ def check_occupied_cache_miss() -> None:
         fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
         assert not temp.deleted, \
             "定期掃除で入室中の人がいる一時VCが消えています"
-        # 💡 残っていた人が退出すれば、空確認済みとして消える
+        # 💡 空判定と参加者記録の矛盾では古い空確認が取り消されている
+        assert temp_meta(fake, guild, temp)["empty_since"] == 0, \
+            "矛盾ケースでempty_sinceが残っています"
+        # 💡 残っていた人が退出しても即時削除せず、空確認を数え直す
         fake.dispatch_voice_state(
             other, before_channel=temp, after_channel=None, guild=guild)
+        assert not temp.deleted, \
+            "退出直後に空確認を挟まず一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(seconds=61))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
         assert temp.deleted, "全員退出後も一時VCが残っています"
         print("temp vc occupied cache-miss ok")
     finally:
@@ -451,6 +484,221 @@ def check_restart_persistence() -> None:
             fake.close()
 
 
+# 💡 キャッシュずれで入室中に見えても、最終退出から30分で回復する
+def check_stale_occupancy_recovery() -> None:
+    """💡 30分未満では回復せず、30分以上で空確認を数え直して消える。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        # 💡 全員退出済みなのに参加者一覧へ残り続ける状態を再現する
+        temp.members = [member]
+        fake.set_clock(fake.clock + timedelta(minutes=29))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, \
+            "最終退出から30分未満でキャッシュずれ回復しています"
+        assert stale_warn_texts(fake) == [], \
+            "回復していないのに警告ログが出ています"
+        # 💡 入室中判定では古い空確認が取り消されている
+        assert temp_meta(fake, guild, temp)["empty_since"] == 0, \
+            "入室中判定でempty_sinceが残っています"
+        fake.set_clock(fake.clock + timedelta(minutes=2))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, \
+            "回復開始直後に空確認を挟まず一時VCが消えています"
+        warns = stale_warn_texts(fake)
+        assert len(warns) == 1, f"警告ログが1回ではありません: {warns}"
+        assert member.id in warns[0] and "occupied" in warns[0], warns
+        # 💡 空確認の途中では消えず、警告も連投しない
+        fake.set_clock(fake.clock + timedelta(seconds=30))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, "空確認の途中で一時VCが消えています"
+        assert len(stale_warn_texts(fake)) == 1, \
+            "警告ログが毎分の掃除で連投されています"
+        # 💡 空確認後は、再確認でoccupiedに戻っても消える
+        fake.set_clock(fake.clock + timedelta(seconds=31))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.deleted, \
+            "キャッシュずれ回復後も一時VCが残り続けています"
+        assert len(stale_warn_texts(fake)) == 1, \
+            "警告ログが削除時にもう一度出ています"
+        print("temp vc stale occupancy recovery ok")
+    finally:
+        fake.close()
+
+
+# 💡 Botのみのキャッシュ残りも、猶予無効サーバーでは回復対象になる
+def check_stale_bot_only_recovery() -> None:
+    """💡 最終退出から30分以上経ったBotのみ判定を空として扱う。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        reader_bot = FakeMember(
+            id="100000000000000299", name="reader", bot=True)
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        temp.members = [reader_bot]
+        fake.set_clock(fake.clock + timedelta(minutes=31))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, \
+            "Botのみ判定の回復開始直後に一時VCが消えています"
+        warns = stale_warn_texts(fake)
+        assert len(warns) == 1 and "bot_only" in warns[0], warns
+        fake.set_clock(fake.clock + timedelta(seconds=61))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.deleted, \
+            "Botのみ判定のキャッシュずれ回復後も残り続けています"
+        print("temp vc stale bot-only recovery ok")
+    finally:
+        fake.close()
+
+
+# 💡 退出記録の無い人がいれば、30分経っても回復しない
+def check_stale_occupancy_open_human_blocks() -> None:
+    """💡 入室中の記録がある一時VCをキャッシュずれとして消さない。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        other = FakeMember(id="100000000000000202", name="stayer")
+        fake.dispatch_voice_state(
+            other, before_channel=None, after_channel=temp, guild=guild)
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        temp.members = [other]
+        fake.set_clock(fake.clock + timedelta(hours=2))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, \
+            "退出記録の無い人がいる一時VCが回復で消えています"
+        assert stale_warn_texts(fake) == [], \
+            "回復していないのに警告ログが出ています"
+        print("temp vc stale occupancy open-human block ok")
+    finally:
+        fake.close()
+
+
+# 💡 猶予有効サーバーでも回復時は猶予を数え直す
+def check_stale_occupancy_grace_recount() -> None:
+    """💡 古いempty_sinceで即時削除せず、猶予の経過後に消える。"""
+    fake, guild, member, temp, operator = build({
+        "NIGHTCALM_VC_DELETE_GRACE_GUILD_IDS": GRACE_GUILD_ID,
+        "NIGHTCALM_VC_DELETE_GRACE_SECONDS": "600",
+    })
+    try:
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        temp.members = [member]
+        fake.set_clock(fake.clock + timedelta(minutes=31))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, \
+            "猶予有効サーバーで回復開始直後に一時VCが消えています"
+        assert len(stale_warn_texts(fake)) == 1, stale_warn_texts(fake)
+        fake.set_clock(fake.clock + timedelta(seconds=540))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, \
+            "回復で数え直した猶予の経過前に一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(seconds=120))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.deleted, \
+            "回復で数え直した猶予の経過後も一時VCが残っています"
+        print("temp vc stale occupancy grace recount ok")
+    finally:
+        fake.close()
+
+
+# 💡 在室中なのに立った古いempty_sinceは掃除の読み直しで取り消す
+def check_stale_empty_since_cleared_while_occupied() -> None:
+    """💡 在室中のVCで退出直後の即時削除が起きないことを確かめる。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        other = FakeMember(id="100000000000000202", name="stayer")
+        fake.dispatch_voice_state(
+            other, before_channel=None, after_channel=temp, guild=guild)
+        temp.members = [member, other]
+        # 💡 2人在室中なのに古い空確認が立ったままの状態を再現する
+        set_temp_meta(
+            fake, guild, temp,
+            empty_since=int(fake.clock.timestamp()) - 3600)
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, "在室中の一時VCが掃除で消えています"
+        assert temp_meta(fake, guild, temp)["empty_since"] == 0, \
+            "在室中と分かってもempty_sinceが取り消されていません"
+        # 💡 全員退出しても即時削除せず、空確認を数え直す
+        temp.members = []
+        fake.dispatch_voice_state(
+            other, before_channel=temp, after_channel=None, guild=guild)
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        assert not temp.deleted, \
+            "退出直後に空確認を挟まず一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(seconds=61))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.deleted, "全員退出後も一時VCが残っています"
+        print("temp vc stale empty-since cleared while occupied ok")
+    finally:
+        fake.close()
+
+
+# 💡 猶予有効サーバーでも矛盾ケースでは猶予を始めない
+def check_contradiction_clears_grace() -> None:
+    """💡 空判定でも退出記録の無い人がいれば猶予を数え直す。"""
+    fake, guild, member, temp, operator = build({
+        "NIGHTCALM_VC_DELETE_GRACE_GUILD_IDS": GRACE_GUILD_ID,
+        "NIGHTCALM_VC_DELETE_GRACE_SECONDS": "600",
+    })
+    try:
+        other = FakeMember(id="100000000000000202", name="stayer")
+        fake.dispatch_voice_state(
+            other, before_channel=None, after_channel=temp, guild=guild)
+        temp.members = []
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        assert temp_meta(fake, guild, temp)["empty_since"] == 0, \
+            "矛盾ケースで猶予が始まっています"
+        fake.set_clock(fake.clock + timedelta(hours=1))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, \
+            "退出記録の無い人がいる一時VCが掃除で消えています"
+        assert temp_meta(fake, guild, temp)["empty_since"] == 0, \
+            "矛盾ケースでempty_sinceが残っています"
+        # 💡 残っていた人の退出から猶予を数え直す
+        fake.dispatch_voice_state(
+            other, before_channel=temp, after_channel=None, guild=guild)
+        assert not temp.deleted, "退出直後に一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(seconds=540))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, \
+            "数え直した猶予の経過前に一時VCが消えています"
+        fake.set_clock(fake.clock + timedelta(seconds=120))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.deleted, "数え直した猶予の経過後も残っています"
+        print("temp vc contradiction clears grace ok")
+    finally:
+        fake.close()
+
+
+# 💡 入室中と確認済みでも、掃除では毎回読み直す
+def check_sweep_rereads_occupied() -> None:
+    """💡 確認済み時刻が新しくても読み直しを省略しない。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        other = FakeMember(id="100000000000000202", name="stayer")
+        fake.dispatch_voice_state(
+            other, before_channel=None, after_channel=temp, guild=guild)
+        temp.members = [member, other]
+        checked_at = int(fake.clock.timestamp())
+        set_temp_meta(
+            fake, guild, temp,
+            empty_since=0, occupancy_checked_at=checked_at)
+        # 💡 生成直後の保護（60秒）を過ぎ、確認済み時刻は新しいままにする
+        fake.set_clock(fake.clock + timedelta(seconds=70))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, "在室中の一時VCが掃除で消えています"
+        assert temp_meta(fake, guild, temp)["occupancy_checked_at"] \
+            > checked_at, \
+            "確認済み時刻が新しいため掃除の読み直しが省略されています"
+        print("temp vc sweep rereads occupied ok")
+    finally:
+        fake.close()
+
+
 def main() -> None:
     """💡 猶予あり・なしの両方を流す。"""
     check_grace()
@@ -466,6 +714,13 @@ def main() -> None:
     check_schedule_sweep_without_grace()
     check_lobby_category_validation()
     check_restart_persistence()
+    check_stale_occupancy_recovery()
+    check_stale_bot_only_recovery()
+    check_stale_occupancy_open_human_blocks()
+    check_stale_occupancy_grace_recount()
+    check_stale_empty_since_cleared_while_occupied()
+    check_contradiction_clears_grace()
+    check_sweep_rereads_occupied()
 
 
 if __name__ == "__main__":
