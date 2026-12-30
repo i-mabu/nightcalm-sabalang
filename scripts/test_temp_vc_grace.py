@@ -16,7 +16,9 @@ import pathlib
 import tempfile
 from datetime import timedelta
 
-from sabalang.fake import FakeChannel, FakeDiscord, FakeGuild, FakeMember
+from sabalang.fake import (
+    FakeAttachment, FakeChannel, FakeDiscord, FakeGuild, FakeMember,
+    FakeMessage)
 from sabalang.loader import load_program
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -924,6 +926,169 @@ def check_excluded_history() -> None:
         fake.close()
 
 
+# 💡 VC内テキストの投稿・編集・削除が履歴へ控えられる
+def check_vc_message_history() -> None:
+    """💡 一時VC内テキストの控えと既存分取り込みを確かめる。"""
+    fake, guild, member, temp, operator = build({
+        "NIGHTCALM_VC_DELETE_GRACE_GUILD_IDS": GRACE_GUILD_ID,
+        "NIGHTCALM_VC_DELETE_GRACE_SECONDS": "600",
+    })
+    try:
+        # 💡 反映前からある投稿は、掃除で一度だけ読み取って取り込む
+        old = fake.add_message(
+            "反映前の投稿", author=member, channel=temp,
+            guild=guild, id="400000000000000010")
+        set_temp_meta(
+            fake, guild, temp, messages_backfilled_at=0,
+            messages_backfill_attempted_at=0)
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        meta = temp_meta(fake, guild, temp)
+        assert [m["id"] for m in meta["messages"]] == [old.id], meta
+        assert meta["messages"][0]["source"] == "backfill", meta
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert len(temp_meta(fake, guild, temp)["messages"]) == 1
+
+        def post(message: FakeMessage) -> None:
+            fake.dispatch_event(
+                "message",
+                {"message": message, "author": message.author,
+                 "member": message.author, "channel": temp,
+                 "guild": guild},
+                member=message.author, guild=guild)
+
+        first = FakeMessage(
+            content="最初の投稿", author=member, channel=temp,
+            guild=guild, id="400000000000000011",
+            attachments=[FakeAttachment(
+                id="700000000000000011", filename="photo.png",
+                size=2048, content_type="image/png", width=64,
+                height=64,
+                url="https://cdn.example.com/photo.png?token=secret")])
+        post(first)
+        bot = FakeMember(
+            id="100000000000000299", name="readbot", bot=True)
+        bot_message = FakeMessage(
+            content="Botの投稿", author=bot, channel=temp,
+            guild=guild, id="400000000000000012")
+        post(bot_message)
+        post(FakeMessage(
+            content="システム", author=member, channel=temp,
+            guild=guild, id="400000000000000013", system=True))
+        bulk = FakeMessage(
+            content="一括削除される投稿", author=member, channel=temp,
+            guild=guild, id="400000000000000014")
+        post(bulk)
+        # 💡 通常チャンネルの投稿は控えない
+        text_channel = FakeChannel(
+            id="200000000000000099", name="chat", type="text")
+        guild.channels.append(text_channel)
+        fake.dispatch_event(
+            "message",
+            {"message": FakeMessage(
+                content="通常の投稿", author=member,
+                channel=text_channel, guild=guild,
+                id="400000000000000015"),
+             "author": member, "member": member,
+             "channel": text_channel, "guild": guild},
+            member=member, guild=guild)
+        meta = temp_meta(fake, guild, temp)
+        assert [m["id"] for m in meta["messages"]] == [
+            old.id, first.id, bot_message.id, bulk.id], meta["messages"]
+        # 💡 編集前後と削除が控えへ追随する（本文は消えない）
+        edited = FakeMessage(
+            content="編集後の投稿", author=member, channel=temp,
+            guild=guild, id=first.id,
+            edited_at="2026-12-30T05:00:00+00:00",
+            attachments=first.attachments)
+        fake.dispatch_event(
+            "message_edit",
+            {"message": edited, "before": first, "after": edited,
+             "author": member, "member": member, "channel": temp,
+             "guild": guild},
+            member=member, guild=guild)
+        fake.dispatch_event(
+            "message_delete",
+            {"message": bot_message, "author": bot, "member": bot,
+             "channel": temp, "guild": guild},
+            member=bot, guild=guild)
+        fake.dispatch_message_bulk_delete(
+            [bulk], channel=temp, guild=guild)
+        # 💡 空になって猶予を過ぎたら、控えごと履歴へ確定する
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        fake.set_clock(fake.clock + timedelta(seconds=660))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert temp.deleted, "猶予経過後の一時VCが消えていません"
+        history = fake.store._data[
+            ("guild", guild.id, "vc_temp_history")][temp.id]
+        messages = {m["id"]: m for m in history["messages"]}
+        assert messages[old.id]["content"] == "反映前の投稿", messages
+        assert messages[first.id]["content"] == "編集後の投稿", messages
+        edits = messages[first.id]["edits"]
+        assert edits[0]["before_content"] == "最初の投稿", edits
+        assert edits[0]["after_content"] == "編集後の投稿", edits
+        attachment = messages[first.id]["attachments"][0]
+        assert attachment["filename"] == "photo.png", attachment
+        assert attachment["size"] == 2048, attachment
+        assert "secret" not in attachment["url"], attachment
+        assert messages[bot_message.id]["author_bot"], messages
+        assert messages[bot_message.id]["deleted_at"] > 0, messages
+        assert messages[bulk.id]["deleted_at"] > 0, messages
+        assert history["messages_backfilled_at"] > 0, history
+        # 💡 投稿者でもユーザー別索引で引ける
+        by_user = fake.store._data[
+            ("guild", guild.id, "vc_temp_history_by_user")]
+        assert temp.id in by_user[bot.id], by_user
+        print("temp vc message history ok")
+    finally:
+        fake.close()
+
+
+# 💡 対象外VC（イベントVC）もVC内テキストだけは控える
+def check_excluded_message_history() -> None:
+    """💡 対象外VCの既存分取り込みと削除時の履歴確定を確かめる。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        event = FakeChannel(
+            id="200000000000000060", name="event", type="voice")
+        guild.channels.append(event)
+        fake.run_command(
+            "vc-auto exclude", {"target": event},
+            member=operator, guild=guild)
+        old = fake.add_message(
+            "イベントの既存投稿", author=member, channel=event,
+            guild=guild, id="400000000000000020")
+        for index in range(11):
+            fake.add_message(
+                f"既存投稿{index}", author=member, channel=event,
+                guild=guild, id=f"4000000000000001{index:02d}")
+        # 💡 既存分は掃除1回で10件ずつ取り込む
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        record = fake.store._data[
+            ("guild", guild.id, "vc_excluded_channels")][event.id]
+        assert len(record["messages"]) == 10, record
+        assert record["messages"][0]["id"] == old.id, record
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        record = fake.store._data[
+            ("guild", guild.id, "vc_excluded_channels")][event.id]
+        assert len(record["messages"]) == 12, record
+        assert record["messages_backfilled_at"] > 0, record
+        assert not event.deleted, "対象外VCが掃除で削除されています"
+        # 💡 手動削除で控えごと履歴へ確定する
+        guild.channels = [
+            channel for channel in guild.channels if channel is not event]
+        fake.dispatch_event(
+            "channel_delete", {"channel": event}, guild=guild)
+        history = fake.store._data[
+            ("guild", guild.id, "vc_temp_history")][event.id]
+        assert history["kind"] == "excluded", history
+        assert history["messages"][0]["content"] == \
+            "イベントの既存投稿", history
+        print("temp vc excluded message history ok")
+    finally:
+        fake.close()
+
+
 def main() -> None:
     """💡 猶予あり・なしの両方を流す。"""
     check_grace()
@@ -950,6 +1115,8 @@ def main() -> None:
     check_history_archive()
     check_history_hold_exempt()
     check_excluded_history()
+    check_vc_message_history()
+    check_excluded_message_history()
 
 
 if __name__ == "__main__":

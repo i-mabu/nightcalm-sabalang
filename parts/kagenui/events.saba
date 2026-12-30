@@ -133,6 +133,13 @@ extension kagenui_events {
     if not log_excluded_channel(channel) {
       cache_delete_media(message)
       record_delete_author(message)
+      # 🎙️ 一時VC・対象外VCのVC内テキストは裏側でだけ控えます
+      # 💡 控えに失敗しても固定追随等の後続処理は止めません
+      try {
+        record_vc_message(channel.id, message, "event")
+      } catch error {
+        log warn "VC内テキストを控えられませんでした: {error.message}"
+      }
     }
     if dict_has(guild_store.sticky_messages, channel.id) and not message.author.bot {
       # 💡 件数の加算と保存は待ちを挟まず行い、占有中の状態を上書きしません
@@ -153,6 +160,12 @@ extension kagenui_events {
     # 🔐 チケット・月隠れ等の部屋の編集は編集録へ残しません
     if log_excluded_channel(channel) {
       stop
+    }
+    # 🎙️ VC内テキストの編集前後を裏側でだけ控えます
+    try {
+      record_vc_message_edit(channel.id, before, after)
+    } catch error {
+      log warn "VC内テキストの編集を控えられませんでした: {error.message}"
     }
     record_delete_author(after)
     let content_changed = before.content != after.content
@@ -195,6 +208,15 @@ extension kagenui_events {
   on message_delete {
     bot_permission manage_messages, read_message_history, attach_files
     guild_only
+    # 🎙️ VC内テキストの削除を控えます（本文の控えは消しません。
+    # 🔐 チケット・月隠れ等の部屋では控えません）
+    if not log_excluded_channel(channel) {
+      try {
+        record_vc_message_delete(channel.id, message)
+      } catch error {
+        log warn "VC内テキストの削除を控えられませんでした: {error.message}"
+      }
+    }
     # 💡 再投稿で影縫自身が消した旧固定は、削除ログも再投稿も出しません
     # 💡 （ここで再投稿すると、進行中の再投稿と重なって重複が残留します）
     let sticky_before = dict_get(guild_store.sticky_messages, channel.id, {})
@@ -316,6 +338,12 @@ extension kagenui_events {
     let embed_total = 0
     let sticker_total = 0
     for msg in messages {
+      # 🎙️ 一括削除されたVC内テキストも削除として控えます
+      try {
+        record_vc_message_delete(channel.id, msg)
+      } catch error {
+        log warn "VC内テキストの一括削除を控えられませんでした: {error.message}"
+      }
       attachment_total += msg.attachment_count
       embed_total += msg.embed_count
       sticker_total += msg.sticker_count
