@@ -287,15 +287,24 @@ extension seito_newyear {
           guild_store.newyear_preview_message_id = newyear_post_countdown(preview_target, true, 4)
           guild_store.newyear_preview_stage = 1
           guild_store.newyear_preview_opening_stage = 1
+          let sample_slip = omikuji_make_slip("🌅 初日の出")
+          let sample_parts = split(sample_slip, "|")
           let sample = send preview_target {
             embed {
-              title "【事前確認】🌅 初日の出おみくじ（元日限定）"
-              description omikuji_description("🌅 初日の出", false)
-              color "#E67E22"
-              field "運勢" "🌅 初日の出" inline
-              field "願い事" "夜明けとともに、叶う兆し" inline
-              field "待ち人" "朝の光と一緒にやってくる" inline
-              field "失せ物" "明るい場所で見つかる" inline
+              title "【事前確認】{omikuji_title_for_slip(sample_slip)}"
+              description omikuji_description_for_slip(sample_slip, false)
+              color omikuji_color(sample_parts[0])
+              field "運勢" sample_parts[0] inline
+              field "願い事" sample_parts[3] inline
+              field "待ち人" sample_parts[4] inline
+              field "失せ物" sample_parts[5] inline
+              field "旅行" sample_parts[6] inline
+              field "学問" sample_parts[7] inline
+              field "商い" sample_parts[8] inline
+              field "縁談" sample_parts[9] inline
+              field "健康" sample_parts[10] inline
+              field "開運色" sample_parts[11] inline
+              field "開運アイテム" sample_parts[12] inline
               footer "星燈 | 夜凪 • {now_jst_text()}"
             }
           }

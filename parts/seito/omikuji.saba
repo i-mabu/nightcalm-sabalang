@@ -86,64 +86,347 @@ extension seito_omikuji {
     return current.month == 1 and current.day == 1
   }
 
-  # 🎍 おみくじ表示（年越し期間だけAA付き限定表示にします）
-  fn omikuji_title() {
-    if newyear_omikuji_active() {
-      return "🎍 年越し限定おみくじ"
+  # 🎴 運勢の段階（項目文面の切り替えに使います）
+  fn omikuji_tier(fortune: string) {
+    if fortune == "大吉" or fortune == "🌅 初日の出" {
+      return "best"
     }
-    return "🎴 今日のおみくじ"
+    if fortune == "中吉" or fortune == "小吉" {
+      return "good"
+    }
+    if fortune == "吉" or fortune == "末吉" {
+      return "mid"
+    }
+    if fortune == "凶" {
+      return "bad"
+    }
+    return "worst"
   }
 
-  fn omikuji_title_for(fortune: string) {
+  # 🎴 籤番号の漢数字（1〜100）
+  fn omikuji_number_text(number: number) {
+    let digits = ["", "壱", "弐", "参", "肆", "伍", "陸", "漆", "捌", "玖"]
+    if number >= 100 {
+      return "壱百"
+    }
+    let tens = floor_number(number / 10)
+    let ones = number % 10
+    let text = ""
+    if tens > 1 {
+      text = digits[tens]
+    }
+    if tens >= 1 {
+      text = "{text}拾"
+    }
+    return "{text}{digits[ones]}"
+  }
+
+  # 🌸 和歌（運勢ごとに月・夜桜モチーフで複数用意します）
+  fn omikuji_waka(fortune: string) {
+    if fortune == "大吉" {
+      return choice(["月影の　さくらに映ゆる　夜の道／歩みゆく先に　花のひらかむ", "春の月　枝に宿りて　照らすらむ／願いの花も　今ぞ開かむ", "夜桜の　花吹雪舞う　小道にて／幸いの風に　袖をまかせむ"])
+    }
     if fortune == "🌅 初日の出" {
-      return "🌅 初日の出おみくじ（元日限定）"
+      return choice(["朝日さす　桜の枝に　露光り／新しい年の　門出を祝わむ", "東雲の　空に浮かぶる　初日影／願いを乗せて　高く昇らむ", "夜明け前　月と桜の　名残りに／朝の光の　満ちてゆくらむ"])
     }
-    return omikuji_title()
+    if fortune == "中吉" {
+      return choice(["月明かり　桜の影を　伸ばしつつ／進む一歩に　花の香ぞする", "薄曇る　空にも月の　光あり／願いは静かに　形をなさむ", "夜桜の　ほころび始む　枝先に／明日の花の　兆し見えけり"])
+    }
+    if fortune == "小吉" {
+      return choice(["小さき花　枝の先にて　ほほ笑みて／やがて満開の　春を待つらむ", "月影に　桜の蕾　膨らみて／幸いは少しずつ　近づきにけり", "夜の風　花びら一枚　運び来て／小さき知らせを　袖に残さむ"])
+    }
+    if fortune == "吉" {
+      return choice(["月と桜　並びて照らす　夜の庭／穏やかな日々　続いてゆかむ", "花の香に　誘われ歩く　夜の道／迷わず進めば　家路に着かむ", "桜咲く　丘に月影　さしそめて／平らかな運の　巡り来にけり"])
+    }
+    if fortune == "末吉" {
+      return choice(["散りゆく花　名残惜しくも　月明かり／次の春への　芽吹きを待たむ", "雲の合間　月の光の　漏れ出でて／幸いは遅れて　訪れにけり", "夜桜の　花は散れども　枝に残る／小さき蕾に　望みを託さむ"])
+    }
+    if fortune == "凶" {
+      return choice(["雲に隠れ　月の姿は　見えねども／明けぬ夜はなし　静かに待たむ", "花散りて　風の冷たき　夜の道／足元確かめ　一歩ずつ行かむ", "桜の枝　折れぬようそっと　結び置き／厄は置き去り　家路を急がむ"])
+    }
+    return choice(["嵐の夜　桜の花は　散り果てて／家に籠もりて　春を待つべし", "月も見えず　風の唸れる　夜なれども／やがて明けゆく　空を信ぜむ", "凍てつく枝　花の影さえ　なき夜に／身を守りつつ　時を過ごさむ"])
+  }
+  # 🎴 願い事の文面（運勢の段階で変わります）
+  fn omikuji_wish_text(tier: string) {
+    if tier == "best" {
+      return choice(["思いのままに叶う。急がず進めばなお良し", "願いは月明かりに届く。素直に進め", "叶う兆し強し。感謝を忘れるな"])
+    }
+    if tier == "good" {
+      return choice(["叶う。時を待てば確かになる", "願いは通る。焦りは禁物", "少しずつ形になる。諦めるな"])
+    }
+    if tier == "mid" {
+      return choice(["叶いにくし。方法を変えてみよ", "半ば叶う。欲を控えよ", "時を待て。急げば遠ざかる"])
+    }
+    if tier == "bad" {
+      return choice(["叶いがたし。今は力を蓄えよ", "願いは届きにくい。身を慎め", "望みは遠い。足元を固めよ"])
+    }
+    return choice(["叶わず。無理に進めるな", "願いは閉ざされる。静かに時を待て", "望みを追うな。まず身を守れ"])
   }
 
+  # 🎴 待ち人の文面（運勢の段階で変わります）
+  fn omikuji_wait_text(tier: string) {
+    if tier == "best" {
+      return choice(["来る。良き便りあり", "近く現れる。笑顔で迎えよ", "思わぬ所から便り届く"])
+    }
+    if tier == "good" {
+      return choice(["来る。少し遅れて現れる", "便りあり。楽しみに待て", "会える兆し。連絡を絶やすな"])
+    }
+    if tier == "mid" {
+      return choice(["来にくし。便りは遅れる", "待てど来ず。用事を進めて待て", "遅れて来る。催促するな"])
+    }
+    if tier == "bad" {
+      return choice(["来ず。便りもなし", "待つな。自分の道を進め", "現れにくい。期待を控えよ"])
+    }
+    return choice(["来ることなし。心を切り替えよ", "便り途絶える。追いかけるな", "会えず。縁は今ではない"])
+  }
+
+  # 🎴 失せ物の文面（運勢の段階で変わります）
+  fn omikuji_lost_text(tier: string) {
+    if tier == "best" {
+      return choice(["出づ。高い所を探せ", "近くにある。明るい場所を見よ", "見つかる。探し物の傍らにあり"])
+    }
+    if tier == "good" {
+      return choice(["出づ。少し探せば見つかる", "身近な所にあり", "人の手助けで見つかる"])
+    }
+    if tier == "mid" {
+      return choice(["出にくし。探す場所を変えよ", "見つかりにくい。落ち着いて探せ", "遅れて出づ。諦めるな"])
+    }
+    if tier == "bad" {
+      return choice(["出ず。探すほど遠ざかる", "見つからず。代わりを用意せよ", "失せたまま。執着を捨てよ"])
+    }
+    return choice(["出ることなし。諦めて次へ進め", "見つからず。探す時間を惜しめ", "失せ物は戻らず。身辺を整えよ"])
+  }
+
+  # 🎴 旅行の文面（運勢の段階で変わります）
+  fn omikuji_travel_text(tier: string) {
+    if tier == "best" {
+      return choice(["行きて吉。方角は東", "良き旅になる。桜の咲く方へ", "旅先で縁に恵まれる"])
+    }
+    if tier == "good" {
+      return choice(["行って良し。計画を立てよ", "無事に帰る。荷物は軽く", "楽しき旅。天気を見て出よ"])
+    }
+    if tier == "mid" {
+      return choice(["近場は良し。遠出は控えよ", "行くなら用心せよ", "旅は半ば吉。無理な日程を避けよ"])
+    }
+    if tier == "bad" {
+      return choice(["行くを控えよ。家で過ごせ", "旅先で障りあり。延期せよ", "出かけるな。足元に注意"])
+    }
+    return choice(["旅行は凶。家を守れ", "出れば災い。静かに過ごせ", "遠出は禁物。時を待て"])
+  }
+
+  # 🎴 学問の文面（運勢の段階で変わります）
+  fn omikuji_study_text(tier: string) {
+    if tier == "best" {
+      return choice(["安心して勉学せよ。成果出づ", "集中すれば伸びる", "教わる人に恵まれる"])
+    }
+    if tier == "good" {
+      return choice(["努力実る。続けることが肝心", "基礎を固めれば伸びる", "質問すれば道開ける"])
+    }
+    if tier == "mid" {
+      return choice(["伸び悩む。やり方を変えよ", "復習を怠るな", "焦らず積み重ねよ"])
+    }
+    if tier == "bad" {
+      return choice(["集中できず。環境を整えよ", "成果出にくし。基礎に戻れ", "怠け心に注意"])
+    }
+    return choice(["学びに障りあり。休んで立て直せ", "結果は出ず。無理を重ねるな", "進路を見直せ"])
+  }
+
+  # 🎴 商いの文面（運勢の段階で変わります）
+  fn omikuji_trade_text(tier: string) {
+    if tier == "best" {
+      return choice(["利益あり。売り急ぐな", "商い盛ん。信用が財を呼ぶ", "良き取引あり。縁を大切に"])
+    }
+    if tier == "good" {
+      return choice(["利益少しずつ増える", "堅実に進めれば実る", "客に恵まれる。誠実にせよ"])
+    }
+    if tier == "mid" {
+      return choice(["利益は薄し。支出を抑えよ", "売買は慎重に", "大きな取引は避けよ"])
+    }
+    if tier == "bad" {
+      return choice(["損あり。手を出すな", "商いは不調。守りに徹せよ", "儲け話に乗るな"])
+    }
+    return choice(["大きな損の恐れ。取引を止めよ", "商いは凶。財布の紐を締めよ", "契約は見送れ"])
+  }
+
+  # 🎴 縁談の文面（運勢の段階で変わります）
+  fn omikuji_match_text(tier: string) {
+    if tier == "best" {
+      return choice(["良き縁に恵まれる", "結ばれる兆し。素直に伝えよ", "縁は桜の下にあり"])
+    }
+    if tier == "good" {
+      return choice(["良き出会いあり", "縁は近づく。笑顔を忘れるな", "相手を思いやれば実る"])
+    }
+    if tier == "mid" {
+      return choice(["縁は薄し。焦るな", "出会いはあれど進まず", "時を待てば縁来る"])
+    }
+    if tier == "bad" {
+      return choice(["縁に恵まれず。今は自分を磨け", "進展なし。無理に迫るな", "相性を見極めよ"])
+    }
+    return choice(["縁は遠い。心を休めよ", "結びつきは解ける恐れ", "新しい縁は今ではない"])
+  }
+
+  # 🎴 健康の文面（運勢の段階で変わります）
+  fn omikuji_health_text(tier: string) {
+    if tier == "best" {
+      return choice(["心安らかに過ごせば障りなし", "体調良し。月夜の散歩が吉", "よく眠れば運気も上がる"])
+    }
+    if tier == "good" {
+      return choice(["概ね良好。無理を重ねるな", "食事と睡眠を整えよ", "軽い運動が吉"])
+    }
+    if tier == "mid" {
+      return choice(["疲れ溜まる。休息を取れ", "冷えに注意", "無理は禁物。早めに休め"])
+    }
+    if tier == "bad" {
+      return choice(["体調崩しやすい。用心せよ", "疲労に注意。休養を優先せよ", "小さな不調を見逃すな"])
+    }
+    return choice(["病の恐れ。無理を止めて休め", "体を労われ。早めの手当てを", "過労は凶。静養せよ"])
+  }
+  # 🎴 開運色と開運アイテム
+  fn omikuji_lucky_color() {
+    return choice(["桜色", "月白色", "紺色", "藤色", "若草色", "山吹色", "空色", "薄紅色", "銀色", "金色"])
+  }
+
+  fn omikuji_lucky_item() {
+    return choice(["小さな鈴", "桜の栞", "月のチャーム", "白いハンカチ", "木の櫛", "小さな鏡", "青い紐", "飴玉ひとつ", "星形のメモ", "香りの袋"])
+  }
+
+  # 🎴 籤一枚分を作ります（運勢・番号・和歌・項目8つ・開運色・アイテムを
+  # 🎴 "|" 区切りで1つの文字列にし、そのまま保存できる形にします）
+  fn omikuji_make_slip(fortune: string) {
+    let tier = omikuji_tier(fortune)
+    let parts = [fortune, omikuji_number_text(random_int(1, 100)), omikuji_waka(fortune), omikuji_wish_text(tier), omikuji_wait_text(tier), omikuji_lost_text(tier), omikuji_travel_text(tier), omikuji_study_text(tier), omikuji_trade_text(tier), omikuji_match_text(tier), omikuji_health_text(tier), omikuji_lucky_color(), omikuji_lucky_item()]
+    return join(parts, "|")
+  }
+
+  # 🎴 保存済みの籤を確かめます（旧形式の運勢文字列だけの場合は、
+  # 🎴 その運勢で籤を作り直して返します）
+  fn omikuji_normalize_slip(saved: string) {
+    let parts = split(saved, "|")
+    if count(parts) == 13 {
+      return saved
+    }
+    if saved == "大吉" or saved == "中吉" or saved == "小吉" or saved == "吉" or saved == "末吉" or saved == "凶" or saved == "大凶" or saved == "🌅 初日の出" {
+      return omikuji_make_slip(saved)
+    }
+    return omikuji_make_slip("吉")
+  }
+
+  # 🎴 運勢の抽選（大吉15・中吉20・小吉20・吉25・末吉12・凶6・大凶2%）
+  fn omikuji_draw_fortune() {
+    let roll = random_int(1, 100)
+    let fortune = "大凶"
+    if roll <= 15 {
+      fortune = "大吉"
+    } else {
+      if roll <= 35 {
+        fortune = "中吉"
+      } else {
+        if roll <= 55 {
+          fortune = "小吉"
+        } else {
+          if roll <= 80 {
+            fortune = "吉"
+          } else {
+            if roll <= 92 {
+              fortune = "末吉"
+            } else {
+              if roll <= 98 {
+                fortune = "凶"
+              }
+            }
+          }
+        }
+      }
+    }
+    # 🌅 元日だけ「大吉」の代わりに「初日の出」が出ます
+    if fortune == "大吉" and omikuji_is_newyear_day() {
+      fortune = "🌅 初日の出"
+    }
+    return fortune
+  }
+
+  # 🎍 おみくじ表示（年越し期間だけAA付き限定表示にします）
+  fn omikuji_title_for_slip(slip: string) {
+    let parts = split(slip, "|")
+    if parts[0] == "🌅 初日の出" {
+      return "🌅 初日の出おみくじ（元日限定）　第{parts[1]}番"
+    }
+    if newyear_omikuji_active() {
+      return "🎍 年越し限定おみくじ　第{parts[1]}番"
+    }
+    return "🎴 御神籤　第{parts[1]}番"
+  }
+
+  # 🎴 運勢ごとの埋め込み色（大吉は金、凶・大凶は暗い色）
   fn omikuji_color(fortune: string) {
     if fortune == "🌅 初日の出" {
       return "#E67E22"
     }
-    return "#5865F2"
+    if fortune == "大吉" {
+      return "#D4AF37"
+    }
+    if fortune == "中吉" {
+      return "#F4A261"
+    }
+    if fortune == "小吉" {
+      return "#E9C46A"
+    }
+    if fortune == "吉" {
+      return "#7FB069"
+    }
+    if fortune == "末吉" {
+      return "#577590"
+    }
+    if fortune == "凶" {
+      return "#4A4E69"
+    }
+    return "#22223B"
   }
 
-  fn omikuji_description(fortune: string, drawn: boolean) {
+  fn omikuji_description_for_slip(slip: string, drawn: boolean) {
+    let parts = split(slip, "|")
+    let fortune = parts[0]
     let suffix = ""
     if drawn {
       suffix = "（本日分は引き済みです）"
     }
+    let waka_lines = split(parts[2], "／")
+    let waka = "> {waka_lines[0]}"
+    if count(waka_lines) > 1 {
+      waka = "{waka}\n> {waka_lines[1]}"
+    }
+    let tie_note = ""
+    if fortune == "凶" or fortune == "大凶" {
+      tie_note = "\n籤は結んで、厄を置いていきましょう。明日また引けます。"
+    }
     if fortune == "🌅 初日の出" {
-      return "```\n{newyear_sunrise_aa()}\n```\n🎍 年越し限定おみくじ\n元日だけ、「大吉」の代わりに「初日の出」が出ることがあります。{suffix}"
+      return "```\n{newyear_sunrise_aa()}\n```\n🎍 年越し限定おみくじ\n元日だけ、「大吉」の代わりに「初日の出」が出ることがあります。{suffix}\n{waka}"
     }
     if newyear_omikuji_active() {
-      return "今日のおみくじは **{fortune}** です。{suffix}\n```\n{newyear_aa()}\n```\n月明かりと夜桜が、よい一年を運びますように。"
+      return "今日のおみくじは **{fortune}** です。{suffix}\n{waka}\n```\n{newyear_aa()}\n```\n月明かりと夜桜が、よい一年を運びますように。{tie_note}"
     }
-    return "今日のおみくじは **{fortune}** です。{suffix}"
+    return "今日のおみくじは **{fortune}** です。{suffix}\n{waka}{tie_note}"
   }
 
-  # 🌅 おみくじ結果の返信（全員に見える形。初日の出だけ願い事などの欄付き）
-  fn omikuji_reply(fortune: string, drawn: boolean) {
-    if fortune == "🌅 初日の出" {
-      reply {
-        embed {
-          title omikuji_title_for(fortune)
-          description omikuji_description(fortune, drawn)
-          color omikuji_color(fortune)
-          field "運勢" "🌅 初日の出" inline
-          field "願い事" "夜明けとともに、叶う兆し" inline
-          field "待ち人" "朝の光と一緒にやってくる" inline
-          field "失せ物" "明るい場所で見つかる" inline
-          footer "星燈 | 夜凪 • {now_jst_text()}"
-        }
-      }
-      return true
-    }
+  # 🎴 おみくじ結果の返信（全員に見える形で、籤の紙面らしく項目欄付き）
+  fn omikuji_reply_slip(slip: string, drawn: boolean) {
+    let parts = split(slip, "|")
     reply {
       embed {
-        title omikuji_title_for(fortune)
-        description omikuji_description(fortune, drawn)
-        color omikuji_color(fortune)
+        title omikuji_title_for_slip(slip)
+        description omikuji_description_for_slip(slip, drawn)
+        color omikuji_color(parts[0])
+        field "運勢" parts[0] inline
+        field "願い事" parts[3] inline
+        field "待ち人" parts[4] inline
+        field "失せ物" parts[5] inline
+        field "旅行" parts[6] inline
+        field "学問" parts[7] inline
+        field "商い" parts[8] inline
+        field "縁談" parts[9] inline
+        field "健康" parts[10] inline
+        field "開運色" parts[11] inline
+        field "開運アイテム" parts[12] inline
         footer "星燈 | 夜凪 • {now_jst_text()}"
       }
     }
@@ -178,16 +461,17 @@ extension seito_omikuji {
       stop
     }
     if member_store.omikuji_date == today() {
-      omikuji_reply(member_store.omikuji_result, true)
+      # 🎴 同日は保存済みの籤をそのまま見せます（旧形式なら籤へ移して保存）
+      let slip = omikuji_normalize_slip(member_store.omikuji_result)
+      if slip != member_store.omikuji_result {
+        member_store.omikuji_result = slip
+      }
+      omikuji_reply_slip(slip, true)
       stop
     }
-    # 🌅 元日だけ「大吉」の代わりに「初日の出」が出ます
-    let fortune = choice(["大吉", "中吉", "小吉", "吉", "末吉", "凶"])
-    if omikuji_is_newyear_day() {
-      fortune = choice(["🌅 初日の出", "中吉", "小吉", "吉", "末吉", "凶"])
-    }
+    let slip = omikuji_make_slip(omikuji_draw_fortune())
     member_store.omikuji_date = today()
-    member_store.omikuji_result = fortune
-    omikuji_reply(fortune, false)
+    member_store.omikuji_result = slip
+    omikuji_reply_slip(slip, false)
   }
 }
