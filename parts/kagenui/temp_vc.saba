@@ -40,12 +40,13 @@ extension kagenui_temp_vc {
     }
     let found = 0
     for temp_id, info in guild_store.vc_temp_meta {
-      if dict_get(info, "key", "") == key {
+      # 💡 対象外VCは採番の既存分として数えません
+      if not is_vc_excluded(temp_id) and dict_get(info, "key", "") == key {
         found += 1
       }
     }
     for temp_id, flag in guild_store.vc_temp_channels {
-      if not dict_has(guild_store.vc_temp_meta, temp_id) {
+      if not is_vc_excluded(temp_id) and not dict_has(guild_store.vc_temp_meta, temp_id) {
         let existing = find_channel(guild, temp_id)
         if existing exists {
           # 💡 採番キーはカテゴリー単位のため、基礎名が違っても同じ
@@ -70,8 +71,34 @@ extension kagenui_temp_vc {
     return found
   }
 
+  # 🎙️ 自動生成・自動削除の対象外VCか（イベントVC等、ID登録制）
+  # 💡 名前やカテゴリーでは判定しません（改名で外れてしまうためです）
+  fn is_vc_excluded(channel_id: string) {
+    return dict_has(guild_store.vc_excluded_channels, channel_id)
+  }
+
+  # 🎙️ 対象外VCの一時VC記録だけを片付けます（チャンネルは消しません）
+  # 💡 除外登録より前に残っていた記録や、誤登録で生えた記録を、
+  # 💡 掃除・削除の対象から確実に外すための後始末です
+  fn vc_excluded_clear_temp_records(channel_id: string) {
+    if dict_has(guild_store.vc_temp_channels, channel_id) {
+      let temps = guild_store.vc_temp_channels
+      dict_remove(temps, channel_id)
+      guild_store.vc_temp_channels = temps
+    }
+    if dict_has(guild_store.vc_temp_meta, channel_id) {
+      let meta = guild_store.vc_temp_meta
+      dict_remove(meta, channel_id)
+      guild_store.vc_temp_meta = meta
+    }
+  }
+
   # 🎙️ 一時VCとして記録されているか（metaだけ・tempsだけの孤児も含む）
+  # 💡 対象外VCは記録が残っていても一時VCとして扱いません
   fn is_temp_vc(channel_id: string) {
+    if is_vc_excluded(channel_id) {
+      return false
+    }
     return dict_has(guild_store.vc_temp_channels, channel_id) or dict_has(guild_store.vc_temp_meta, channel_id)
   }
 
@@ -416,6 +443,12 @@ extension kagenui_temp_vc {
   fn delete_temp_vc(channel_id: string, force: boolean) {
     bot_permission manage_channels
     guild_only
+    if is_vc_excluded(channel_id) {
+      # 🔐 対象外VC（イベントVC等）は空でも削除しません
+      # 🔐 残っていた一時VC記録だけ片付けて対象から外します
+      vc_excluded_clear_temp_records(channel_id)
+      return false
+    }
     let target = find_channel(guild, channel_id)
     let info_now = dict_get(guild_store.vc_temp_meta, channel_id, {})
     let grace_seconds = temp_vc_effective_grace(info_now)
@@ -613,6 +646,11 @@ extension kagenui_temp_vc {
       if temp_id == exclude_id {
         continue
       }
+      if is_vc_excluded(temp_id) {
+        # 💡 対象外VCは掃除・保全再通知の対象にしません
+        vc_excluded_clear_temp_records(temp_id)
+        continue
+      }
       let info = dict_get(guild_store.vc_temp_meta, temp_id, {})
       if count(info) == 0 {
         continue
@@ -740,7 +778,7 @@ extension kagenui_temp_vc {
       temp_vc_close_participant_elsewhere(member.id, seen_channel_id)
     }
     # 💡 ロビー内でのミュート等の状態変化では作り直しません
-    if after.channel exists and dict_has(guild_store.vc_lobbies, after.channel.id) and not member.bot and (before.channel == none or before.channel.id != after.channel.id) {
+    if after.channel exists and dict_has(guild_store.vc_lobbies, after.channel.id) and not is_vc_excluded(after.channel.id) and not member.bot and (before.channel == none or before.channel.id != after.channel.id) {
       # 💡 生成直前に、メンバーがまだそのロビーにいるか再確認します。
       let still_in_lobby = true
       if member.voice_channel exists and member.voice_channel.id != after.channel.id {
