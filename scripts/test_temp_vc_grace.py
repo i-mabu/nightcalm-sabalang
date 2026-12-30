@@ -870,6 +870,60 @@ def check_history_hold_exempt() -> None:
         fake.close()
 
 
+# 💡 対象外VC（イベントVC）も記録だけ残り、生成・削除は起きない
+def check_excluded_history() -> None:
+    """💡 対象外VCの入退室記録と削除時の履歴確定を確かめる。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        event = FakeChannel(
+            id="200000000000000060", name="event", type="voice")
+        guild.channels.append(event)
+        fake.run_command(
+            "vc-auto exclude", {"target": event},
+            member=operator, guild=guild)
+        guest = FakeMember(id="100000000000000202", name="guest")
+        before_ids = {channel.id for channel in guild.channels}
+        fake.dispatch_voice_state(
+            guest, before_channel=None, after_channel=event, guild=guild)
+        created = [channel for channel in guild.channels
+                   if channel.id not in before_ids]
+        assert created == [], \
+            f"対象外VCへの入室で一時VCが作られています: {created}"
+        fake.set_clock(fake.clock + timedelta(minutes=30))
+        fake.dispatch_voice_state(
+            guest, before_channel=event, after_channel=None, guild=guild)
+        # 💡 空になっても削除・猶予・スナップショット投稿は起きない
+        fake.set_clock(fake.clock + timedelta(hours=2))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not event.deleted, "対象外VCが掃除で削除されています"
+        record = fake.store._data[
+            ("guild", guild.id, "vc_excluded_channels")][event.id]
+        assert record["participants"], "対象外VCの参加者が記録されていません"
+        entry = record["participants"][0]
+        assert entry["id"] == guest.id, entry
+        assert entry["left_at"] - entry["joined_at"] == 1800, entry
+        # 💡 手動削除で履歴へ確定し、登録は外れる
+        guild.channels = [
+            channel for channel in guild.channels if channel is not event]
+        fake.dispatch_event(
+            "channel_delete", {"channel": event}, guild=guild)
+        assert event.id not in fake.store._data[
+            ("guild", guild.id, "vc_excluded_channels")], \
+            "削除後も対象外登録が残っています"
+        history = fake.store._data[
+            ("guild", guild.id, "vc_temp_history")][event.id]
+        assert history["kind"] == "excluded", history
+        assert history["channel_name"] == "event", history
+        assert history["delete_reason"] == "deleted", history
+        assert history["participants"][0]["stay_seconds"] == 1800, history
+        by_user = fake.store._data[
+            ("guild", guild.id, "vc_temp_history_by_user")]
+        assert event.id in by_user[guest.id], by_user
+        print("temp vc excluded history ok")
+    finally:
+        fake.close()
+
+
 def main() -> None:
     """💡 猶予あり・なしの両方を流す。"""
     check_grace()
@@ -895,6 +949,7 @@ def main() -> None:
     check_excluded_event_vc()
     check_history_archive()
     check_history_hold_exempt()
+    check_excluded_history()
 
 
 if __name__ == "__main__":

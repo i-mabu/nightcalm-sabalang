@@ -51,7 +51,8 @@ store guild {
   vc_lobbies: dict default {}
   vc_temp_channels: dict default {}
   # 🎙️ 自動生成・自動削除の対象外VC（イベントVC等。チャンネルID→
-  # 🎙️ {excluded_at, excluded_by, previous_meta}。名前では判定しません）
+  # 🎙️ {excluded_at, excluded_by, previous_meta, participants等}。
+  # 🎙️ 名前では判定しません。対象外でも参加者記録だけは続けます）
   vc_excluded_channels: dict default {}
   # 💡 一時VCの累計生成数（採番には使わず、件数の記録だけに使います）
   vc_counter: number default 0

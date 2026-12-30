@@ -237,25 +237,77 @@ extension kagenui_temp_vc {
       archived_category = dict_get(info, "category_id", "")
     }
     let history_all = guild_store.vc_temp_history
-    history_all[channel_id] = {channel_id: channel_id, channel_name: channel_name, guild_id: guild.id, lobby_id: dict_get(info, "lobby_id", ""), category_id: archived_category, base: dict_get(info, "base", ""), number: dict_get(info, "number", 0), creator_id: dict_get(info, "creator_id", ""), created_at: dict_get(info, "created_at", 0), empty_since: dict_get(info, "empty_since", 0), last_left_at: temp_vc_last_left_at(info), deleted_at: timestamp(), deleted_date: format_datetime(now(), "%Y-%m-%d", "Asia/Tokyo"), delete_reason: reason, grace_seconds: dict_get(info, "grace_seconds", 0), hold: dict_get(info, "hold", false), held_at: dict_get(info, "held_at", 0), held_by: dict_get(info, "held_by", ""), hold_events: dict_get(info, "hold_events", []), snapshots: dict_get(info, "snapshots", []), participants: participants, participants_omitted: dict_get(info, "participants_omitted", 0)}
+    let history_kind = "temp"
+    if is_vc_excluded(channel_id) {
+      history_kind = "excluded"
+    }
+    history_all[channel_id] = {kind: history_kind, channel_id: channel_id, channel_name: channel_name, guild_id: guild.id, lobby_id: dict_get(info, "lobby_id", ""), category_id: archived_category, base: dict_get(info, "base", ""), number: dict_get(info, "number", 0), creator_id: dict_get(info, "creator_id", ""), created_at: dict_get(info, "created_at", 0), empty_since: dict_get(info, "empty_since", 0), last_left_at: temp_vc_last_left_at(info), deleted_at: timestamp(), deleted_date: format_datetime(now(), "%Y-%m-%d", "Asia/Tokyo"), delete_reason: reason, grace_seconds: dict_get(info, "grace_seconds", 0), hold: dict_get(info, "hold", false), held_at: dict_get(info, "held_at", 0), held_by: dict_get(info, "held_by", ""), hold_events: dict_get(info, "hold_events", []), snapshots: dict_get(info, "snapshots", []), participants: participants, participants_omitted: dict_get(info, "participants_omitted", 0)}
     guild_store.vc_temp_history = history_all
     vc_history_rebuild_indexes()
     vc_history_prune()
     return true
   }
 
+  # 🎙️ 対象外VC（イベントVC等）の参加者を裏側でだけ記録します
+  # 💡 自動生成・採番・空削除・猶予・スナップショット投稿は
+  # 💡 止めたままで、メンバーに見える挙動は増やしません
+  fn excluded_vc_touch(channel_id: string, channel_name: string, category_id: string, target_member: member, joining: boolean) {
+    let excluded = guild_store.vc_excluded_channels
+    let record = dict_get(excluded, channel_id, {})
+    if count(record) == 0 {
+      return false
+    }
+    if dict_get(record, "first_seen_at", 0) == 0 {
+      dict_set(record, "first_seen_at", timestamp())
+    }
+    if channel_name != "" {
+      dict_set(record, "channel_name", channel_name)
+    }
+    dict_set(record, "category_id", category_id)
+    dict_set(record, "missing_since", 0)
+    let touched = participants_touch(dict_get(record, "participants", []), dict_get(record, "participants_omitted", 0), 200, target_member, joining)
+    dict_set(record, "participants", dict_get(touched, "participants", []))
+    dict_set(record, "participants_omitted", dict_get(touched, "participants_omitted", 0))
+    excluded[channel_id] = record
+    guild_store.vc_excluded_channels = excluded
+    return true
+  }
+
+  # 🎙️ 対象外VCの記録を履歴へ確定します（削除・対象外解除時）
+  # 💡 生成時刻は登録・検知時点までしか分からないため、
+  # 💡 created_atにはその時刻を入れます（手動作成の実時刻は不明）
+  fn excluded_vc_archive(channel_id: string, channel_name: string, category_id: string, reason: string) {
+    let record = dict_get(guild_store.vc_excluded_channels, channel_id, {})
+    if count(record) == 0 {
+      return false
+    }
+    let previous_meta = dict_get(record, "previous_meta", {})
+    let created_at = dict_get(previous_meta, "created_at", 0)
+    if created_at == 0 {
+      created_at = dict_get(record, "first_seen_at", 0)
+    }
+    if created_at == 0 {
+      created_at = dict_get(record, "excluded_at", 0)
+    }
+    let archived_name = channel_name
+    if archived_name == "" {
+      archived_name = dict_get(record, "channel_name", "")
+    }
+    let archived_category = category_id
+    if archived_category == "" {
+      archived_category = dict_get(record, "category_id", "")
+    }
+    let participants = dict_get(record, "participants", [])
+    let info = {lobby_id: "", category_id: archived_category, base: dict_get(previous_meta, "base", ""), number: dict_get(previous_meta, "number", 0), creator_id: dict_get(previous_meta, "creator_id", ""), created_at: created_at, empty_since: 0, grace_seconds: 0, hold: false, held_at: 0, held_by: "", hold_events: dict_get(previous_meta, "hold_events", []), snapshots: dict_get(previous_meta, "snapshots", []), participants: participants, participants_omitted: dict_get(record, "participants_omitted", 0)}
+    return temp_vc_archive_history(channel_id, info, archived_name, archived_category, reason)
+  }
+
   # 🎙️ 一時VCの参加者を記録します（猶予開始時のスナップショット用）
   # 💡 猶予が無効なサーバーでも記録だけは残し、後から猶予を有効化
   # 💡 したときに過去の参加者が辿れるようにします。人の入室で猶予を
   # 💡 取り消し（Botの入室では延ばしません）、退出で退出時刻を残します
-  fn temp_vc_touch(channel_id: string, target_member: member, joining: boolean) {
-    let meta = guild_store.vc_temp_meta
-    let info = dict_get(meta, channel_id, {})
-    if count(info) == 0 {
-      # 💡 metaの無い孤児一時VCも、参加者記録から作り直します
-      info = {key: "", number: 0, created_at: 0, empty_since: 0, participants: []}
-    }
-    let participants = dict_get(info, "participants", [])
+  # 🎙️ 参加者一覧へ入退室を反映します（一時VCと対象外VCで共通）
+  fn participants_touch(participants: list, omitted: number, cap: number, target_member: member, joining: boolean) {
     let updated = []
     let matched_open = false
     for entry in participants {
@@ -280,8 +332,7 @@ extension kagenui_temp_vc {
     if not joining and not matched_open {
       append(participants, {id: target_member.id, name: target_member.display_name, bot: target_member.bot, joined_at: 0, left_at: timestamp()})
     }
-    let omitted = dict_get(info, "participants_omitted", 0)
-    while count(participants) > 50 {
+    while count(participants) > cap {
       let trimmed = []
       let trim_index = 1
       while trim_index < count(participants) {
@@ -291,8 +342,19 @@ extension kagenui_temp_vc {
       participants = trimmed
       omitted += 1
     }
-    dict_set(info, "participants", participants)
-    dict_set(info, "participants_omitted", omitted)
+    return {participants: participants, participants_omitted: omitted}
+  }
+
+  fn temp_vc_touch(channel_id: string, target_member: member, joining: boolean) {
+    let meta = guild_store.vc_temp_meta
+    let info = dict_get(meta, channel_id, {})
+    if count(info) == 0 {
+      # 💡 metaの無い孤児一時VCも、参加者記録から作り直します
+      info = {key: "", number: 0, created_at: 0, empty_since: 0, participants: []}
+    }
+    let touched = participants_touch(dict_get(info, "participants", []), dict_get(info, "participants_omitted", 0), 50, target_member, joining)
+    dict_set(info, "participants", dict_get(touched, "participants", []))
+    dict_set(info, "participants_omitted", dict_get(touched, "participants_omitted", 0))
     if joining and not target_member.bot {
       dict_set(info, "empty_since", 0)
       dict_set(info, "stale_occupancy_at", 0)
@@ -568,6 +630,33 @@ extension kagenui_temp_vc {
         guild_store.vc_temp_meta = meta
       }
     }
+    # 🎙️ 対象外VC（イベントVC等）の古い参加者記録も同じく閉じます
+    let excluded_ids = []
+    for excluded_id, record in guild_store.vc_excluded_channels {
+      append(excluded_ids, excluded_id)
+    }
+    for excluded_id in excluded_ids {
+      if excluded_id == except_id {
+        continue
+      }
+      let excluded = guild_store.vc_excluded_channels
+      let record = dict_get(excluded, excluded_id, {})
+      let updated_excluded = []
+      let changed_excluded = false
+      for entry in dict_get(record, "participants", []) {
+        if dict_get(entry, "id", "") == member_id and dict_get(entry, "left_at", 0) == 0 {
+          append(updated_excluded, {id: dict_get(entry, "id", ""), name: dict_get(entry, "name", ""), bot: dict_get(entry, "bot", false), joined_at: dict_get(entry, "joined_at", 0), left_at: timestamp()})
+          changed_excluded = true
+        } else {
+          append(updated_excluded, entry)
+        }
+      }
+      if changed_excluded {
+        dict_set(record, "participants", updated_excluded)
+        excluded[excluded_id] = record
+        guild_store.vc_excluded_channels = excluded
+      }
+    }
   }
 
   # 🎙️ 空の一時VCを削除します。記録は削除に成功してから消します
@@ -791,6 +880,57 @@ extension kagenui_temp_vc {
     guild_only
     # 🎙️ 保持期間を過ぎた履歴を失効させます（保全中の案件は残します）
     vc_history_prune()
+    # 🎙️ 対象外VC（イベントVC等）の名前・カテゴリーを追随し、
+    # 🎙️ 実体が消えた分は履歴へ確定して登録を外します。
+    # 🎙️ キャッシュ欠落で誤って外さないよう、見つからない状態が
+    # 🎙️ 1時間続いた分だけ確定します（削除検知が通常経路です）
+    let excluded_sweep_ids = []
+    for excluded_id, record in guild_store.vc_excluded_channels {
+      append(excluded_sweep_ids, excluded_id)
+    }
+    for excluded_id in excluded_sweep_ids {
+      let excluded_target = find_channel(guild, excluded_id)
+      let excluded_all = guild_store.vc_excluded_channels
+      let excluded_record = dict_get(excluded_all, excluded_id, {})
+      if count(excluded_record) == 0 {
+        continue
+      }
+      if excluded_target exists {
+        let excluded_changed = false
+        if dict_get(excluded_record, "channel_name", "") != excluded_target.name {
+          dict_set(excluded_record, "channel_name", excluded_target.name)
+          excluded_changed = true
+        }
+        if dict_get(excluded_record, "category_id", "") != excluded_target.category_id {
+          dict_set(excluded_record, "category_id", excluded_target.category_id)
+          excluded_changed = true
+        }
+        if dict_get(excluded_record, "first_seen_at", 0) == 0 {
+          dict_set(excluded_record, "first_seen_at", timestamp())
+          excluded_changed = true
+        }
+        if dict_get(excluded_record, "missing_since", 0) > 0 {
+          dict_set(excluded_record, "missing_since", 0)
+          excluded_changed = true
+        }
+        if excluded_changed {
+          excluded_all[excluded_id] = excluded_record
+          guild_store.vc_excluded_channels = excluded_all
+        }
+      } else {
+        let missing_since = dict_get(excluded_record, "missing_since", 0)
+        if missing_since == 0 {
+          dict_set(excluded_record, "missing_since", timestamp())
+          excluded_all[excluded_id] = excluded_record
+          guild_store.vc_excluded_channels = excluded_all
+        } else { if timestamp() - missing_since >= 3600 {
+            excluded_vc_archive(excluded_id, "", "", "missing")
+            let excluded_after = guild_store.vc_excluded_channels
+            dict_remove(excluded_after, excluded_id)
+            guild_store.vc_excluded_channels = excluded_after
+          } }
+      }
+    }
     # 💡 走査中に記録が変わっても壊れないよう、対象IDを先に集めます
     let meta_ids = []
     for temp_id, info in guild_store.vc_temp_meta {
@@ -922,6 +1062,14 @@ extension kagenui_temp_vc {
     if before.channel exists and is_temp_vc(before.channel.id) and (after.channel == none or after.channel.id != before.channel.id) {
       temp_vc_touch(before.channel.id, member, false)
     }
+    # 🎙️ 対象外VC（イベントVC等）も記録だけは残します
+    # 🎙️ （生成・削除・猶予・スナップショット投稿はしません）
+    if after.channel exists and is_vc_excluded(after.channel.id) and (before.channel == none or before.channel.id != after.channel.id) {
+      excluded_vc_touch(after.channel.id, after.channel.name, after.channel.category_id, member, true)
+    }
+    if before.channel exists and is_vc_excluded(before.channel.id) and (after.channel == none or after.channel.id != before.channel.id) {
+      excluded_vc_touch(before.channel.id, before.channel.name, before.channel.category_id, member, false)
+    }
     # 💡 別の場所で見かけたら、古い一時VCの参加者記録は閉じます
     # 💡 （退出取りこぼしで空の一時VCが残り続けるのを防ぎます）
     if (before.channel == none and after.channel exists) or (before.channel exists and after.channel == none) or (before.channel exists and after.channel exists and before.channel.id != after.channel.id) {
@@ -1036,6 +1184,18 @@ extension kagenui_temp_vc {
       sweep_exclude = after.channel.id
     }
     sweep_temp_vcs(sweep_exclude)
+  }
+
+  # 🎙️ 対象外VC（イベントVC等）が手動削除されたら履歴へ確定します
+  # 💡 一時VCの手動削除は掃除側で確定するため、ここでは扱いません
+  on channel_delete {
+    guild_only
+    if is_vc_excluded(channel.id) {
+      excluded_vc_archive(channel.id, channel.name, channel.category_id, "deleted")
+      let excluded = guild_store.vc_excluded_channels
+      dict_remove(excluded, channel.id)
+      guild_store.vc_excluded_channels = excluded
+    }
   }
 
   on thread_create {
