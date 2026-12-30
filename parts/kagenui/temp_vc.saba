@@ -179,6 +179,17 @@ extension kagenui_temp_vc {
           }
         }
       }
+      # 🎙️ VC内テキストの投稿者もユーザー別索引で引けるようにします
+      for entry in dict_get(record, "messages", []) {
+        let author_id = dict_get(entry, "author_id", "")
+        if author_id != "" {
+          let author_ids = dict_get(by_user, author_id, [])
+          if not (author_ids contains history_id) {
+            append(author_ids, history_id)
+            by_user[author_id] = author_ids
+          }
+        }
+      }
       let date_key = dict_get(record, "deleted_date", "")
       if date_key != "" {
         let date_ids = dict_get(by_date, date_key, [])
@@ -212,10 +223,320 @@ extension kagenui_temp_vc {
     return count(expired_ids)
   }
 
+  # 🎙️ VC内テキストの添付メタ情報です（実体はダウンロードしません）
+  # 🔐 URLは秘匿クエリを伏せ、ファイル名・説明もマスキングします
+  fn vc_message_attachments(msg: message) {
+    let attachments = []
+    for att in msg.attachments {
+      if count(attachments) < 10 {
+        append(attachments, {id: att.id, filename: truncate_text(mask_secrets(att.filename), 200), size: att.size, content_type: att.content_type, extension: att.extension, url: mask_url(att.url), width: att.width, height: att.height, duration_seconds: att.duration_seconds, spoiler: att.spoiler, description: truncate_text(mask_secrets(att.description), 300), is_image: att.is_image, is_video: att.is_video, is_audio: att.is_audio, is_gif: att.is_gif})
+      }
+    }
+    return attachments
+  }
+
+  # 🎙️ VC内テキスト1件の控えです（Bot・Webhook投稿も含みます）
+  # 💡 システムメッセージと、本文・添付・スタンプ・埋め込みの
+  # 💡 いずれも無いものは保存しません。本文は秘匿らしい文字列を
+  # 🔐 伏せたうえで残します（削除・編集ログと同じ扱いです）
+  fn vc_message_record(channel_id: string, msg: message, source: string) {
+    if msg.id == "" or msg.system {
+      return {}
+    }
+    if msg.content == "" and msg.attachment_count == 0 and msg.sticker_count == 0 and msg.embed_count == 0 {
+      return {}
+    }
+    let embeds = []
+    for emb in msg.embeds {
+      if count(embeds) < 5 {
+        append(embeds, {title: truncate_text(mask_secrets_upto(dict_get(emb, "title", ""), 300), 256), description: truncate_text(mask_secrets_upto(dict_get(emb, "description", ""), 1000), 1000), url: mask_url(dict_get(emb, "url", ""))})
+      }
+    }
+    let stickers = []
+    for sticker in msg.stickers {
+      if count(stickers) < 5 {
+        append(stickers, {id: sticker.id, name: sticker.name, format: sticker.format})
+      }
+    }
+    let mention_ids = []
+    for mentioned in msg.mentions {
+      if count(mention_ids) < 20 {
+        append(mention_ids, mentioned.id)
+      }
+    }
+    let role_mention_ids = []
+    for mentioned_role in msg.role_mentions {
+      if count(role_mention_ids) < 20 {
+        append(role_mention_ids, mentioned_role.id)
+      }
+    }
+    let channel_mention_ids = []
+    for mentioned_channel in msg.channel_mentions {
+      if count(channel_mention_ids) < 20 {
+        append(channel_mention_ids, mentioned_channel.id)
+      }
+    }
+    return {id: msg.id, channel_id: channel_id, author_id: msg.author.id, author_name: msg.author.name, author_display_name: msg.author.display_name, author_bot: msg.author.bot, webhook_id: msg.webhook_id, type: msg.type, content: mask_secrets_upto(msg.content, 4000), created_at: msg.created_at, recorded_at: timestamp(), edited_at: msg.edited_at, attachments: vc_message_attachments(msg), attachment_count: msg.attachment_count, embeds: embeds, embed_count: msg.embed_count, stickers: stickers, sticker_count: msg.sticker_count, reference_id: msg.reference_id, mention_ids: mention_ids, role_mention_ids: role_mention_ids, channel_mention_ids: channel_mention_ids, mention_everyone: msg.mention_everyone, pinned: msg.pinned, edits: [], edits_omitted: 0, deleted_at: 0, source: source}
+  }
+
+  # 🎙️ 控え一覧の上限です（古いものから落とし、件数を残します）
+  fn vc_messages_trim(messages: list, omitted: number) {
+    while count(messages) > 500 {
+      let trimmed = []
+      let trim_index = 1
+      while trim_index < count(messages) {
+        append(trimmed, messages[trim_index])
+        trim_index += 1
+      }
+      messages = trimmed
+      omitted += 1
+    }
+    return {messages: messages, messages_omitted: omitted}
+  }
+
+  # 🎙️ 控えの保存先です（一時VCはmeta、対象外VCは除外記録）
+  # 💡 どちらでもなければkindが空で、記録しません
+  fn vc_message_container(channel_id: string) {
+    if is_vc_excluded(channel_id) {
+      let record = dict_get(guild_store.vc_excluded_channels, channel_id, {})
+      return {kind: "excluded", messages: dict_get(record, "messages", []), messages_omitted: dict_get(record, "messages_omitted", 0), messages_backfilled_at: dict_get(record, "messages_backfilled_at", 0), messages_backfill_attempted_at: dict_get(record, "messages_backfill_attempted_at", 0)}
+    }
+    if is_temp_vc(channel_id) {
+      let info = dict_get(guild_store.vc_temp_meta, channel_id, {})
+      return {kind: "temp", messages: dict_get(info, "messages", []), messages_omitted: dict_get(info, "messages_omitted", 0), messages_backfilled_at: dict_get(info, "messages_backfilled_at", 0), messages_backfill_attempted_at: dict_get(info, "messages_backfill_attempted_at", 0)}
+    }
+    return {kind: "", messages: [], messages_omitted: 0, messages_backfilled_at: 0, messages_backfill_attempted_at: 0}
+  }
+
+  # 🎙️ 控え一覧を保存先へ書き戻します（他の記録は壊しません）
+  fn vc_messages_save(channel_id: string, messages: list, omitted: number) {
+    let trimmed = vc_messages_trim(messages, omitted)
+    if is_vc_excluded(channel_id) {
+      let excluded = guild_store.vc_excluded_channels
+      let record = dict_get(excluded, channel_id, {})
+      if count(record) == 0 {
+        return false
+      }
+      dict_set(record, "messages", dict_get(trimmed, "messages", []))
+      dict_set(record, "messages_omitted", dict_get(trimmed, "messages_omitted", 0))
+      excluded[channel_id] = record
+      guild_store.vc_excluded_channels = excluded
+      return true
+    }
+    if is_temp_vc(channel_id) {
+      let meta = guild_store.vc_temp_meta
+      let info = dict_get(meta, channel_id, {})
+      if count(info) == 0 {
+        info = {key: "", number: 0, created_at: 0, empty_since: 0, participants: []}
+      }
+      dict_set(info, "messages", dict_get(trimmed, "messages", []))
+      dict_set(info, "messages_omitted", dict_get(trimmed, "messages_omitted", 0))
+      meta[channel_id] = info
+      guild_store.vc_temp_meta = meta
+      return true
+    }
+    return false
+  }
+
+  # 🎙️ VC内テキストの投稿を控えます（重複イベントでは増やしません）
+  fn record_vc_message(channel_id: string, msg: message, source: string) {
+    let container = vc_message_container(channel_id)
+    if dict_get(container, "kind", "") == "" {
+      return false
+    }
+    let record = vc_message_record(channel_id, msg, source)
+    if count(record) == 0 {
+      return false
+    }
+    let messages = dict_get(container, "messages", [])
+    for entry in messages {
+      if dict_get(entry, "id", "") == msg.id {
+        return false
+      }
+    }
+    append(messages, record)
+    return vc_messages_save(channel_id, messages, dict_get(container, "messages_omitted", 0))
+  }
+
+  # 🎙️ VC内テキストの編集を控えます
+  # 💡 リンクの埋め込み自動展開だけでは編集として残さず、
+  # 💡 現在の埋め込みだけ追随します。記録が無い投稿は編集前の
+  # 💡 内容から控えを作り、編集前後を辿れるようにします
+  fn record_vc_message_edit(channel_id: string, before_msg: message, after_msg: message) {
+    let container = vc_message_container(channel_id)
+    if dict_get(container, "kind", "") == "" {
+      return false
+    }
+    let messages = dict_get(container, "messages", [])
+    let found = false
+    for entry in messages {
+      if dict_get(entry, "id", "") == after_msg.id {
+        found = true
+      }
+    }
+    if not found {
+      let seeded = vc_message_record(channel_id, before_msg, "edit_before")
+      if count(seeded) == 0 {
+        seeded = vc_message_record(channel_id, after_msg, "edit_after")
+      }
+      if count(seeded) == 0 {
+        return false
+      }
+      append(messages, seeded)
+    }
+    let content_changed = before_msg.content != after_msg.content
+    let attachment_changed = before_msg.attachment_count != after_msg.attachment_count
+    let updated = []
+    for entry in messages {
+      if dict_get(entry, "id", "") == after_msg.id {
+        if content_changed or attachment_changed {
+          let edits = dict_get(entry, "edits", [])
+          append(edits, {at: timestamp(), edited_at: after_msg.edited_at, before_content: mask_secrets_upto(before_msg.content, 4000), after_content: mask_secrets_upto(after_msg.content, 4000), before_attachment_count: before_msg.attachment_count, after_attachment_count: after_msg.attachment_count})
+          let edits_omitted = dict_get(entry, "edits_omitted", 0)
+          while count(edits) > 20 {
+            let trimmed_edits = []
+            let edit_index = 1
+            while edit_index < count(edits) {
+              append(trimmed_edits, edits[edit_index])
+              edit_index += 1
+            }
+            edits = trimmed_edits
+            edits_omitted += 1
+          }
+          dict_set(entry, "edits", edits)
+          dict_set(entry, "edits_omitted", edits_omitted)
+        }
+        let current = vc_message_record(channel_id, after_msg, dict_get(entry, "source", "event"))
+        if count(current) > 0 {
+          dict_set(entry, "content", dict_get(current, "content", ""))
+          dict_set(entry, "edited_at", after_msg.edited_at)
+          dict_set(entry, "attachments", dict_get(current, "attachments", []))
+          dict_set(entry, "attachment_count", after_msg.attachment_count)
+          dict_set(entry, "embeds", dict_get(current, "embeds", []))
+          dict_set(entry, "embed_count", after_msg.embed_count)
+          dict_set(entry, "pinned", after_msg.pinned)
+        }
+      }
+      append(updated, entry)
+    }
+    return vc_messages_save(channel_id, updated, dict_get(container, "messages_omitted", 0))
+  }
+
+  # 🎙️ VC内テキストの削除を控えます（本文の控えは消しません）
+  # 💡 記録が無い投稿も、取れる範囲で控えてから削除時刻を付けます。
+  # 💡 本文も投稿者も取れない分は、削除があった事実だけ残します
+  fn record_vc_message_delete(channel_id: string, msg: message) {
+    let container = vc_message_container(channel_id)
+    if dict_get(container, "kind", "") == "" or msg.id == "" {
+      return false
+    }
+    let messages = dict_get(container, "messages", [])
+    let found = false
+    let updated = []
+    for entry in messages {
+      if dict_get(entry, "id", "") == msg.id {
+        found = true
+        if dict_get(entry, "deleted_at", 0) == 0 {
+          dict_set(entry, "deleted_at", timestamp())
+        }
+      }
+      append(updated, entry)
+    }
+    if not found {
+      let record = vc_message_record(channel_id, msg, "delete")
+      if count(record) == 0 {
+        record = {id: msg.id, channel_id: channel_id, author_id: msg.author.id, author_name: msg.author.name, author_display_name: msg.author.display_name, author_bot: msg.author.bot, webhook_id: msg.webhook_id, type: msg.type, content: "", created_at: msg.created_at, recorded_at: timestamp(), edited_at: msg.edited_at, attachments: [], attachment_count: msg.attachment_count, embeds: [], embed_count: msg.embed_count, stickers: [], sticker_count: msg.sticker_count, reference_id: msg.reference_id, mention_ids: [], role_mention_ids: [], channel_mention_ids: [], mention_everyone: false, pinned: msg.pinned, edits: [], edits_omitted: 0, deleted_at: 0, source: "delete_unknown", unknown: true}
+      }
+      dict_set(record, "deleted_at", timestamp())
+      append(updated, record)
+    }
+    return vc_messages_save(channel_id, updated, dict_get(container, "messages_omitted", 0))
+  }
+
+  # 🎙️ 既存のVC内テキストを一度だけ読み取って控えます
+  # 💡 反映前からある一時VC・イベントVCの直近100件が対象です。
+  # 💡 読み取りのみで投稿はしません。失敗したら1日空けて再試行し、
+  # 💡 掃除のたびにAPIを叩き続けないようにします
+  fn vc_messages_backfill(target_channel: channel) {
+    bot_permission read_message_history
+    let container = vc_message_container(target_channel.id)
+    if dict_get(container, "kind", "") == "" {
+      return false
+    }
+    if dict_get(container, "messages_backfilled_at", 0) > 0 {
+      return false
+    }
+    if timestamp() - dict_get(container, "messages_backfill_attempted_at", 0) < 86400 and dict_get(container, "messages_backfill_attempted_at", 0) > 0 {
+      return false
+    }
+    let fetched = []
+    try {
+      fetched = fetch_messages(target_channel, 100)
+    } catch error {
+      vc_messages_backfill_mark(target_channel.id, false)
+      log warn "VC内テキストの既存分を読み取れませんでした（チャンネル: {target_channel.name} / {target_channel.id}）: {error.message}"
+      return false
+    }
+    # 💡 取得は新しい順のため、古い順へ直してから重複を除いて足します
+    let messages = dict_get(container, "messages", [])
+    let known_ids = []
+    for entry in messages {
+      append(known_ids, dict_get(entry, "id", ""))
+    }
+    let backfill_index = count(fetched) - 1
+    while backfill_index >= 0 {
+      let fetched_msg = fetched[backfill_index]
+      if not (known_ids contains fetched_msg.id) {
+        let record = vc_message_record(target_channel.id, fetched_msg, "backfill")
+        if count(record) > 0 {
+          append(messages, record)
+          append(known_ids, fetched_msg.id)
+        }
+      }
+      backfill_index -= 1
+    }
+    vc_messages_save(target_channel.id, messages, dict_get(container, "messages_omitted", 0))
+    vc_messages_backfill_mark(target_channel.id, true)
+    return true
+  }
+
+  # 🎙️ 既存分の読み取り済み・試行時刻を記録します
+  fn vc_messages_backfill_mark(channel_id: string, done: boolean) {
+    if is_vc_excluded(channel_id) {
+      let excluded = guild_store.vc_excluded_channels
+      let record = dict_get(excluded, channel_id, {})
+      if count(record) == 0 {
+        return false
+      }
+      dict_set(record, "messages_backfill_attempted_at", timestamp())
+      if done {
+        dict_set(record, "messages_backfilled_at", timestamp())
+      }
+      excluded[channel_id] = record
+      guild_store.vc_excluded_channels = excluded
+      return true
+    }
+    if is_temp_vc(channel_id) {
+      let meta = guild_store.vc_temp_meta
+      let info = dict_get(meta, channel_id, {})
+      if count(info) == 0 {
+        info = {key: "", number: 0, created_at: 0, empty_since: 0, participants: []}
+      }
+      dict_set(info, "messages_backfill_attempted_at", timestamp())
+      if done {
+        dict_set(info, "messages_backfilled_at", timestamp())
+      }
+      meta[channel_id] = info
+      guild_store.vc_temp_meta = meta
+      return true
+    }
+    return false
+  }
+
   # 🎙️ 一時VCの関係情報を、削除後も辿れる履歴として控えます
   # 💡 参加者・入退室・滞在時間、生成・空・削除の時刻、hold／
-  # 💡 releaseの記録、猶予開始時のスナップショットを残します。
-  # 💡 VC内テキストチャットと録音・文字起こしは保存しません
+  # 💡 releaseの記録、猶予開始時のスナップショット、VC内
+  # 💡 テキストの控えを残します。録音・文字起こしは保存しません
   fn temp_vc_archive_history(channel_id: string, info: dict, channel_name: string, category_id: string, reason: string) {
     if channel_id == "" or dict_get(info, "pending_at", 0) > 0 {
       return false
@@ -241,7 +562,7 @@ extension kagenui_temp_vc {
     if is_vc_excluded(channel_id) {
       history_kind = "excluded"
     }
-    history_all[channel_id] = {kind: history_kind, channel_id: channel_id, channel_name: channel_name, guild_id: guild.id, lobby_id: dict_get(info, "lobby_id", ""), category_id: archived_category, base: dict_get(info, "base", ""), number: dict_get(info, "number", 0), creator_id: dict_get(info, "creator_id", ""), created_at: dict_get(info, "created_at", 0), empty_since: dict_get(info, "empty_since", 0), last_left_at: temp_vc_last_left_at(info), deleted_at: timestamp(), deleted_date: format_datetime(now(), "%Y-%m-%d", "Asia/Tokyo"), delete_reason: reason, grace_seconds: dict_get(info, "grace_seconds", 0), hold: dict_get(info, "hold", false), held_at: dict_get(info, "held_at", 0), held_by: dict_get(info, "held_by", ""), hold_events: dict_get(info, "hold_events", []), snapshots: dict_get(info, "snapshots", []), participants: participants, participants_omitted: dict_get(info, "participants_omitted", 0)}
+    history_all[channel_id] = {kind: history_kind, channel_id: channel_id, channel_name: channel_name, guild_id: guild.id, lobby_id: dict_get(info, "lobby_id", ""), category_id: archived_category, base: dict_get(info, "base", ""), number: dict_get(info, "number", 0), creator_id: dict_get(info, "creator_id", ""), created_at: dict_get(info, "created_at", 0), empty_since: dict_get(info, "empty_since", 0), last_left_at: temp_vc_last_left_at(info), deleted_at: timestamp(), deleted_date: format_datetime(now(), "%Y-%m-%d", "Asia/Tokyo"), delete_reason: reason, grace_seconds: dict_get(info, "grace_seconds", 0), hold: dict_get(info, "hold", false), held_at: dict_get(info, "held_at", 0), held_by: dict_get(info, "held_by", ""), hold_events: dict_get(info, "hold_events", []), snapshots: dict_get(info, "snapshots", []), participants: participants, participants_omitted: dict_get(info, "participants_omitted", 0), messages: dict_get(info, "messages", []), messages_omitted: dict_get(info, "messages_omitted", 0), messages_backfilled_at: dict_get(info, "messages_backfilled_at", 0)}
     guild_store.vc_temp_history = history_all
     vc_history_rebuild_indexes()
     vc_history_prune()
@@ -298,7 +619,29 @@ extension kagenui_temp_vc {
       archived_category = dict_get(record, "category_id", "")
     }
     let participants = dict_get(record, "participants", [])
-    let info = {lobby_id: "", category_id: archived_category, base: dict_get(previous_meta, "base", ""), number: dict_get(previous_meta, "number", 0), creator_id: dict_get(previous_meta, "creator_id", ""), created_at: created_at, empty_since: 0, grace_seconds: 0, hold: false, held_at: 0, held_by: "", hold_events: dict_get(previous_meta, "hold_events", []), snapshots: dict_get(previous_meta, "snapshots", []), participants: participants, participants_omitted: dict_get(record, "participants_omitted", 0)}
+    # 🎙️ 転用前の控えと対象外になってからの控えを重複なく合わせます
+    # 💡 同じ投稿は対象外側（編集・削除の追随後）を正とします
+    let archived_messages = []
+    let archived_message_ids = []
+    for entry in dict_get(record, "messages", []) {
+      append(archived_messages, entry)
+      append(archived_message_ids, dict_get(entry, "id", ""))
+    }
+    for entry in dict_get(previous_meta, "messages", []) {
+      if not (archived_message_ids contains dict_get(entry, "id", "")) {
+        append(archived_messages, entry)
+        append(archived_message_ids, dict_get(entry, "id", ""))
+      }
+    }
+    let archived_messages_omitted = dict_get(record, "messages_omitted", 0)
+    if archived_messages_omitted == 0 {
+      archived_messages_omitted = dict_get(previous_meta, "messages_omitted", 0)
+    }
+    let archived_backfilled_at = dict_get(record, "messages_backfilled_at", 0)
+    if archived_backfilled_at == 0 {
+      archived_backfilled_at = dict_get(previous_meta, "messages_backfilled_at", 0)
+    }
+    let info = {lobby_id: "", category_id: archived_category, base: dict_get(previous_meta, "base", ""), number: dict_get(previous_meta, "number", 0), creator_id: dict_get(previous_meta, "creator_id", ""), created_at: created_at, empty_since: 0, grace_seconds: 0, hold: false, held_at: 0, held_by: "", hold_events: dict_get(previous_meta, "hold_events", []), snapshots: dict_get(previous_meta, "snapshots", []), participants: participants, participants_omitted: dict_get(record, "participants_omitted", 0), messages: archived_messages, messages_omitted: archived_messages_omitted, messages_backfilled_at: archived_backfilled_at}
     return temp_vc_archive_history(channel_id, info, archived_name, archived_category, reason)
   }
 
@@ -876,7 +1219,7 @@ extension kagenui_temp_vc {
   # 💡 60秒以上経ったものだけを対象にします。生成時刻の無い孤児記録は
   # 💡 猶予開始（または空なら削除）へ回して取り残しません
   fn sweep_temp_vcs(exclude_id: string) {
-    bot_permission manage_channels
+    bot_permission manage_channels, read_message_history
     guild_only
     # 🎙️ 保持期間を過ぎた履歴を失効させます（保全中の案件は残します）
     vc_history_prune()
@@ -917,6 +1260,8 @@ extension kagenui_temp_vc {
           excluded_all[excluded_id] = excluded_record
           guild_store.vc_excluded_channels = excluded_all
         }
+        # 🎙️ 既存のVC内テキストを一度だけ読み取って控えます
+        vc_messages_backfill(excluded_target)
       } else {
         let missing_since = dict_get(excluded_record, "missing_since", 0)
         if missing_since == 0 {
@@ -957,6 +1302,11 @@ extension kagenui_temp_vc {
           guild_store.vc_temp_meta = meta_pending
         }
         continue
+      }
+      # 🎙️ 既存のVC内テキストを一度だけ読み取って控えます
+      let backfill_target = find_channel(guild, temp_id)
+      if backfill_target exists {
+        vc_messages_backfill(backfill_target)
       }
       if dict_get(info, "hold", false) {
         # 💡 保全の置き忘れ防止に、7日を超えたら1日1回だけ知らせます
@@ -1037,7 +1387,7 @@ extension kagenui_temp_vc {
   # 💡 そのカテゴリーの一時VCが全て無くなったら壱から振り直します。
   # 💡 途中の番号が空いても再利用せず、連番の続きを使います
   on voice_state {
-    bot_permission manage_channels, move_members
+    bot_permission manage_channels, move_members, read_message_history
     guild_only
     if before.channel == none and after.channel exists {
       send_log_to(voice_log_target("join", after.channel.id, after.channel.category_id), "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**チャンネル** {channel_label(after.channel.name, after.channel.id)}", "voice_join")

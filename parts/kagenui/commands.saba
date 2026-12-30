@@ -652,7 +652,7 @@ extension kagenui_commands {
       let excluded = guild_store.vc_excluded_channels
       # 🎙️ 対象外でも参加者記録だけは続けるため、転用前の参加者を
       # 🎙️ 引き継いで記録の器を用意します（投稿は増やしません）
-      excluded[target.id] = {excluded_at: timestamp(), excluded_by: author.id, previous_meta: previous_meta, channel_name: target.name, category_id: target.category_id, first_seen_at: timestamp(), missing_since: 0, participants: dict_get(previous_meta, "participants", []), participants_omitted: dict_get(previous_meta, "participants_omitted", 0)}
+      excluded[target.id] = {excluded_at: timestamp(), excluded_by: author.id, previous_meta: previous_meta, channel_name: target.name, category_id: target.category_id, first_seen_at: timestamp(), missing_since: 0, participants: dict_get(previous_meta, "participants", []), participants_omitted: dict_get(previous_meta, "participants_omitted", 0), messages: dict_get(previous_meta, "messages", []), messages_omitted: dict_get(previous_meta, "messages_omitted", 0), messages_backfilled_at: dict_get(previous_meta, "messages_backfilled_at", 0), messages_backfill_attempted_at: dict_get(previous_meta, "messages_backfill_attempted_at", 0)}
       guild_store.vc_excluded_channels = excluded
       if dict_has(guild_store.vc_lobbies, target.id) {
         let lobbies_exclude = guild_store.vc_lobbies

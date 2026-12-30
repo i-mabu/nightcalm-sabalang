@@ -18,7 +18,7 @@ extension kagenui_schedules {
   # 💡 消します。入室中・矛盾の分も毎回読み直して古い空確認を直します
   schedule temp_vc_grace_sweep {
     every 1 minutes
-    bot_permission manage_channels
+    bot_permission manage_channels, read_message_history
     sweep_temp_vcs("")
   }
 

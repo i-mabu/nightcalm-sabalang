@@ -133,6 +133,8 @@ extension kagenui_events {
     if not log_excluded_channel(channel) {
       cache_delete_media(message)
       record_delete_author(message)
+      # 🎙️ 一時VC・対象外VCのVC内テキストは裏側でだけ控えます
+      record_vc_message(channel.id, message, "event")
     }
     if dict_has(guild_store.sticky_messages, channel.id) and not message.author.bot {
       # 💡 件数の加算と保存は待ちを挟まず行い、占有中の状態を上書きしません
@@ -154,6 +156,8 @@ extension kagenui_events {
     if log_excluded_channel(channel) {
       stop
     }
+    # 🎙️ VC内テキストの編集前後を裏側でだけ控えます
+    record_vc_message_edit(channel.id, before, after)
     record_delete_author(after)
     let content_changed = before.content != after.content
     let attachment_changed = before.attachment_count != after.attachment_count
@@ -195,6 +199,11 @@ extension kagenui_events {
   on message_delete {
     bot_permission manage_messages, read_message_history, attach_files
     guild_only
+    # 🎙️ VC内テキストの削除を控えます（本文の控えは消しません。
+    # 🔐 チケット・月隠れ等の部屋では控えません）
+    if not log_excluded_channel(channel) {
+      record_vc_message_delete(channel.id, message)
+    }
     # 💡 再投稿で影縫自身が消した旧固定は、削除ログも再投稿も出しません
     # 💡 （ここで再投稿すると、進行中の再投稿と重なって重複が残留します）
     let sticky_before = dict_get(guild_store.sticky_messages, channel.id, {})
@@ -316,6 +325,8 @@ extension kagenui_events {
     let embed_total = 0
     let sticker_total = 0
     for msg in messages {
+      # 🎙️ 一括削除されたVC内テキストも削除として控えます
+      record_vc_message_delete(channel.id, msg)
       attachment_total += msg.attachment_count
       embed_total += msg.embed_count
       sticker_total += msg.sticker_count
