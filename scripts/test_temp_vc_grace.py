@@ -699,6 +699,78 @@ def check_sweep_rereads_occupied() -> None:
         fake.close()
 
 
+# 💡 イベントVCは自動生成・自動削除の対象外にできる
+def check_excluded_event_vc() -> None:
+    """💡 除外したVCでは生成・採番・空削除が起きないことを確かめる。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        event = FakeChannel(
+            id="200000000000000060", name="event", type="voice")
+        guild.channels.append(event)
+        result = fake.run_command(
+            "vc-auto exclude", {"target": event},
+            member=operator, guild=guild)
+        texts = [action.text for action in result.actions]
+        assert any("対象外にしました" in text for text in texts), texts
+        # 💡 対象外VCへ入室しても一時VCは生成されない
+        other = FakeMember(id="100000000000000202", name="guest")
+        before_ids = {channel.id for channel in guild.channels}
+        fake.dispatch_voice_state(
+            other, before_channel=None, after_channel=event, guild=guild)
+        created = [channel for channel in guild.channels
+                   if channel.id not in before_ids]
+        assert created == [], \
+            f"対象外VCへの入室で一時VCが作られています: {created}"
+        # 💡 対象外VCはロビー登録もできない
+        result = fake.run_command(
+            "vc-auto set", {"lobby": event},
+            member=operator, guild=guild)
+        texts = [action.text for action in result.actions]
+        assert any("対象外に登録" in text for text in texts), texts
+        # 💡 空になっても掃除で削除されない
+        fake.dispatch_voice_state(
+            other, before_channel=event, after_channel=None, guild=guild)
+        fake.set_clock(fake.clock + timedelta(hours=2))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not event.deleted, "対象外VCが掃除で削除されています"
+        # 💡 一時VCをイベント用に転用する場合は記録から外れる
+        fake.run_command(
+            "vc-auto exclude", {"target": temp},
+            member=operator, guild=guild)
+        excluded = fake.store._data[
+            ("guild", guild.id, "vc_excluded_channels")]
+        assert temp.id in excluded, "転用した一時VCが対象外に入っていません"
+        assert excluded[temp.id]["previous_meta"], \
+            "転用前の参加者記録が控えられていません"
+        assert temp.id not in fake.store._data[
+            ("guild", guild.id, "vc_temp_meta")], \
+            "転用後も一時VC記録が残っています"
+        fake.dispatch_voice_state(
+            member, before_channel=temp, after_channel=None, guild=guild)
+        fake.set_clock(fake.clock + timedelta(hours=2))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, "転用した一時VCが空削除されています"
+        # 💡 一覧に対象外が出る
+        result = fake.run_command(
+            "vc-auto list", {}, member=operator, guild=guild)
+        texts = [embed.get("description", "")
+                 for action in result.actions
+                 for embed in getattr(action, "embeds", [])]
+        assert any("対象外VC" in text and event.id in text
+                   for text in texts), texts
+        # 💡 対象外を解除しても一時VCへは自動で戻らない
+        fake.run_command(
+            "vc-auto unexclude", {"target": temp},
+            member=operator, guild=guild)
+        fake.set_clock(fake.clock + timedelta(hours=2))
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        assert not temp.deleted, \
+            "対象外解除後に一時VCへ戻って削除されています"
+        print("temp vc excluded event vc ok")
+    finally:
+        fake.close()
+
+
 def main() -> None:
     """💡 猶予あり・なしの両方を流す。"""
     check_grace()
@@ -721,6 +793,7 @@ def main() -> None:
     check_stale_empty_since_cleared_while_occupied()
     check_contradiction_clears_grace()
     check_sweep_rereads_occupied()
+    check_excluded_event_vc()
 
 
 if __name__ == "__main__":

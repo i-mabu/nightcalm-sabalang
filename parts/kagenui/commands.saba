@@ -446,6 +446,10 @@ extension kagenui_commands {
       if rank_denied(4) {
         stop
       }
+      if is_vc_excluded(lobby.id) {
+        reply ephemeral "そのチャンネルは自動生成の対象外に登録されています。ロビーにする場合は先に `/vc-auto unexclude` で対象外を解除してください。"
+        stop
+      }
       let category_id = lobby.category_id
       if category exists {
         if category.type != "category" {
@@ -484,11 +488,24 @@ extension kagenui_commands {
       if rank_denied(1) {
         stop
       }
+      let excluded_lines = []
+      for excluded_id, excluded_info in guild_store.vc_excluded_channels {
+        if count(excluded_lines) < 25 {
+          append(excluded_lines, "対象外 <#{excluded_id}>（{excluded_id}）")
+        }
+      }
+      if count(guild_store.vc_excluded_channels) > 25 {
+        append(excluded_lines, "…ほか{count(guild_store.vc_excluded_channels) - 25}件は省略しています")
+      }
+      let excluded_text = "自動生成・自動削除の対象外VC: 0件"
+      if count(excluded_lines) > 0 {
+        excluded_text = "自動生成・自動削除の対象外VC（{count(guild_store.vc_excluded_channels)}件）\n{join(excluded_lines, \"\\n\")}"
+      }
       if count(guild_store.vc_lobbies) == 0 {
         reply ephemeral {
           embed {
             title "🎙️ 登録済みロビーVC"
-            description "登録済みのロビーVCはありません"
+            description clip("登録済みのロビーVCはありません\n{excluded_text}", 3500)
             color "#5865F2"
             footer "影縫 | 夜凪 • {now_jst_text()}"
           }
@@ -533,7 +550,7 @@ extension kagenui_commands {
         reply ephemeral {
           embed {
             title "🎙️ 登録済みロビーVC"
-            description clip("登録済みロビーVC（{count(guild_store.vc_lobbies)}件）\n{join(lines, \"\\n\")}\n生成中の一時VC: {count(guild_store.vc_temp_channels)}件（保全中 {hold_count}件・削除猶予中 {grace_count}件）", 3500)
+            description clip("登録済みロビーVC（{count(guild_store.vc_lobbies)}件）\n{join(lines, \"\\n\")}\n生成中の一時VC: {count(guild_store.vc_temp_channels)}件（保全中 {hold_count}件・削除猶予中 {grace_count}件）\n{excluded_text}", 3500)
             color "#5865F2"
             footer "影縫 | 夜凪 • {now_jst_text()}"
           }
@@ -604,6 +621,57 @@ extension kagenui_commands {
       send_log_to(guild_store.ops_channel_id, "**チャンネル** {channel_label(target.name, target.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\n一時VCの保全を解除しました。", "temp_vc_grace")
       delete_temp_vc(target.id, true)
       reply ephemeral "一時VC {target.mention} の保全を解除しました。空の場合は、空であることを確認してから削除します（猶予が有効なサーバーでは猶予を数え直します）。"
+    }
+
+    # 🎙️ イベントVC等を自動生成・自動削除の対象外にします（ID登録制）
+    # 💡 ロビー登録と一時VC記録はこの時点で外し、参加者記録は
+    # 💡 対象外の記録へ控えてから消します（チャンネル自体は残します）
+    command exclude {
+      description "VCを自動生成・自動削除の対象外にします（夜司以上）"
+      option target: voice_channel {
+        description "対象外にするVC（イベントVC等）"
+        required
+      }
+      if rank_denied(2) {
+        stop
+      }
+      if is_vc_excluded(target.id) {
+        reply ephemeral "{target.mention} は既に自動生成・自動削除の対象外です。"
+        stop
+      }
+      let previous_meta = dict_get(guild_store.vc_temp_meta, target.id, {})
+      let excluded = guild_store.vc_excluded_channels
+      excluded[target.id] = {excluded_at: timestamp(), excluded_by: author.id, previous_meta: previous_meta}
+      guild_store.vc_excluded_channels = excluded
+      if dict_has(guild_store.vc_lobbies, target.id) {
+        let lobbies_exclude = guild_store.vc_lobbies
+        dict_remove(lobbies_exclude, target.id)
+        guild_store.vc_lobbies = lobbies_exclude
+      }
+      vc_excluded_clear_temp_records(target.id)
+      send_log_to(guild_store.ops_channel_id, "**チャンネル** {channel_label(target.name, target.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\nVCを自動生成・自動削除の対象外にしました。", "temp_vc_grace")
+      reply ephemeral "{target.mention} を自動生成・自動削除の対象外にしました。入室しても一時VCは生成されず、空になっても削除されません。"
+    }
+
+    # 🎙️ 対象外を解除します（一時VC・ロビーへは自動で戻りません）
+    command unexclude {
+      description "VCの自動生成・自動削除の対象外を解除します（夜司以上）"
+      option target: voice_channel {
+        description "対象外を解除するVC"
+        required
+      }
+      if rank_denied(2) {
+        stop
+      }
+      if not is_vc_excluded(target.id) {
+        reply ephemeral "{target.mention} は自動生成・自動削除の対象外に登録されていません。"
+        stop
+      }
+      let excluded_remove = guild_store.vc_excluded_channels
+      dict_remove(excluded_remove, target.id)
+      guild_store.vc_excluded_channels = excluded_remove
+      send_log_to(guild_store.ops_channel_id, "**チャンネル** {channel_label(target.name, target.id)}\n**実行者** {user_label(author.display_name, author.name, author.id)}\nVCの自動生成・自動削除の対象外を解除しました。", "temp_vc_grace")
+      reply ephemeral "{target.mention} の対象外を解除しました。一時VC・ロビーへは自動で戻らないため、必要な場合は改めて登録してください。"
     }
   }
 }
