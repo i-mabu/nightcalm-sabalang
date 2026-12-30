@@ -940,7 +940,11 @@ def check_vc_message_history() -> None:
             guild=guild, id="400000000000000010")
         set_temp_meta(
             fake, guild, temp, messages_backfilled_at=0,
-            messages_backfill_attempted_at=0)
+            messages_backfill_attempted_at=0,
+            messages_backfill_all_at=0,
+            messages_backfill_checked_at=0,
+            messages_backfill_cursor="",
+            messages_backfill_imported=0)
         fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
         meta = temp_meta(fake, guild, temp)
         assert [m["id"] for m in meta["messages"]] == [old.id], meta
@@ -1089,6 +1093,61 @@ def check_excluded_message_history() -> None:
         fake.close()
 
 
+# 💡 既存分は直近100件で止まらず、VC内すべてを取り込む
+def check_vc_message_backfill_all() -> None:
+    """💡 100件を超える既存投稿をページングで最古まで取り込む。"""
+    fake, guild, member, temp, operator = build({
+        "NIGHTCALM_VC_DELETE_GRACE_GUILD_IDS": GRACE_GUILD_ID,
+        "NIGHTCALM_VC_DELETE_GRACE_SECONDS": "600",
+    })
+    try:
+        ids = []
+        for index in range(230):
+            message_id = f"400000000000000{index:03d}"
+            ids.append(message_id)
+            fake.add_message(
+                f"既存投稿{index}", author=member, channel=temp,
+                guild=guild, id=message_id)
+        set_temp_meta(
+            fake, guild, temp, messages_backfilled_at=0,
+            messages_backfill_attempted_at=0,
+            messages_backfill_all_at=0,
+            messages_backfill_checked_at=0,
+            messages_backfill_cursor="",
+            messages_backfill_imported=0)
+        # 💡 掃除1回で10件ずつ、ページを処理し終えたらカーソルが進む
+        for _ in range(10):
+            fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        meta = temp_meta(fake, guild, temp)
+        assert len(meta["messages"]) == 100, len(meta["messages"])
+        assert meta["messages_backfill_cursor"] == ids[130], meta
+        assert not meta.get("messages_backfill_all_at"), meta
+        for _ in range(20):
+            fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+            if temp_meta(fake, guild, temp).get(
+                    "messages_backfill_all_at"):
+                break
+        meta = temp_meta(fake, guild, temp)
+        recorded_ids = [m["id"] for m in meta["messages"]]
+        assert sorted(recorded_ids) == ids, len(recorded_ids)
+        assert len(set(recorded_ids)) == 230, len(recorded_ids)
+        assert meta["messages_backfill_all_at"] > 0, meta
+        assert meta["messages_backfill_imported"] == 230, meta
+        assert meta["messages_backfill_cursor"] == ids[0], meta
+        # 💡 完了後の日次見直しで、停止中の投稿も拾う
+        missed = fake.add_message(
+            "停止中の投稿", author=member, channel=temp,
+            guild=guild, id="400000000000000999")
+        set_temp_meta(fake, guild, temp, messages_backfill_checked_at=1)
+        fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
+        meta = temp_meta(fake, guild, temp)
+        assert missed.id in [m["id"] for m in meta["messages"]], meta
+        assert meta["messages_backfill_checked_at"] > 1, meta
+        print("temp vc message backfill all ok")
+    finally:
+        fake.close()
+
+
 def main() -> None:
     """💡 猶予あり・なしの両方を流す。"""
     check_grace()
@@ -1117,6 +1176,7 @@ def main() -> None:
     check_excluded_history()
     check_vc_message_history()
     check_excluded_message_history()
+    check_vc_message_backfill_all()
 
 
 if __name__ == "__main__":
