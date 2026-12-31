@@ -2,13 +2,13 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-SabaLang v0.33.0 で書いた nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）です。夜凪ギルドのみ許可で本番稼働しています。固定する本体版は `sabalang-version.txt` と `requirements.lock.txt` が正本です。
+SabaLang v0.38.0 で書いた nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）です。夜凪ギルドのみ許可で本番稼働しています。固定する本体版は `sabalang-version.txt` と `requirements.lock.txt` が正本です。
 
 秘密情報や実ギルドIDはコードへ書かず、環境変数名だけを使っています（値は書きません）。許可サーバーは環境変数で渡し、許可外・ブラックリスト対象のサーバーからはBot自身が退出します。
 
 ## 使い方
 
-実行には [SabaLang本体](https://github.com/i-mabu/sabalang) が必要です。本体をインストールしたうえで、このリポジトリのフォルダで次を実行してください。
+実行には [SabaLang本体](https://github.com/sabalang/sabalang) が必要です。本体をインストールしたうえで、このリポジトリのフォルダで次を実行してください。
 
 ```bash
 saba check <ファイル>.saba   # 検査だけ（接続しません）
@@ -156,6 +156,16 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 - サーバー設定変更・サーバー辞書変更は、星燈 `/staff-roles` の登録を共有した運営役職判定です。文字起こし開始はBotと同じVCの参加者のみ、停止は開始者・VC参加者・運営役職のみです。
 - 録音ファイルは `keep_recording` で保持し、文字起こし後（成功・失敗とも）に `delete_recording` で削除します。開始・停止失敗時は理由を案内し、開始要求の状態を戻します。
 
+## v0.38.0への追随
+
+- 本体を v0.33.0 から v0.38.0 へ更新しました。固定は
+  `sabalang-version.txt` と `requirements.lock.txt`
+  （`sabalang/sabalang` のv0.38.0コミット）が正本です。
+- 本番は公式リリースのRust単体バイナリ
+  （`saba-rust-linux-amd64`）を従来のIRパス起動のまま使い、
+  IRは5体ともv0.38.0で再コンパイルします。音声は従来どおり
+  Python版サイドカー（0.38.0）へ委譲します。
+
 ## チケットのボタン基本操作とclosed化
 
 - 本体を v0.33.0 へ更新しました（サイレント送信のため）。
@@ -220,7 +230,7 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 
 ## 検証
 
-GitHub ActionsのCIでも、pushとPRごとに本体v0.33.0（コミット固定）で全`.saba`の`saba check`と`saba test .`、回帰検査スクリプトを回します（実Discordへは接続しません）。
+GitHub ActionsのCIでも、pushとPRごとに本体v0.38.0（コミット固定）で全`.saba`の`saba check`と`saba test .`、回帰検査スクリプトを回します（実Discordへは接続しません）。
 
 偽Discordでの確認に加え、本番（夜凪ギルド）で5体が稼働しています。各コマンド・ボタン・VCの実操作目視は、変更のたびに未確認分を残さないよう確認します。
 
@@ -229,7 +239,7 @@ for f in seito kagenui tsuyu kotonoha tsumugikoto; do
   saba check $f.saba
 done
 saba test .
-# 128 件成功、0 件失敗（全 128 件）
+# 140 件成功、0 件失敗（全 140 件）
 ```
 
 内訳は `saba test .` の出力で確認してください（check/ready/message＋全コマンド・scheduleのダミー実行と期待文字列照合）。
