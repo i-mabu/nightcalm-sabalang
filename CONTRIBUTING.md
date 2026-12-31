@@ -1,55 +1,52 @@
-# Contributing Guide
+# コントリビューションガイド
 
-[English](CONTRIBUTING.md) | [日本語](CONTRIBUTING.ja.md)
+[日本語](CONTRIBUTING.md) | [English](CONTRIBUTING.en.md)
 
-## Issues and pull requests
+## イシューとプルリクエスト
 
-- Create one issue per small topic. Split large work into small topics,
-  open an issue for each, and link the child issues from the parent issue,
-  which keeps only the overall picture.
-- As work progresses, add memo comments to the issue at each milestone:
-  progress, decisions and their reasons, verification results, and
-  remaining work. Before closing an issue, comment the outcome (commits,
-  tests/CI, anything unverified) so the issue alone tells the story.
-- Use the issue templates (bug report / feature request / task).
-  Labels: type `bug` / `enhancement` / `task` / `documentation`,
-  priority `priority: high` / `priority: low`,
-  state `blocked` / `needs decision`.
-- Keep pull requests small and scoped to one issue; link it with
-  `Closes #<number>`. Write verification results in the pull request
-  and merge only with CI green.
-- Commit messages are in English
-  [Conventional Commits](https://www.conventionalcommits.org/) format
-  and commits are GPG-signed.
-- Never write secrets or personal information in issues or pull
-  requests; mask them first.
+- イシューは小さい話題ごとに一つ作成してください。大きな作業は
+  小さい話題へ分けてイシューを切り、親イシューには子イシューへの
+  リンクと全体像だけを残してください。
+- 作業の節目ごとに、進捗・判断と理由・検証結果・残件をメモとして
+  イシューへコメントでまとめて追加してください。イシューを閉じる前に
+  結果（コミット、テスト・CI、未確認事項）をコメントし、イシューだけ
+  読めば経緯が追える形にしてください。
+- イシューテンプレート（バグ報告 / 機能要望 / 作業）を使ってください。
+  ラベルは種類 `bug` / `enhancement` / `task` / `documentation`、
+  優先度 `priority: high` / `priority: low`、
+  状態 `blocked` / `needs decision` です。
+- Pull Request は小さく、1イシューの範囲に絞り、`Closes #<番号>` で
+  イシューと連携してください。検証結果を書き、CI が緑のときだけ
+  マージしてください。
+- コミットメッセージは英語の
+  [Conventional Commits](https://www.conventionalcommits.org/) 形式で、
+  コミットには GPG 署名を付けてください。
+- 秘密情報や個人情報をイシュー・Pull Request に書かないでください。
+  伏せてから貼ってください。
 
-## Updating dependencies and the SabaLang version
+## 依存関係と本体バージョンの更新
 
-- The SabaLang version lives in `sabalang-version.txt`; the actual
-  code is pinned by commit in `requirements.lock.txt`, and
-  transitive dependencies are pinned there too. Do not hard-code
-  another pin in CI or the READMEs; `scripts/check_dependencies.py`
-  fails CI on drift.
-- To bump SabaLang, first pass the prototype tests (all
-  `saba check` files and `saba test .`) against the new version,
-  then raise `sabalang-version.txt`, the lock commit pin, and the
-  README version mentions in the same change. Never raise the pin
-  to a version whose tests fail; fix SabaLang or adapt the
-  prototype first.
-- Dependency updates are proposed by Dependabot pull requests
-  (minor/patch grouped, major separate). Merge only when CI
-  (tests, lock consistency, dependency audit) is green.
-- Audit ignores are allowed one at a time, only when no fix exists
-  (or a dependency cap makes the fix unusable), with the reason
-  and check date (currently Pillow 13.0.0 CVE-2026-137940,
-  checked 2026-12-27: the fixed 13.1.0 is not yet released on
-  PyPI, and this codebase does not use ImageMath. Once 13.1.0 is
-  published, bump the lock and remove the ignore. PyNaCl 1.5.0
-  PYSEC-2026-1448 / PYSEC-2026-3002 are also ignored because
-  their fix 1.6.2 conflicts with discord.py[voice]'s
-  PyNaCl<1.6 cap; rechecked 2026-12-28, it also conflicts
-  with the SabaLang pin and cannot resolve, so Dependabot
-  ignores pynacl >=1.6 as well).
-- To roll back, revert the bump commit so the version file, lock,
-  and READMEs return together.
+- SabaLang本体の版は `sabalang-version.txt` が正本で、実体は
+  `requirements.lock.txt` のコミット固定、推移的依存は同ロックの
+  版固定です。CIやREADMEへ別の固定を直書きしないでください。
+  ずれは `scripts/check_dependencies.py` がCIで止めます。
+- 本体を上げる場合は、先に試作のテスト
+  （`saba check` 全件と `saba test .`）を新しい本体で通してから、
+  `sabalang-version.txt`、ロックのコミット固定、README英日の
+  版表記を同じ変更で上げてください。テストが落ちる版へは
+  固定を上げず、本体側の修正か試作側の追随を先に行ってください。
+- 依存の更新は Dependabot の PR（minor/patch はグループ化、
+  major は個別）で提案されます。CI（テスト・ロック一致・
+  依存監査）が緑のものだけ取り込んでください。
+- 監査の除外は、修正版が無い（または依存の上限で使えない）
+  場合だけ理由と確認日を添えて1件ずつ入れてください
+  （現在は Pillow 13.0.0 の CVE-2026-137940、2026-12-27確認。
+  修正版 13.1.0 は PyPI 未公開で、本コードベースは ImageMath を
+  使っていません。公開後はロックを版上げし、この除外を
+  解除してください。あわせて PyNaCl 1.5.0 の
+  PYSEC-2026-1448 / PYSEC-2026-3002 は discord.py[voice] の
+  PyNaCl<1.6 上限で修正版1.6.2と両立しないため除外しています。
+  2026-12-28再確認で、本体の固定とも衝突し解決できないことを
+  実測し、Dependabotでもpynacl 1.6以上をignoreしています）。
+- 戻す場合は、固定を上げたコミットを revert するだけで
+  版ファイル・ロック・READMEが一緒に戻ります。

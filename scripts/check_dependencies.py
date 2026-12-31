@@ -96,7 +96,7 @@ def main() -> int:
     ref, lock = parse_lock(
         (ROOT / "requirements.lock.txt").read_text("utf-8"))
     # 💡 READMEの版表記が固定版とずれたら止める
-    for readme in ("README.md", "README.ja.md"):
+    for readme in ("README.md", "README.en.md"):
         if version not in (ROOT / readme).read_text("utf-8"):
             raise SystemExit(
                 f"{readme}に固定版{version}の表記がありません")
