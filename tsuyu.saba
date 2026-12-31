@@ -1,6 +1,7 @@
 # 📌 月結（tsuyu）：サイト連携通知Bot
 # 💡 実URL・シークレット・実チャンネルIDは書かず、環境変数で渡します（値は書きません）
 # 💡 サイト通知ポーリングだけを全サーバーで止められます（カーソルは進めません）
+# 💡 参加申請の招待リンク生成は通知停止中も動きます（対象サーバー・着地チャンネルはenv）
 # 💡 実ホストはbot宣言のhttp allowにも合わせて差し替えてください
 # 💡 （環境変数だけでは許可先は広がりません）。未設定時は安全側に倒して送信しません
 bot "tsuyu" {
@@ -10,7 +11,7 @@ bot "tsuyu" {
   # 💡 許可外サーバーからBot自身が退出する明示opt-inです
   guild_leave enabled
   env {
-    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID", "NIGHTCALM_SITE_NOTIFICATIONS_ENABLED"
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID", "NIGHTCALM_SITE_NOTIFICATIONS_ENABLED", "NIGHTCALM_TSUYU_INVITE_GUILD_ID", "NIGHTCALM_TSUYU_INVITE_CHANNEL_ID"
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
   }
   http {
@@ -31,6 +32,8 @@ store guild {
   contact_cursor: number default -1
   poll_failures: number default 0
   poll_warned: boolean default false
+  invite_failures: number default 0
+  invite_warned: boolean default false
 }
 
 store global {
@@ -54,7 +57,11 @@ on ready {
   if not site_notifications_enabled() {
     poll_state = "停止中（NIGHTCALM_SITE_NOTIFICATIONS_ENABLED）"
   }
-  log "月結が起動しました。サイト連携: {site_state} / 通知先env: {notify_state} / サイト通知: {poll_state}（サーバー別設定は/notify channel、シークレットはbearer_env経由）"
+  let invite_state = "未設定"
+  if env("NIGHTCALM_TSUYU_INVITE_GUILD_ID") != "" and env("NIGHTCALM_TSUYU_INVITE_CHANNEL_ID") != "" {
+    invite_state = "設定済み"
+  }
+  log "月結が起動しました。サイト連携: {site_state} / 通知先env: {notify_state} / サイト通知: {poll_state} / 招待生成: {invite_state}（サーバー別設定は/notify channel、シークレットはbearer_env経由）"
 }
 
 # 💡 ブラックリストに無い場合だけ許可します（初期リストも/ownerから消せます）
@@ -357,6 +364,142 @@ schedule site_poll {
   } catch error {
     guild_store.poll_failures += 1
     log warn "月結: サイト連携未設定または取得失敗のためお問い合わせ通知を送れません: {error.message}"
+  }
+}
+
+# 🔗 招待リンクのURLから招待コードだけを取り出します（リンク本体はログへ出しません）
+fn invite_code_from_url(invite_url: string) {
+  let code = ""
+  for part in split(invite_url, "/") {
+    if part != "" {
+      code = part
+    }
+  }
+  let query_parts = split(code, "?")
+  return query_parts[0]
+}
+
+# 🔗 Discord側の招待を消します。既に無い場合（404）も完了として扱います
+fn discard_invite(code: string, application_number: string) {
+  bot_permission manage_guild
+  guild_only
+  if code == "" {
+    return true
+  }
+  try {
+    delete_invite code reason "参加申請の招待リンク取り消し（申請番号 {application_number}）"
+    return true
+  } catch error {
+    if error.message contains "404" or error.message contains "Unknown Invite" or error.message contains "見つかりません" {
+      return true
+    }
+    log warn "月結: 参加申請 {application_number} の招待リンク削除に失敗しました（次回ポーリングで再試行します）"
+    return false
+  }
+}
+
+# 🔗 承認済み申請専用の招待リンク生成・無効化（サイト連携、1分ごと）
+# 💡 サイト通知の停止スイッチとは独立に動きます。対象サーバー以外では何もしません
+# 💡 招待リンク本体はログへ出さず、申請番号と結果だけを出します
+schedule invite_poll {
+  every 1 minutes
+  bot_permission create_instant_invite, manage_guild
+  let invite_guild_id = env("NIGHTCALM_TSUYU_INVITE_GUILD_ID")
+  let invite_channel_id = env("NIGHTCALM_TSUYU_INVITE_CHANNEL_ID")
+  if invite_guild_id == "" or invite_channel_id == "" {
+    if not guild_store.invite_warned {
+      guild_store.invite_warned = true
+      log warn "月結: 招待生成は無効です（NIGHTCALM_TSUYU_INVITE_GUILD_ID / NIGHTCALM_TSUYU_INVITE_CHANNEL_ID未設定）（この警告は1回だけ出します）"
+    }
+    stop
+  }
+  if guild.id != invite_guild_id {
+    stop
+  }
+  if not guild_join_allowed() {
+    stop
+  }
+  let site_base = env("YANAGI_API_BASE_URL")
+  if site_base == "" {
+    if not guild_store.invite_warned {
+      guild_store.invite_warned = true
+      log warn "月結: YANAGI_API_BASE_URL未設定のため招待生成は無効です（この警告は1回だけ出します）"
+    }
+    stop
+  }
+  let target = find_channel(guild, invite_channel_id)
+  if target == none {
+    if not guild_store.invite_warned {
+      guild_store.invite_warned = true
+      log warn "月結: 招待リンクの着地チャンネルが見つからないため招待生成を送れません（この警告は1回だけ出します）"
+    }
+    stop
+  }
+  if guild_store.invite_warned {
+    guild_store.invite_warned = false
+  }
+  try {
+    let response = http_get("{site_base}/api/integration/invite-requests", {bearer_env: "YANAGI_INTEGRATION_SECRET"})
+    if not response.ok {
+      guild_store.invite_failures += 1
+      # 💡 サイト側未反映の間などに毎分出続けないよう、初回と60回ごとだけ出します
+      if guild_store.invite_failures == 1 or guild_store.invite_failures % 60 == 0 {
+        log warn "月結: 招待リクエストの取得に失敗しました（status {response.status}、連続{guild_store.invite_failures}回、次回ポーリングで再試行します）"
+      }
+      stop
+    }
+    guild_store.invite_failures = 0
+    for item in response.json.items {
+      let request_id = dict_get(item, "id", "")
+      let application_number = dict_get(item, "applicationNumber", "")
+      let action = dict_get(item, "action", "")
+      if action == "create" {
+        try {
+          let invite = create_invite(target, {max_age: 86400, max_uses: 1, unique: true, reason: "参加申請の招待リンク生成（申請番号 {application_number}）"})
+          try {
+            let write = http_post("{site_base}/api/integration/invites/{request_id}", {bearer_env: "YANAGI_INTEGRATION_SECRET", json: {discordInviteUrl: invite.url, expiresAt: add_seconds(now(), 86400)}})
+            if write.ok {
+              log "月結: 参加申請 {application_number} の招待リンクを発行しました（1回限り・24時間有効）"
+            } else {
+              if write.status == 409 {
+                log warn "月結: 参加申請 {application_number} の招待リンクは既に発行済みのため、今回作成した招待を削除します"
+              } else {
+                log warn "月結: 参加申請 {application_number} の招待リンク書き戻しに失敗しました（status {write.status}）。今回作成した招待を削除し、次回ポーリングで再試行します"
+              }
+              discard_invite(invite.code, application_number)
+            }
+          } catch error {
+            # 💡 書き戻しの成否が不明なため、記録済みのリンクを消さないよう招待は残します
+            log warn "月結: 参加申請 {application_number} の招待リンク書き戻しで通信に失敗しました（次回ポーリングで状態を確認します）"
+          }
+        } catch error {
+          log warn "月結: 参加申請 {application_number} の招待リンク作成に失敗しました（次回ポーリングで再試行します）"
+        }
+      } else {
+        if action == "delete" {
+          let code = invite_code_from_url(dict_get(item, "discordInviteUrl", ""))
+          if discard_invite(code, application_number) {
+            try {
+              let write = http_post("{site_base}/api/integration/invites/{request_id}/deleted", {bearer_env: "YANAGI_INTEGRATION_SECRET", json: {}})
+              if write.ok {
+                log "月結: 参加申請 {application_number} の招待リンクを無効化しました"
+              } else {
+                log warn "月結: 参加申請 {application_number} の招待リンク無効化の書き戻しに失敗しました（status {write.status}、次回ポーリングで再試行します）"
+              }
+            } catch error {
+              log warn "月結: 参加申請 {application_number} の招待リンク無効化の書き戻しで通信に失敗しました（次回ポーリングで再試行します）"
+            }
+          }
+        } else {
+          log warn "月結: 参加申請 {application_number} の招待リクエストの種別が不明です（次回ポーリングで再試行します）"
+        }
+      }
+    }
+  } catch error {
+    guild_store.invite_failures += 1
+    if guild_store.invite_failures == 1 or guild_store.invite_failures % 60 == 0 {
+      log warn "月結: 招待リクエストの取得に失敗しました（連続{guild_store.invite_failures}回、次回ポーリングで再試行します）"
+    }
   }
 }
 
