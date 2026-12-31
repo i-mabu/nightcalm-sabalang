@@ -36,7 +36,8 @@ def parse_lock(text: str) -> tuple[str, dict[str, str]]:
             continue
         direct = re.fullmatch(
             r"sabalang(?:\[[^\]]+\])?\s*@\s*"
-            r"git\+https://github\.com/i-mabu/sabalang\.git@"
+            # 💡 本体は組織sabalangへ移管済み。旧組織表記も戻し用に許す
+            r"git\+https://github\.com/(?:sabalang|i-mabu)/sabalang\.git@"
             r"([0-9a-f]{40})", line)
         if direct:
             ref = direct.group(1)

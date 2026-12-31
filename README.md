@@ -4,7 +4,7 @@
 
 nightcalm — five bots: Seito （星燈）, Kagenui （影縫）, Tsuyu
 （月結）, Kotonoha （言ノ葉） and Tsumugikoto （紡言） — written in
-[SabaLang](https://github.com/i-mabu/sabalang) v0.33.0 and running
+[SabaLang](https://github.com/sabalang/sabalang) v0.38.0 and running
 in production for the Yanagi guild only. The pinned core version
 lives in `sabalang-version.txt` and `requirements.lock.txt`.
 
@@ -17,7 +17,7 @@ detail, including per-bot coverage and the migration notes.
 
 ## Usage
 
-You need the [SabaLang core](https://github.com/i-mabu/sabalang)
+You need the [SabaLang core](https://github.com/sabalang/sabalang)
 installed. Then, in this repository's folder:
 
 ```bash
@@ -156,6 +156,16 @@ form, check with `--dry-run`, then import (existing values are
 skipped unless `--overwrite`; shared items need `--shared-store`).
 See [README.ja.md](README.ja.md) for details.
 
+## Following v0.38.0
+
+- Core updated from v0.33.0 to v0.38.0. The pin lives in
+  `sabalang-version.txt` and `requirements.lock.txt`
+  (the v0.38.0 commit of `sabalang/sabalang`).
+- Production runs the official Rust standalone binary
+  (`saba-rust-linux-amd64`) with the legacy IR-path invocation;
+  all five IR files are recompiled with v0.38.0. Voice still
+  delegates to the Python sidecar (0.38.0).
+
 ## Ticket buttons and closed channels
 
 - Core updated to v0.33.0 (silent sends).
@@ -234,11 +244,13 @@ See [README.ja.md](README.ja.md) for details.
 ## Verification
 
 CI (GitHub Actions) runs `saba check` on every `.saba` file and
-`saba test .` on push and PR, pinned to SabaLang core v0.33.0,
+`saba test .` on push and PR, pinned to SabaLang core v0.38.0,
 without connecting to real Discord.
 
 Verified against the fake-Discord environment with SabaLang
-v0.33.0, and running in production (Yanagi guild).
+v0.38.0 (140 tests), and running in production (Yanagi guild)
+on the Rust standalone binary (`saba-rust-linux-amd64`,
+legacy IR-path invocation) with the Python voice sidecar.
 Cross-bot behavior was also checked with a shared in-memory store:
 leaving non-allow-listed guilds, env-override list changes, shared
 game history visibility, invite tracking, role panels, recruitment,

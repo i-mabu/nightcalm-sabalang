@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+- SabaLang本体を v0.33.0 から v0.38.0 へ更新した。
+  `sabalang-version.txt` と `requirements.lock.txt` のコミット固定
+  （組織移管後の `sabalang/sabalang`、v0.38.0タグのコミット）を
+  そろえ、推移的依存は本体v0.38.0のロックへ合わせた
+  （audioop-lts 0.3.1）。`scripts/check_dependencies.py` は
+  組織移管後の参照を受け付けるようにした。README英日の版表記と
+  本体リンク、検証件数（`saba test .` 140件）も更新した。
+  本番は公式リリースのRust単体バイナリ
+  （`saba-rust-linux-amd64`、SHA256SUMS照合済み）を従来の
+  IRパス起動のまま配置し、IRは5体ともv0.38.0で再コンパイル、
+  音声サイドカーはPython版0.38.0へ更新する。メンバーに見える
+  挙動・投稿は増やしていない。Rust単体版の`saba test`は
+  ダミー文脈の差で3件が期待文字列と合わないため、
+  `MISSING_FEATURES.md` に残件として記録した。
+
 - 月結に、公式サイト参加申請の承認済み申請専用招待リンク生成を
   追加した。連携APIで招待リクエストを取得し、着地チャンネル
   （envで指定）へ1回限り・24時間有効・uniqueのDiscord招待を
