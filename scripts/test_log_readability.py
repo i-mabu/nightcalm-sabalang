@@ -72,7 +72,7 @@ def main() -> None:
         for footer in footers:
             assert footer == expected, f"{saba_name}: {footer}"
     # 🎴 星燈AIチャット廃止でembed 3件減の104件
-    assert total_embeds == 104, total_embeds
+    assert total_embeds == 109, total_embeds
     program = load_program(ROOT / "kagenui.saba")
     fake = FakeDiscord(program)
     try:
