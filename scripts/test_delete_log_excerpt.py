@@ -219,7 +219,7 @@ def main() -> None:
         assert attachment_names(result) == [], (
             f"上限超えが再添付されています: {attachment_names(result)}")
 
-        # 💡 本文が画像のみなら空行を挟まず、IR VMの誤値19 Bも出さない
+        # 💡 本文が画像のみなら空行を挟まず、本当に19 Bの添付は19 Bと表示する
         image_only = FakeMessage(
             content="", author=author, channel=channel, guild=guild,
             deleted=True, id="400000000000000556",
@@ -232,8 +232,75 @@ def main() -> None:
         assert len(found) == 1, found
         lines = found[0].splitlines()
         assert "" not in lines, f"画像のみで空行があります: {lines}"
-        assert "19 B" not in found[0], found[0]
+        assert "19 B" in found[0], found[0]
         assert "1179×2556" in found[0], found[0]
+
+        # 💡 IR VM（19フィールドのattachment辞書）で19 B表示と合計16MB上限が効くこと
+        from sabalang.ir import compile_program
+        from sabalang.ir_vm import IrVm
+        vm = IrVm(compile_program(program))
+
+        def make_ir_att(idx: int, size: int) -> dict:
+            return {
+                "id": f"7000000000000000{idx:02d}",
+                "name": f"file{idx}.png",
+                "filename": f"file{idx}.png",
+                "url": f"https://cdn.discordapp.com/attachments/111/222/file{idx}.png",
+                "proxy_url": "",
+                "size": size,
+                "content_type": "image/png",
+                "extension": "png",
+                "width": 800,
+                "height": 600,
+                "duration_seconds": 0,
+                "description": "",
+                "spoiler": False,
+                "is_image": True,
+                "is_video": False,
+                "is_audio": False,
+                "waveform": "",
+                "title": "",
+                "flags": 0,
+            }
+
+        att_19 = make_ir_att(1, 19)
+        assert len(att_19) == 19
+        ir_summary_19 = vm._expr(
+            {"kind": "call", "name": "attachment_summary_mode", "args": [
+                {"kind": "var", "name": "m"},
+                {"kind": "literal", "value": "normal"},
+                {"kind": "literal", "value": 0},
+            ]},
+            {"m": {"id": "400000000000000901", "attachments": [att_19], "attachment_count": 1}},
+        )
+        assert "19 B" in ir_summary_19, ir_summary_19
+
+        att_mb = make_ir_att(2, 1_572_864)
+        ir_summary_mb = vm._expr(
+            {"kind": "call", "name": "attachment_summary_mode", "args": [
+                {"kind": "var", "name": "m"},
+                {"kind": "literal", "value": "normal"},
+                {"kind": "literal", "value": 0},
+            ]},
+            {"m": {"id": "400000000000000902", "attachments": [att_mb], "attachment_count": 1}},
+        )
+        assert "1.5 MB" in ir_summary_mb and "19 B" not in ir_summary_mb, ir_summary_mb
+
+        # 💡 6 MB x 3 = 18 MB > 16 MB（16777216 B）のため先頭2件だけ再添付対象になる
+        ir_over = {
+            "id": "400000000000000903",
+            "attachments": [
+                make_ir_att(1, 6 * 1024 * 1024),
+                make_ir_att(2, 6 * 1024 * 1024),
+                make_ir_att(3, 6 * 1024 * 1024),
+            ],
+            "attachment_count": 3,
+        }
+        selected = vm._expr(
+            {"kind": "call", "name": "reattach_files", "args": [{"kind": "var", "name": "m"}]},
+            {"m": ir_over},
+        )
+        assert [a["filename"] for a in selected] == ["file1.png", "file2.png"], selected
 
         # 💡 埋め込みは要点だけ（種別・色・フッター・時刻は出さない）
         detail = FakeMessage(

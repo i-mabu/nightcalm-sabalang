@@ -68,9 +68,8 @@ extension kagenui_log_mask {
       }
     }
     let meta = []
-    # ⚠️ sabalang v0.39.2 の IR VM は attachment の .size でフィールド数(19)を返すため、
-    # ⚠️ 19 が返る間は誤表記を避けてサイズを省略します（本体修正後は自動で実サイズを表示）
-    if att.size > 0 and att.size != 19 {
+    # 💡 v0.39.4 で IR VM が実フィールド size を返すため、そのまま実サイズを表示する
+    if att.size > 0 {
       append(meta, format_bytes(att.size))
     }
     if att.width > 0 and att.height > 0 {

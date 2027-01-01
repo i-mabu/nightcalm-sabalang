@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+- SabaLang本体を v0.39.2 から v0.39.4（`4e30210948ea564399a2cdbfe1cc7427f133a733`）へ更新した。
+  `sabalang-version.txt` と `requirements.lock.txt` のコミット固定をそろえた（推移的依存19件に変更なし）。
+  全7 IR VM の `property` 評価で実フィールド `size` / `length` / `count` がキー数より先に返されるようになったため、
+  `parts/kagenui/log_mask.saba` の `att.size != 19` 暫定抑止（PR #93）を削除した。
+  あわせて `scripts/test_delete_log_excerpt.py` に、本当に 19 B の添付が `19 B` と表示されることと、
+  IR VM 上で `reattach_files(msg)` の合計 16 MB 超ガードが効くことの回帰テストを追加した。
+  `v0.39.3` の Rust 単体版音声サイドカー堅牢化も含まれる。
+
 - SabaLang本体を v0.38.0 から v0.39.2 へ更新した。
   `sabalang-version.txt` と `requirements.lock.txt` のコミット固定
   （`sabalang/sabalang`、v0.39.2タグのコミット）をそろえた。

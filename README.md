@@ -4,7 +4,7 @@
 
 nightcalm — five bots: Seito （星燈）, Kagenui （影縫）, Tsuyu
 （月結）, Kotonoha （言ノ葉） and Tsumugikoto （紡言） — written in
-[SabaLang](https://github.com/sabalang/sabalang) v0.39.2 and running
+[SabaLang](https://github.com/sabalang/sabalang) v0.39.4 and running
 in production for the Yanagi guild only. The pinned core version
 lives in `sabalang-version.txt` and `requirements.lock.txt`.
 
@@ -155,6 +155,23 @@ the core `saba import-store`: member `scope_id` must be in
 form, check with `--dry-run`, then import (existing values are
 skipped unless `--overwrite`; shared items need `--shared-store`).
 See [README.ja.md](README.ja.md) for details.
+
+## Following v0.39.4
+
+- Core updated from v0.39.2 to v0.39.4 (`4e30210948ea564399a2cdbfe1cc7427f133a733`).
+  The pin lives in `sabalang-version.txt` and `requirements.lock.txt`;
+  all 19 transitive dependencies are unchanged.
+- Fixes the IR VM property precedence bug across all 7 runtimes where
+  objects with a real `size`, `length`, or `count` field returned the
+  object key count (e.g. `attachment.size == 19`) instead of the field
+  value. This restores both accurate attachment byte sizes and the
+  total 16 MB guard in `reattach_files(msg)`.
+- Removed the temporary `att.size != 19` display workaround from
+  `parts/kagenui/log_mask.saba` (PR #93); genuine 19 B attachments now
+  display as `19 B`.
+- Also pulls in the `v0.39.3` Rust voice sidecar hardening (per-speaker
+  independent Ogg/Opus decoding, graceful `SIGTERM`/`SIGINT` shutdown,
+  bounded `verify_token` retries, dual-token constant-time auth).
 
 ## Following v0.39.2
 
