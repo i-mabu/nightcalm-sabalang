@@ -61,7 +61,7 @@ store guild {
   ra_speed: number default -1
   ra_volume: number default -1
   ra_dictionary: dict default {}
-  # 💡 読み上げ対象チャンネルID（空ならVC参加者の発言を全チャンネルで読みます）
+  # 💡 読み上げ対象チャンネルID（空なら参加中VCのVC内テキストのみ読みます）
   ra_channel: string default ""
   transcribe_requested: boolean default false
   transcribe_channel: string default ""
