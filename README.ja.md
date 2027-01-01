@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-SabaLang v0.38.0 で書いた nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）です。夜凪ギルドのみ許可で本番稼働しています。固定する本体版は `sabalang-version.txt` と `requirements.lock.txt` が正本です。
+SabaLang v0.39.2 で書いた nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）です。夜凪ギルドのみ許可で本番稼働しています。固定する本体版は `sabalang-version.txt` と `requirements.lock.txt` が正本です。
 
 秘密情報や実ギルドIDはコードへ書かず、環境変数名だけを使っています（値は書きません）。許可サーバーは環境変数で渡し、許可外・ブラックリスト対象のサーバーからはBot自身が退出します。
 
@@ -155,6 +155,20 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 - 実装済み: 各7コマンド。`/join`・`/leave`、`/say`（辞書適用後に `speak`、上限1000字・分割）、`/config`（user／guild の show/set/reset、サーバー→個人の順に解決、speakerはinteger型）、`/dictionary`（add/remove/list、target先行、辞書型＋`replace_dict`）、`/speakers`（`tts_speakers` 実取得、未設定時は固定リストへ倒して明記）、`/transcribe`（start/stop/status、投稿先はtext_channel型。告知つき録音→`transcribe_file`→投稿先へ送信、実接続は `SABA_STT_*` 設定時）。メッセージ自動読み上げ（Botと同じVCの参加者の発言のみ、対象チャンネル設定可）と、VC空室時の自動退出も書いています。
 - サーバー設定変更・サーバー辞書変更は、星燈 `/staff-roles` の登録を共有した運営役職判定です。文字起こし開始はBotと同じVCの参加者のみ、停止は開始者・VC参加者・運営役職のみです。
 - 録音ファイルは `keep_recording` で保持し、文字起こし後（成功・失敗とも）に `delete_recording` で削除します。開始・停止失敗時は理由を案内し、開始要求の状態を戻します。
+
+## v0.39.2への追随
+
+- 本体を v0.38.0 から v0.39.2 へ更新しました。固定は `sabalang-version.txt` と `requirements.lock.txt`（`sabalang/sabalang` の v0.39.2 コミット）が正本で、推移的依存19件は変更ありません。
+- 5体とも文法・IR仕様変更はなく、Python版・Rust単体版のIR出力は v0.38.0 とバイト一致します。`.saba` ファイルの修正は不要です。
+- 本体 v0.39.0〜v0.39.2 では `SqliteStore.run_async()` が専用スレッド実行へ移り（イベントループの停止防止）、`v0.39.2` で `asyncio` / `concurrent.futures` を遅延 import 化して起動時の読み込みを抑制しています。
+
+| 項目（実測、arm64 Linux） | v0.38.0 | v0.39.2 | 備考 |
+|---|---|---|---|
+| `saba test .`（Python版） | 140/140 成功（954.6 ms） | 140/140 成功（969.7 ms） | 変化 +1.6% |
+| `saba test .`（Rust単体版） | 137/140 成功（744.8 ms） | 137/140 成功（757.8 ms） | 既知のダミー文脈差3件 |
+| `saba test .`（Go単体版） | 138/140 成功（1524.3 ms） | 138/140 成功（1488.6 ms） | 既知のダミー文脈差2件 |
+| 5体IR合計サイズ | 5,323,425 B | 5,323,425 B | バイト完全一致 |
+| CI用Python回帰スクリプト（25本） | 25/25 成功（26.3 s） | 25/25 成功（25.9 s） | 変化 -1.5% |
 
 ## v0.38.0への追随
 
