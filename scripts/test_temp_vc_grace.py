@@ -1122,7 +1122,7 @@ def check_vc_message_backfill_all() -> None:
         assert len(meta["messages"]) == 100, len(meta["messages"])
         assert meta["messages_backfill_cursor"] == ids[130], meta
         assert not meta.get("messages_backfill_all_at"), meta
-        for _ in range(20):
+        for _ in range(17):
             fake.dispatch_schedule("temp_vc_grace_sweep", guild=guild)
             if temp_meta(fake, guild, temp).get(
                     "messages_backfill_all_at"):
@@ -1144,6 +1144,55 @@ def check_vc_message_backfill_all() -> None:
         assert missed.id in [m["id"] for m in meta["messages"]], meta
         assert meta["messages_backfill_checked_at"] > 1, meta
         print("temp vc message backfill all ok")
+    finally:
+        fake.close()
+
+
+# 💡 履歴が大きくても、消えた一時VCの後始末で生成が止まらない
+def check_large_history_generation() -> None:
+    """💡 索引の全件再構築で命令数上限に当たる不具合の回帰検査。"""
+    fake, guild, member, temp, operator = build({})
+    try:
+        now = int(fake.clock.timestamp())
+        # 💡 本番で上限へ当たった規模（履歴17件・投稿2563件）を超える分
+        history = {}
+        for index in range(17):
+            history_id = f"2000000000000001{index:02d}"
+            history[history_id] = {
+                "channel_id": history_id,
+                "deleted_at": now, "deleted_date": "2027-01-01",
+                "hold": False,
+                "participants": [{"id": member.id}],
+                "messages": [
+                    {} for _ in range(400)],
+            }
+        fake.store._data[("guild", guild.id, "vc_temp_history")] = history
+        # 💡 実体が消えた一時VCの記録を残し、採番時の後始末を通す
+        meta_key = ("guild", guild.id, "vc_temp_meta")
+        all_meta = dict(fake.store._data[meta_key])
+        all_meta["200000000000000099"] = {
+            "key": "200000000000000051", "number": 9, "base": "甲の宴",
+            "category_id": "200000000000000051",
+            "created_at": now - 3600, "empty_since": now - 3600,
+            "participants": [{"id": member.id, "joined_at": now - 3600,
+                              "left_at": now - 3500}],
+            "messages": [{"author_id": member.id} for _ in range(50)],
+        }
+        fake.store._data[meta_key] = all_meta
+        lobby = [channel for channel in guild.channels
+                 if channel.name == "lobby"][0]
+        joiner = FakeMember(id="100000000000000299", name="joiner2")
+        before_ids = {channel.id for channel in guild.channels}
+        fake.dispatch_voice_state(
+            joiner, before_channel=None, after_channel=lobby, guild=guild)
+        created = [channel for channel in guild.channels
+                   if channel.id not in before_ids]
+        assert len(created) == 1, \
+            f"大きな履歴があると一時VCが作られていません: {created}"
+        by_user = fake.store._data[
+            ("guild", guild.id, "vc_temp_history_by_user")]
+        assert "200000000000000099" in by_user[member.id], by_user
+        print("temp vc large history generation ok")
     finally:
         fake.close()
 
@@ -1177,6 +1226,7 @@ def main() -> None:
     check_vc_message_history()
     check_excluded_message_history()
     check_vc_message_backfill_all()
+    check_large_history_generation()
 
 
 if __name__ == "__main__":
