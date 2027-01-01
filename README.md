@@ -38,7 +38,7 @@ write values into code).
 | `tsuyu.saba` | Tsuyu | Site-integration notification bot. 1 command group (3 subcommands) + 3 schedules |
 | `kotonoha.saba` | Kotonoha (read_aloud_a) | Read-aloud bot (A). 7 commands |
 | `tsumugikoto.saba` | Tsumugikoto (read_aloud_b) | Read-aloud bot (B). Same features as Kotonoha; only the bot/display names differ |
-| `parts/seito/*.saba` | Seito | Feature files imported by `seito.saba` (common / member_role / omikuji / ticket / tsukigakure / invite / recruit / staff_owner / schedules / newyear) |
+| `parts/seito/*.saba` | Seito | Feature files imported by `seito.saba` (common / member_role / omikuji / ticket / tsukigakure / invite / recruit / staff_owner / schedules / newyear / quote) |
 | `parts/kagenui/*.saba` | Kagenui | Feature files imported by `kagenui.saba` (common / log_format / log_mask / sticky / events / temp_vc / commands / schedules / ops) |
 | `parts/kotonoha/*.saba`, `parts/tsumugikoto/*.saba` | Kotonoha / Tsumugikoto | Feature files imported by each entry file (common / events / voice_commands / config / dictionary_speakers / transcribe / schedules) |
 | `*.test.json` | Each bot | Expected strings for `saba test` |

@@ -11,6 +11,7 @@ import "parts/seito/recruit.saba"
 import "parts/seito/staff_owner.saba"
 import "parts/seito/schedules.saba"
 import "parts/seito/newyear.saba"
+import "parts/seito/quote.saba"
 
 bot "星燈" {
   # 💡 message_contentは/ticket closeの会話要約（fetch_messagesの本文）に必要です
@@ -102,6 +103,8 @@ store guild {
   newyear_preview_opening_stage: number default 0
   # 👣 年越しの足跡を記録した年（重複集計防止）
   newyear_footprints_year: number default 0
+  # 🖼️ 名言画像の同意待ち（確認メッセージID→依頼内容、24時間で期限切れ）
+  quote_requests: dict default {}
 }
 
 # 💡 Bot全体: heartbeatの記録だけです。許可・ブラックリストはenv overrideで

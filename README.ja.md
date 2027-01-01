@@ -26,7 +26,7 @@ saba test .                  # 偽Discordでテスト（接続しません）
 | `tsuyu.saba` | 月結（tsuyu） | サイト連携通知Bot。通知先設定コマンド1件（サブコマンド3件）＋schedule 3件 |
 | `kotonoha.saba` | 言ノ葉（read_aloud_a） | 読み上げBot（A）。7コマンド |
 | `tsumugikoto.saba` | 紡言（read_aloud_b） | 読み上げBot（B）。言ノ葉と同一機能で、差分はbot名・表示名のみ |
-| `parts/seito/*.saba` | 星燈 | `seito.saba` から import する機能別ファイル（common / member_role / omikuji / ticket / tsukigakure / invite / recruit / staff_owner / schedules / newyear） |
+| `parts/seito/*.saba` | 星燈 | `seito.saba` から import する機能別ファイル（common / member_role / omikuji / ticket / tsukigakure / invite / recruit / staff_owner / schedules / newyear / quote） |
 | `parts/kagenui/*.saba` | 影縫 | `kagenui.saba` から import する機能別ファイル（common / log_format / log_mask / sticky / events / temp_vc / commands / schedules / ops） |
 | `parts/kotonoha/*.saba`、`parts/tsumugikoto/*.saba` | 言ノ葉・紡言 | 各入口ファイルから import する機能別ファイル（common / events / voice_commands / config / dictionary_speakers / transcribe / schedules） |
 | `*.test.json` | 各Bot | `saba test` 用の期待文字列 |
