@@ -27,11 +27,11 @@ def main() -> None:
     seito = commands("seito.saba")
     removed_seito = {
         "points", "lottery", "shop", "buy", "game",
-        "today", "random", "profile", "ranking",
+        "today", "random", "profile", "ranking", "ai",
     }
     assert not (seito & removed_seito), seito & removed_seito
     assert "omikuji" in seito
-    assert len(seito) == 10, sorted(seito)
+    assert len(seito) == 9, sorted(seito)
 
     kagenui = commands("kagenui.saba")
     removed_kagenui = {

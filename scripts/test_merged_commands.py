@@ -26,7 +26,7 @@ def main() -> None:
     seito = top_commands("seito.saba")
     assert "recruit" in seito
     assert not (seito & {"recruit-panel", "recruit-route"})
-    assert len(seito) == 10, sorted(seito)
+    assert len(seito) == 9, sorted(seito)
     seito_text = read_bot_source("seito.saba")
     for needle in ("command create {", "command panel {",
                    "command_group route {"):
@@ -62,8 +62,8 @@ def main() -> None:
         assert "staff_rank() < 1" in text and "staff_rank() < 2" in text
 
     assert len(top_commands("tsuyu.saba")) == 1
-    print("merged commands: seito 10, kagenui 6, kotonoha/tsumugikoto 7, "
-          "tsuyu 1 (total 31)")
+    print("merged commands: seito 9, kagenui 6, kotonoha/tsumugikoto 7, "
+          "tsuyu 1 (total 30)")
 
 
 if __name__ == "__main__":
