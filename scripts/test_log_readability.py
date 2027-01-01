@@ -71,8 +71,8 @@ def main() -> None:
             '{now_jst_text()}"')
         for footer in footers:
             assert footer == expected, f"{saba_name}: {footer}"
-    # 🎴 星燈おみくじの初日の出／通常の2分岐を紙面表示へ統合して107件
-    assert total_embeds == 107, total_embeds
+    # 🎴 星燈AIチャット廃止でembed 3件減の104件
+    assert total_embeds == 104, total_embeds
     program = load_program(ROOT / "kagenui.saba")
     fake = FakeDiscord(program)
     try:

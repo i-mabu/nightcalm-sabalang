@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- 星燈のAIチャット（`/ai`、同一マシンのllama接続）を廃止した。
+  `parts/seito/ai_invite.saba` は招待コマンドだけの `invite.saba` へ改名し、
+  `allow_local "127.0.0.1:8083"` と env `NIGHTCALM_AI_MODEL` の宣言、
+  README英日・MISSING_FEATURESの関連記述を削除した。
+  読み上げ（VOICEVOX）・文字起こし（whisper）は従来どおり。
+
 - SabaLang本体を v0.39.2 から v0.39.4（`4e30210948ea564399a2cdbfe1cc7427f133a733`）へ更新した。
   `sabalang-version.txt` と `requirements.lock.txt` のコミット固定をそろえた（推移的依存19件に変更なし）。
   全7 IR VM の `property` 評価で実フィールド `size` / `length` / `count` がキー数より先に返されるようになったため、

@@ -26,7 +26,7 @@ saba test .                  # 偽Discordでテスト（接続しません）
 | `tsuyu.saba` | 月結（tsuyu） | サイト連携通知Bot。通知先設定コマンド1件（サブコマンド3件）＋schedule 3件 |
 | `kotonoha.saba` | 言ノ葉（read_aloud_a） | 読み上げBot（A）。7コマンド |
 | `tsumugikoto.saba` | 紡言（read_aloud_b） | 読み上げBot（B）。言ノ葉と同一機能で、差分はbot名・表示名のみ |
-| `parts/seito/*.saba` | 星燈 | `seito.saba` から import する機能別ファイル（common / member_role / omikuji / ticket / tsukigakure / ai_invite / recruit / staff_owner / schedules / newyear） |
+| `parts/seito/*.saba` | 星燈 | `seito.saba` から import する機能別ファイル（common / member_role / omikuji / ticket / tsukigakure / invite / recruit / staff_owner / schedules / newyear） |
 | `parts/kagenui/*.saba` | 影縫 | `kagenui.saba` から import する機能別ファイル（common / log_format / log_mask / sticky / events / temp_vc / commands / schedules / ops） |
 | `parts/kotonoha/*.saba`、`parts/tsumugikoto/*.saba` | 言ノ葉・紡言 | 各入口ファイルから import する機能別ファイル（common / events / voice_commands / config / dictionary_speakers / transcribe / schedules） |
 | `*.test.json` | 各Bot | `saba test` 用の期待文字列 |
@@ -37,8 +37,8 @@ saba test .                  # 偽Discordでテスト（接続しません）
 ## v0.20.1〜v0.21.0への追随（実接続監査修正・額縁生成）
 
 - **intent名対応表（v0.20.4）**: 本体側でDiscord API名からdiscord.py属性名への対応が入り、`guild_members`・`guild_invites`・`guild_voice_states`・`message_content`等が実接続でも有効になりました。試作側の宣言名はもともと正しく、変更は不要でした。あわせて星燈は `/ticket close` の会話要約で `fetch_messages` の本文を読むため、不足していた特権intent `message_content` を追加しました（実接続時は開発者ポータル側でも有効化が必要です）。影縫・言ノ葉・紡言は宣言済み、月結は `guilds` だけで足ります。
-- **自動defer（v0.20.2・v0.20.4）**: 処理が2秒を超えると本体が自動でdeferし、応答期限切れ時はチャンネル送信（ephemeralはDM）へ倒します。星燈 `/ranking` 等は明示deferなしでこの経路に任せます。`/ai` は自動deferが非ephemeralの「考え中」のため、質問と回答を本人だけに見せる明示の `defer ephemeral` を残しています（自動defer後に明示deferが来ても成功扱いになる競合修正済みです）。
-- **例外の日本語化・捕捉可能化（v0.20.3・v0.20.4）**: Botフォルダへの書き込み失敗、ファイル読み込み、録音フォルダ作成、store破損が日本語の捕捉できるエラーになりました。言ノ葉・紡言の `/transcribe start`・`stop` をtry/catchで包み、失敗時は開始要求の状態を戻して理由（`error.message`）を案内します。星燈 `/ai`・言ノ葉／紡言の文字起こし失敗案内にも理由を添えます。
+- **自動defer（v0.20.2・v0.20.4）**: 処理が2秒を超えると本体が自動でdeferし、応答期限切れ時はチャンネル送信（ephemeralはDM）へ倒します。星燈 `/ranking` 等は明示deferなしでこの経路に任せます。
+- **例外の日本語化・捕捉可能化（v0.20.3・v0.20.4）**: Botフォルダへの書き込み失敗、ファイル読み込み、録音フォルダ作成、store破損が日本語の捕捉できるエラーになりました。言ノ葉・紡言の `/transcribe start`・`stop` をtry/catchで包み、失敗時は開始要求の状態を戻して理由（`error.message`）を案内します。言ノ葉／紡言の文字起こし失敗案内にも理由を添えます。
 - **部品容量・ID重複の検査（v0.20.4）**: 部品の行数容量とbutton/select間のID重複が検査で弾かれるようになりました。星燈のゲームパネル（13ボタン）・数字当て（9ボタン）・ロールパネル（5ボタン）は容量内で、`saba check` を通過します。招待発行ボタンIDの再利用は別メッセージ・同一ハンドラのため問題ありません。
 - **額縁生成 `frame_image`（v0.21.0）**: 素材なしで額縁を生成する組み込みが追加されましたが、現行nightcalm 5体に額縁・画像加工コマンドは無く、置き換え対象（`overlay_image` 等の使用箇所）もありません。現行コマンド集合から外れる新コマンドは追加せず、未使用であることを明記します。
 - **その他**: 部品なし送信・`overwrites`代入・mediaチャンネル作成・フォーラムタグ編集／削除・イベントハンドラ失敗の波及は本体側の修正で、試作側に該当する回避策はありませんでした（フォーラムはチケット記録の `create_forum_post` のみ使用）。録音ファイル削除操作はv0.21.0時点では本体に無く残件でした（v0.24.0で解消、下記）。
@@ -64,7 +64,6 @@ saba test .                  # 偽Discordでテスト（接続しません）
 - **話者・辞書置換・読み上げ上限（第20段階）**: `/speakers` は `SABA_TTS_URL` 設定時に `tts_speakers()` で実取得し、未設定・失敗時は固定リストへ倒して明記します。辞書置換はサーバー用と自分用を合流（自分用優先）して `replace_dict` の最長一致・二重置換防止で置換します。読み上げ上限は bot 宣言の `speech { max_chars 1000, on_exceed split }` で現行版に合わせています。
 - **運営役職判定の共有**: 星燈 `/staff-roles` の登録を共有storeへ入れ、影縫・言ノ葉・紡言の運営判定（サーバー設定変更・サーバー辞書変更・文字起こし開始／停止）にも同じ登録が効きます。サーバー管理権限保持者も従来どおり許可します。
 - **チケット記録の改善**: 開いた人・時刻を辞書で保持し、close時に直近の会話要約（最大20件）つきで記録先へ送ります。記録先がフォーラムならフォーラム投稿、それ以外は通常送信です。
-- **localhost HTTP**: 星燈 `/ai` は `http allow_local "127.0.0.1:8080"`（プレースホルダのポート）への `http_post` です。実ポートへ差し替えてください。dry-run／テストでは実通信しません。
 - **文字起こし実接続**: 言ノ葉・紡言 `/transcribe` は告知つき録音→停止後 `transcribe_file`→投稿先へ送信の形です。実接続は下記 `SABA_STT_*` の設定時だけで、試作では実接続していません。開始・停止の失敗はtry/catchで理由を案内し状態を戻します。録音ファイルは文字起こし後に `delete_recording`（v0.24.0）で削除するため、`recordings/` の掃除は運用側に残りません。
 
 ### 共有storeの起動方法
@@ -89,7 +88,6 @@ saba run --shared-store /var/lib/sabalang/nightcalm-shared.db kagenui.saba
 | `YANAGI_API_BASE_URL` | 全5体 | サイトAPIのベースURL。未設定時はheartbeat・通知・取り込みが無効です。実ホストは bot 宣言の `http allow` に設定済みです |
 | `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | 月結 | サイト通知の投稿先チャンネルID。サーバー別設定（`/notify channel`）が無いサーバーだけこの値を使います |
 | `NIGHTCALM_SITE_CONTACT_GUILD_IDS` | 星燈 | サイト問い合わせ取り込みの対象サーバーID（カンマ・空白区切り）。指定外のサーバーでは取り込み・書き戻しをしません。未指定時は取り込み無効です |
-| `NIGHTCALM_AI_MODEL` | 星燈 | `/ai` のモデル名（省略時は `local-model`） |
 | `NIGHTCALM_OMIKUJI_CHANNEL_IDS` | 星燈 | `/omikuji` を引けるチャンネルID（カンマ・空白区切り）。許可外では専用チャンネルへの案内を本人だけに返します。未指定時はどこでも引けません |
 | `YANAGI_INTEGRATION_SECRET` | 星燈・月結 | サイトAPI認証シークレット（`bearer_env` 経由。コードからは読めません） |
 | `YANAGI_HEARTBEAT_SECRET` | 全5体 | heartbeat認証シークレット（同上） |
@@ -133,7 +131,7 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 
 ### 星燈（seito.saba）
 
-- 実装済み（近似含む）10コマンド全件: `/ping`、`/role-panel`（create/remove＋永続ボタン）、`/omikuji`（1日1回判定・専用チャンネルのみ、`NIGHTCALM_OMIKUJI_CHANNEL_IDS` で指定。籤番号・和歌・願い事などの8項目・開運色／アイテム付きの紙面表示）、`/ticket`（panel/close/reopen/list＋ボタン）、`/tsukigakure`（panel/room/vc）、`/ai`（同一マシンllama）、`/invite`（create/stats/ranking/recent/panel）、`/recruit`（create/panel/route set・list・remove・rename・undo）、`/staff-roles`（set/show/clear）、`/owner`（全6サブコマンド）。ゲーム系（`/points`・`/lottery`・`/shop`・`/buy`・`/game`・`/today`・`/random`・`/profile`・`/ranking`）は2026-12-28に廃止し、既存データは残置します。
+- 実装済み（近似含む）9コマンド全件: `/ping`、`/role-panel`（create/remove＋永続ボタン）、`/omikuji`（1日1回判定・専用チャンネルのみ、`NIGHTCALM_OMIKUJI_CHANNEL_IDS` で指定。籤番号・和歌・願い事などの8項目・開運色／アイテム付きの紙面表示）、`/ticket`（panel/close/reopen/list＋ボタン）、`/tsukigakure`（panel/room/vc）、`/invite`（create/stats/ranking/recent/panel）、`/recruit`（create/panel/route set・list・remove・rename・undo）、`/staff-roles`（set/show/clear）、`/owner`（全6サブコマンド）。ゲーム系（`/points`・`/lottery`・`/shop`・`/buy`・`/game`・`/today`・`/random`・`/profile`・`/ranking`）は2026-12-28に廃止し、既存データは残置します。
 - schedule 2件: heartbeat（60秒ごと、環境変数の接続先へ送信）とサイト問い合わせ取り込み（カーソル方式でチケット化）。どちらも `YANAGI_API_BASE_URL` 未設定時は無効でログ案内のみです。
 - ポイントは影縫と共有storeで共有し、メッセージ報酬は影縫が付与します（二重付与しません）。ブラックリスト対象は便益機能全般（ロールパネル・購入・ゲーム・抽選・招待発行・募集）を拒否し、チケット・月隠れ相談は申立て経路として残します。ゲーム獲得は1日100ptまで・プレイ間隔10秒で、招待リンク発行は宵守・月司以上のみ（1回だけ・24時間有効）です。運営役職・担当ロールはパネル・ショップで配布できません。
 
@@ -271,7 +269,6 @@ dry-runの例:
 
 ```bash
 saba run --dry-run seito.saba --command ping
-saba run --dry-run seito.saba --command ai --option prompt=hello
 saba run --dry-run kotonoha.saba --command join
 ```
 

@@ -9,7 +9,6 @@ SabaLang v0.39.4へ追随した後の残件です（2027-01-01確認）。本番
 | Bot権限だけの宣言が無い | `bot_permission` へ切り替え済み。星燈の `/buy`、ロールパネル（作成・削除・ボタン）、チケット開設ボタンと `/ticket close`、月隠れ相談ボタン、招待発行ボタンは全員に見えて押せ、Bot側の権限で判定します。影縫のイベント自動化と、言ノ葉・紡言の接続・読み上げ・録音もBot権限判定です |
 | 環境変数の値を読めない・オーナー本人確認が無い | `env allow`＋`env()`／`env_list()`、`owner_env`＋`bot_owner_only`＋`is_bot_owner()` へ追随済み。星燈 `/owner` 全6サブコマンドはオーナー本人だけが実行できます |
 | Bot間DB共有が無い | 共有storeへ切り替え済み。星燈・影縫でポイント・成績・ブラックリストを共有し、影縫の投稿付与・`/game-points` が星燈の残高・ランキング・購入へ反映されます。起動時に全Botへ同じ `--shared-store`／`SABA_SHARED_STORE_PATH` を渡す前提です |
-| 外部HTTPがHTTPS公開ホスト前提 | `http allow_local "127.0.0.1:8080"`（プレースホルダのポート）で星燈 `/ai` を同一マシンllamaへの `http_post` として実装済みです。dry-run／`saba test` では実通信しません |
 | 文字起こしの実接続 | 言ノ葉・紡言の `/transcribe` を告知つき録音→停止後 `transcribe_file`→投稿先へ送信の形へ書き換え済みです。実接続は `SABA_STT_URL`（whisper.cppは `SABA_STT_FORMAT=whisper`）か `SABA_STT_COMMAND` の設定時だけです |
 
 ## 解消済み（第18段階: 退出・共有履歴・env override）
@@ -48,9 +47,9 @@ SabaLang v0.39.4へ追随した後の残件です（2027-01-01確認）。本番
 | 項目 | 追随内容 |
 |---|---|
 | intent名対応表が無く12個のintentが黙って無効 | 本体側で対応表が入り、宣言済みの `guild_members`・`guild_invites`・`guild_voice_states`・`message_content` 等が実接続でも有効になりました。試作側の宣言名は正しく変更不要でした。ただし星燈は `/ticket close` の会話要約で本文を読むため、不足していた特権intent `message_content` を追加しました（ポータル側の有効化も必要です） |
-| 応答期限切れ・自動deferとの競合 | 2秒自動deferと期限切れ時の送信先倒し、自動defer後の明示defer成功扱い、update後の「考え中」孤児化防止が本体に入りました。`/ranking` 等は自動deferに任せ、`/ai` は非公開を保つため明示の `defer ephemeral` を残しています |
+| 応答期限切れ・自動deferとの競合 | 2秒自動deferと期限切れ時の送信先倒し、自動defer後の明示defer成功扱い、update後の「考え中」孤児化防止が本体に入りました。`/ranking` 等は自動deferに任せています |
 | 部品なし送信・`overwrites`代入で例外 | 本体側修正済み。試作側に回避策は無く、変更不要でした |
-| Botフォルダ書き込み・ファイル読み込み・録音フォルダ作成・store破損の例外が捕捉できない | 日本語で捕捉できるエラーになりました。言ノ葉・紡言の `/transcribe start`・`stop` をtry/catchで包み、失敗時は状態を戻して理由を案内します。`/ai`・文字起こし失敗案内にも理由を添えます |
+| Botフォルダ書き込み・ファイル読み込み・録音フォルダ作成・store破損の例外が捕捉できない | 日本語で捕捉できるエラーになりました。言ノ葉・紡言の `/transcribe start`・`stop` をtry/catchで包み、失敗時は状態を戻して理由を案内します。文字起こし失敗案内にも理由を添えます |
 | 部品の行数容量・button/select間のID重複が検査で弾かれない | 検査対象になりました。星燈のゲームパネル13ボタン等は容量内で `saba check` を通過します |
 | mediaチャンネル作成・フォーラムタグ編集／削除が常に失敗 | 本体側修正済み。試作はmediaチャンネル作成もフォーラムタグ編集も使っておらず（フォーラムはチケット記録投稿のみ）、変更不要でした |
 | イベントハンドラ1件の失敗で後続が止まる | 本体側修正済み。試作側の変更は不要でした |
@@ -79,19 +78,18 @@ SabaLang v0.39.4へ追随した後の残件です（2027-01-01確認）。本番
 | heartbeat全5体 | 影縫・言ノ葉・紡言にもheartbeatを追加し、5体とも本番のbot識別子（general/backstage/tsuyu/read_aloud_a/read_aloud_b）で送信 |
 | 月隠れチケット | 月隠れ相談の部屋をチケット一覧へ登録し、`/ticket close` で閉じられるようにした（記録は残さない） |
 | ゲーム配当・抽選 | 配当表を本番値（敗北時の減点含む）へ是正し、抽選設定を影縫と星燈で共有。日次上限は残り枠へ切り詰め |
-| /ai保留明記 | 説明文と失敗案内に「現在は保留中」を明記 |
 | 本体追随・CI | SabaLang v0.24.0固定のCIを追加し、`saba check` 全5体・`saba test` 114件通過 |
 
 ## 残件
 
 | 項目 | 影響するBot | 理由 |
 |---|---|---|
-| 実接続の未検証 | 全5体 | 実Discord、実llama、実whisper、VOICEVOX、サイトAPIへの実接続は未実施。テスト用Bot・テストサーバーとポータル設定（星燈のmessage_content等）が要る |
+| 実接続の未検証 | 全5体 | 実Discord、実whisper、VOICEVOX、サイトAPIへの実接続は未実施。テスト用Bot・テストサーバーとポータル設定（星燈のmessage_content等）が要る |
 | IR実行系への移行 | 全5体 | store・modal・schedule・command_group等がIR未対応のため、Node/Go実行系では動かない。Python実行系が正 |
 | 既存DB移行の実施 | 全5体 | 手順はREADME記載のみで、実DBには触れていない |
 
 ## 対象外（試作に含めていないもの）
 
 - 既存DB（現行nightcalmのSQLite）からの移行の実施（手順はREADMEの `import-store` 節に記載。実DBには触れていません）
-- 実Discord接続での全機能動作確認（VOICEVOX/whisper/llama実接続、VC再生、ボタン・モーダルの実機確認を含む）
+- 実Discord接続での全機能動作確認（VOICEVOX/whisper実接続、VC再生、ボタン・モーダルの実機確認を含む）
 - 本番デプロイ、許可ギルドへの登録、トークン設定

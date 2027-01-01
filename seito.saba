@@ -6,7 +6,7 @@ import "parts/seito/member_role.saba"
 import "parts/seito/omikuji.saba"
 import "parts/seito/ticket.saba"
 import "parts/seito/tsukigakure.saba"
-import "parts/seito/ai_invite.saba"
+import "parts/seito/invite.saba"
 import "parts/seito/recruit.saba"
 import "parts/seito/staff_owner.saba"
 import "parts/seito/schedules.saba"
@@ -24,12 +24,11 @@ bot "星燈" {
   # 💡 非秘密の設定だけを許可リストで読みます。シークレットはbearer_env経由で渡し、
   # 💡 ここへは書きません。サイトAPIのホストはhttp allowと合わせて実ホストへ差し替えます
   env {
-    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_AI_MODEL", "NIGHTCALM_SITE_CONTACT_GUILD_IDS", "NIGHTCALM_OMIKUJI_CHANNEL_IDS", "NIGHTCALM_NEWYEAR_GUILD_IDS", "NIGHTCALM_NEWYEAR_CHANNEL_ID", "NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS", "NIGHTCALM_NEWYEAR_PREVIEW_CHANNEL_ID", "NIGHTCALM_NEWYEAR_FOOTPRINTS_CHANNEL_ID"
+    allow "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS", "YANAGI_API_BASE_URL", "NIGHTCALM_SITE_CONTACT_GUILD_IDS", "NIGHTCALM_OMIKUJI_CHANNEL_IDS", "NIGHTCALM_NEWYEAR_GUILD_IDS", "NIGHTCALM_NEWYEAR_CHANNEL_ID", "NIGHTCALM_NEWYEAR_PREVIEW_GUILD_IDS", "NIGHTCALM_NEWYEAR_PREVIEW_CHANNEL_ID", "NIGHTCALM_NEWYEAR_FOOTPRINTS_CHANNEL_ID"
     override "NIGHTCALM_ALLOWED_GUILD_IDS", "NIGHTCALM_BLACKLISTED_GUILD_IDS"
   }
   http {
     allow "yanagisaba.pages.dev"
-    allow_local "127.0.0.1:8083"
     timeout 30
     max_bytes 262144
   }

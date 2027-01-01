@@ -38,7 +38,7 @@ write values into code).
 | `tsuyu.saba` | Tsuyu | Site-integration notification bot. 1 command group (3 subcommands) + 3 schedules |
 | `kotonoha.saba` | Kotonoha (read_aloud_a) | Read-aloud bot (A). 7 commands |
 | `tsumugikoto.saba` | Tsumugikoto (read_aloud_b) | Read-aloud bot (B). Same features as Kotonoha; only the bot/display names differ |
-| `parts/seito/*.saba` | Seito | Feature files imported by `seito.saba` (common / member_role / omikuji / ticket / tsukigakure / ai_invite / recruit / staff_owner / schedules / newyear) |
+| `parts/seito/*.saba` | Seito | Feature files imported by `seito.saba` (common / member_role / omikuji / ticket / tsukigakure / invite / recruit / staff_owner / schedules / newyear) |
 | `parts/kagenui/*.saba` | Kagenui | Feature files imported by `kagenui.saba` (common / log_format / log_mask / sticky / events / temp_vc / commands / schedules / ops) |
 | `parts/kotonoha/*.saba`, `parts/tsumugikoto/*.saba` | Kotonoha / Tsumugikoto | Feature files imported by each entry file (common / events / voice_commands / config / dictionary_speakers / transcribe / schedules) |
 | `*.test.json` | Each bot | Expected strings for `saba test` |
@@ -67,10 +67,9 @@ single purpose) stays in one file.
   (Seito/Kagenui/Kotonoha/Tsumugikoto), staff-role registrations (Seito, Kagenui,
   Kotonoha, Tsumugikoto) — and game history is shared, so Kagenui's
   `/game-logs` and `/game-stats` also show Seito's games
-- **Seito**: all 10 commands implemented (approximations included):
+- **Seito**: all 9 commands implemented (approximations included):
   `/ping`, `/role-panel`, `/omikuji` (dedicated channel only, see `NIGHTCALM_OMIKUJI_CHANNEL_IDS`; fortune-slip display with slip number, a poem, eight fortune categories, and lucky color/item), `/ticket` (with conversation-summary records),
-  `/tsukigakure`, `/ai` (local LLM via
-  `allow_local`), `/invite` (with invite tracking), `/recruit` (create/panel/route: recruitment creation, panel for channels where members cannot send messages, and genre-to-channel routing),
+  `/tsukigakure`, `/invite` (with invite tracking), `/recruit` (create/panel/route: recruitment creation, panel for channels where members cannot send messages, and genre-to-channel routing),
   `/staff-roles`, `/owner`; plus heartbeat and site-inquiry intake
   schedules (both disabled with a log note when
   `YANAGI_API_BASE_URL` is unset)
@@ -139,7 +138,6 @@ saba run --shared-store /var/lib/sabalang/nightcalm-shared.db kagenui.saba
 | `YANAGI_API_BASE_URL` | All five bots | Site API base URL. Unset disables heartbeat, notifications and intake. The real host is set in the bot declarations' `http allow` |
 | `NIGHTCALM_TSUYU_NOTIFY_CHANNEL_ID` | Tsuyu | Site-notification channel ID; used only by guilds without a per-guild setting (`/notify channel`) |
 | `NIGHTCALM_SITE_CONTACT_GUILD_IDS` | Seito | Guild IDs where site-contact intake runs (comma/space separated). Other guilds never intake or write back; unset disables intake |
-| `NIGHTCALM_AI_MODEL` | Seito | Model name for `/ai` (default `local-model`) |
 | `NIGHTCALM_OMIKUJI_CHANNEL_IDS` | Seito | Channel IDs where `/omikuji` can be used (comma/space separated). Elsewhere it replies with a pointer to these channels; unset disables `/omikuji` everywhere |
 | `YANAGI_INTEGRATION_SECRET` | Seito, Tsuyu | Site API auth secret (via `bearer_env`; unreadable from code) |
 | `YANAGI_HEARTBEAT_SECRET` | All five bots | Heartbeat auth secret (same as above) |
@@ -299,7 +297,6 @@ Blackjack hand display, sticky reposting, shared staff roles, and
 
 ```bash
 saba run --dry-run seito.saba --command ping
-saba run --dry-run seito.saba --command ai --option prompt=hello
 saba run --dry-run kotonoha.saba --command join
 ```
 
