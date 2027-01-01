@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import os
 import pathlib
 
@@ -29,6 +30,8 @@ from bot_source import read_bot_source
 GUILD = "300000000000000001"
 OMIKUJI_CHANNEL = "200000000000000101"
 OTHER_CHANNEL = "200000000000000102"
+# 💡 元日限定の「初日の出」表示で揺れないよう、通常日（JST 2026-06-15 12:00）で固定する
+NORMAL_DAY = datetime(2026, 6, 15, 3, 0, tzinfo=timezone.utc)
 
 
 def reply_texts(result, ephemeral: bool) -> list[str]:
@@ -63,7 +66,11 @@ def main() -> None:
         "YANAGI_API_BASE_URL": "https://yanagisaba.pages.dev",
         "NIGHTCALM_OMIKUJI_CHANNEL_IDS": OMIKUJI_CHANNEL,
     }
-    fake = FakeDiscord(load_program(ROOT / "seito.saba"), environ=environ)
+    fake = FakeDiscord(
+        load_program(ROOT / "seito.saba"),
+        clock=NORMAL_DAY,
+        environ=environ,
+    )
     try:
         other = FakeChannel(id=OTHER_CHANNEL, name="general")
         # 💡 許可外では案内だけが返り、その日の分は消費されない
@@ -95,7 +102,11 @@ def main() -> None:
         "NIGHTCALM_ALLOWED_GUILD_IDS": GUILD,
         "YANAGI_API_BASE_URL": "https://yanagisaba.pages.dev",
     }
-    fake = FakeDiscord(load_program(ROOT / "seito.saba"), environ=environ)
+    fake = FakeDiscord(
+        load_program(ROOT / "seito.saba"),
+        clock=NORMAL_DAY,
+        environ=environ,
+    )
     try:
         allowed = FakeChannel(id=OMIKUJI_CHANNEL, name="omikuji")
         result = fake.run_command(

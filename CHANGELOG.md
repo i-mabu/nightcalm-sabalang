@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+- SabaLang本体を v0.38.0 から v0.39.2 へ更新した。
+  `sabalang-version.txt` と `requirements.lock.txt` のコミット固定
+  （`sabalang/sabalang`、v0.39.2タグのコミット）をそろえた。
+  推移的依存19件に変更はない。5体の文法・IR出力は v0.38.0 と
+  バイト一致（Python版・Rust単体版とも同一）し、`.saba` 側の
+  修正は不要。Python版 `saba test .` 140/140件およびCI用Python
+  回帰スクリプト25/25本が成功。Rust単体版の既知3件・Go単体版の
+  既知2件（ダミー文脈差）は継続して `MISSING_FEATURES.md` に記録。
+  v0.39.0〜v0.39.2 の `SqliteStore.run_async()` 専用スレッド化と
+  `asyncio` / `concurrent.futures` 遅延 import 化に伴う実測比較を
+  README英日に追記した。メンバーに見える挙動・投稿は増やしていない。
+  あわせて元日（1/1）に `scripts/test_omikuji_channel.py` が
+  大吉枠の「初日の出」で落ちる日付依存を解消するため、
+  同テストの `FakeDiscord` 時刻を通常日（JST 2026-06-15 12:00）へ
+  固定した（`.saba` 本体の挙動は変更なし）。
+
 - SabaLang本体を v0.33.0 から v0.38.0 へ更新した。
   `sabalang-version.txt` と `requirements.lock.txt` のコミット固定
   （組織移管後の `sabalang/sabalang`、v0.38.0タグのコミット）を

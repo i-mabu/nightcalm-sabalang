@@ -4,7 +4,7 @@
 
 nightcalm — five bots: Seito （星燈）, Kagenui （影縫）, Tsuyu
 （月結）, Kotonoha （言ノ葉） and Tsumugikoto （紡言） — written in
-[SabaLang](https://github.com/sabalang/sabalang) v0.38.0 and running
+[SabaLang](https://github.com/sabalang/sabalang) v0.39.2 and running
 in production for the Yanagi guild only. The pinned core version
 lives in `sabalang-version.txt` and `requirements.lock.txt`.
 
@@ -155,6 +155,29 @@ the core `saba import-store`: member `scope_id` must be in
 form, check with `--dry-run`, then import (existing values are
 skipped unless `--overwrite`; shared items need `--shared-store`).
 See [README.ja.md](README.ja.md) for details.
+
+## Following v0.39.2
+
+- Core updated from v0.38.0 to v0.39.2. The pin lives in
+  `sabalang-version.txt` and `requirements.lock.txt`
+  (the v0.39.2 commit of `sabalang/sabalang`); all 19 transitive
+  dependencies are unchanged.
+- There are no syntax or IR changes across the five bots; compiled
+  IR output is byte-identical between v0.38.0 and v0.39.2 (and
+  between the Python and Rust runtimes). No `.saba` changes are
+  needed.
+- v0.39.0 moved `SqliteStore.run_async()` onto a dedicated worker
+  thread so SQLite contention cannot stall the Discord event loop,
+  and v0.39.2 lazy-imports `asyncio` and `concurrent.futures` to
+  avoid loading them at startup.
+
+| Check (arm64 Linux, median) | v0.38.0 | v0.39.2 | Notes |
+|---|---|---|---|
+| `saba test .` (Python) | 140/140 pass (954.6 ms) | 140/140 pass (969.7 ms) | +1.6% |
+| `saba test .` (Rust standalone) | 137/140 pass (744.8 ms) | 137/140 pass (757.8 ms) | Same 3 fake-context diffs |
+| `saba test .` (Go standalone) | 138/140 pass (1524.3 ms) | 138/140 pass (1488.6 ms) | Same 2 fake-context diffs |
+| Total IR size (5 bots) | 5,323,425 B | 5,323,425 B | Byte-identical |
+| CI Python scripts (25 suites) | 25/25 pass (26.3 s) | 25/25 pass (25.9 s) | -1.5% |
 
 ## Following v0.38.0
 
