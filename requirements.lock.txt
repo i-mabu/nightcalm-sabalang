@@ -1,8 +1,8 @@
 # 📌 依存のロック（本体はコミット固定、推移的依存は版固定）
 # 💡 本体の版はsabalang-version.txtが正本。上げる手順はCONTRIBUTING.ja.md参照
-# 💡 本体は版が一致するコミットへ固定している（v0.39.2）
+# 💡 本体は版が一致するコミットへ固定している（v0.39.4）
 # 💡 音声はdavey＋discord-ext-voice-recv込み（discord.py 2.7.1対応）
-sabalang[discord,voice-recv,image] @ git+https://github.com/sabalang/sabalang.git@3eb0320177074d6b999a6a3cc6db5e56dd4a2f4c
+sabalang[discord,voice-recv,image] @ git+https://github.com/sabalang/sabalang.git@4e30210948ea564399a2cdbfe1cc7427f133a733
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.5
 aiosignal==1.4.0

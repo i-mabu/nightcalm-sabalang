@@ -2,7 +2,7 @@
 
 [English](README.md) | [日本語](README.ja.md)
 
-SabaLang v0.39.2 で書いた nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）です。夜凪ギルドのみ許可で本番稼働しています。固定する本体版は `sabalang-version.txt` と `requirements.lock.txt` が正本です。
+SabaLang v0.39.4 で書いた nightcalm（星燈・影縫・月結・言ノ葉・紡言の5体）です。夜凪ギルドのみ許可で本番稼働しています。固定する本体版は `sabalang-version.txt` と `requirements.lock.txt` が正本です。
 
 秘密情報や実ギルドIDはコードへ書かず、環境変数名だけを使っています（値は書きません）。許可サーバーは環境変数で渡し、許可外・ブラックリスト対象のサーバーからはBot自身が退出します。
 
@@ -155,6 +155,13 @@ saba import-store seito.saba --from /path/to/migration-json/seito.json \
 - 実装済み: 各7コマンド。`/join`・`/leave`、`/say`（辞書適用後に `speak`、上限1000字・分割）、`/config`（user／guild の show/set/reset、サーバー→個人の順に解決、speakerはinteger型）、`/dictionary`（add/remove/list、target先行、辞書型＋`replace_dict`）、`/speakers`（`tts_speakers` 実取得、未設定時は固定リストへ倒して明記）、`/transcribe`（start/stop/status、投稿先はtext_channel型。告知つき録音→`transcribe_file`→投稿先へ送信、実接続は `SABA_STT_*` 設定時）。メッセージ自動読み上げ（Botと同じVCの参加者の発言のみ、対象チャンネル設定可）と、VC空室時の自動退出も書いています。
 - サーバー設定変更・サーバー辞書変更は、星燈 `/staff-roles` の登録を共有した運営役職判定です。文字起こし開始はBotと同じVCの参加者のみ、停止は開始者・VC参加者・運営役職のみです。
 - 録音ファイルは `keep_recording` で保持し、文字起こし後（成功・失敗とも）に `delete_recording` で削除します。開始・停止失敗時は理由を案内し、開始要求の状態を戻します。
+
+## v0.39.4への追随
+
+- 本体を v0.39.2 から v0.39.4（`4e30210948ea564399a2cdbfe1cc7427f133a733`）へ更新しました。固定は `sabalang-version.txt` と `requirements.lock.txt` が正本で、推移的依存19件は変更ありません。
+- 全7 IR VM の `property` 評価順バグが修正され、`attachment.size` など実フィールド（`size` / `length` / `count`）がキー数（`19` 等）より先に返されるようになりました。これにより添付サイズ表記と `reattach_files(msg)` の合計 16 MB ガードが正常動作します。
+- PR #93 で入れていた `parts/kagenui/log_mask.saba` の `att.size != 19` 暫定抑止を削除しました。本当に 19 B の添付は `19 B` と表示されます。
+- `v0.39.3` の Rust 単体版音声サイドカー堅牢化（話者別独立 Ogg/Opus デコーダ、`SIGTERM`/`SIGINT` グレースフル終了、`verify_token` 有限リトライ、新旧デュアルトークン定数時間比較）も含みます。
 
 ## v0.39.2への追随
 
