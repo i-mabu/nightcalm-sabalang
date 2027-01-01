@@ -1600,8 +1600,8 @@ extension kagenui_temp_vc {
       if join_target != "" and join_target == leave_target {
         send_log_to(join_target, "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**移動元** {channel_label(before.channel.name, before.channel.id)}\n**移動先** {channel_label(after.channel.name, after.channel.id)}", "voice_move")
       } else {
-        send_log_to(join_target, "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**移動元** {channel_label(before.channel.name, before.channel.id)}\n**移動先** {channel_label(after.channel.name, after.channel.id)}\n**記録側** 入室側", "voice_move")
-        send_log_to(leave_target, "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**移動元** {channel_label(before.channel.name, before.channel.id)}\n**移動先** {channel_label(after.channel.name, after.channel.id)}\n**記録側** 退出側", "voice_move")
+        send_log_to(join_target, "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**移動元** {channel_label(before.channel.name, before.channel.id)}\n**移動先** {channel_label(after.channel.name, after.channel.id)}", "voice_move")
+        send_log_to(leave_target, "**メンバー** {user_label(member.display_name, member.name, member.id)}\n**移動元** {channel_label(before.channel.name, before.channel.id)}\n**移動先** {channel_label(after.channel.name, after.channel.id)}", "voice_move")
       }
     }
     # 🎙️ 一時VCの参加者記録と猶予取消（孤児記録分も含めます）

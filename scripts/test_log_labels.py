@@ -78,24 +78,46 @@ def main() -> None:
         found = descriptions(fake.dispatch_member_join(
             member, guild=guild))
         assert any(
-            text.startswith("**メンバー** テスター（@member-a・<@100000000000000002>）")
+            text.startswith("**メンバー** <@100000000000000002>（@member-a）")
             for text in found), found
         found = descriptions(fake.dispatch_member_leave(
             member, guild=guild))
-        assert any("**メンバー** テスター（@member-a・<@100000000000000002>）" in text for text in found), found
+        assert any("**メンバー** <@100000000000000002>（@member-a）" in text for text in found), found
 
         # 💡 VC入室・退出
-        found = descriptions(fake.dispatch_voice_state(
+        join_result = fake.dispatch_voice_state(
             member, before_channel=None, after_channel=vc,
-            guild=guild))
+            guild=guild)
+        join_embeds = [
+            embed for action in join_result.actions
+            for embed in action.embeds]
         assert any(
-            "**メンバー**" in text and "**チャンネル** vc-room（<#200000000000000011>）" in text
-            for text in found), found
-        found = descriptions(fake.dispatch_voice_state(
+            "**メンバー**" in embed.get("description", "")
+            and "**チャンネル** <#200000000000000011>" in embed.get("description", "")
+            and embed.get("color") == 0x2ECC71
+            for embed in join_embeds), join_embeds
+        leave_result = fake.dispatch_voice_state(
             member, before_channel=vc, after_channel=None,
+            guild=guild)
+        leave_embeds = [
+            embed for action in leave_result.actions
+            for embed in action.embeds]
+        assert any(
+            "**メンバー**" in embed.get("description", "")
+            and "**チャンネル** <#200000000000000011>" in embed.get("description", "")
+            and embed.get("color") == 0xED4245
+            for embed in leave_embeds), leave_embeds
+
+        # 💡 削除済みVCは (# 不明) を出さず名前だけ残す
+        deleted_vc = FakeChannel(
+            id="200000000000000099", name="月見・壱", type="voice")
+        found = descriptions(fake.dispatch_voice_state(
+            member, before_channel=deleted_vc, after_channel=None,
             guild=guild))
         assert any(
-            "**メンバー**" in text and "**チャンネル** vc-room（<#200000000000000011>）" in text
+            "**チャンネル** 月見・壱" in text
+            and "<#200000000000000099>" not in text
+            and "不明" not in text
             for text in found), found
 
         # 💡 招待リンク作成（コードはチャンネルと分けて出す）
@@ -103,7 +125,7 @@ def main() -> None:
         found = descriptions(fake.dispatch_invite_create(
             invite, guild=guild))
         assert any(
-            "**チャンネル** chat（<#200000000000000010>）" in text
+            "**チャンネル** <#200000000000000010>" in text
             and "**コード** abc123" in text
             for text in found), found
 
@@ -111,7 +133,7 @@ def main() -> None:
         found = descriptions(fake.dispatch_message_bulk_delete(
             3, channel=chat, guild=guild))
         assert any(
-            "**チャンネル** chat（<#200000000000000010>）" in text
+            "**チャンネル** <#200000000000000010>" in text
             and "**件数** 3件" in text
             for text in found), found
 
@@ -121,8 +143,8 @@ def main() -> None:
             {"user": member, "reason": "検査のため"},
             member=operator, guild=guild))
         assert any(
-            "**対象** テスター（@member-a・<@100000000000000002>）" in text
-            and "**実行者** テスター（@operator・<@100000000000000001>）" in text
+            "**対象** <@100000000000000002>（@member-a）" in text
+            and "**実行者** <@100000000000000001>（@operator）" in text
             and "**理由** 検査のため" in text
             for text in found), found
         # 💡 対象が参加すると自動ロール拒否もラベル付きで出る
@@ -135,8 +157,8 @@ def main() -> None:
             "blacklist remove", {"user": member},
             member=operator, guild=guild))
         assert any(
-            "**対象** テスター（@member-a・<@100000000000000002>）" in text
-            and "**実行者** テスター（@operator・<@100000000000000001>）" in text
+            "**対象** <@100000000000000002>（@member-a）" in text
+            and "**実行者** <@100000000000000001>（@operator）" in text
             for text in found), found
 
         # 💡 固定メッセージ設定・解除
@@ -145,15 +167,15 @@ def main() -> None:
             {"channel": chat, "message": "固定文です"},
             member=operator, guild=guild))
         assert any(
-            "**チャンネル** chat（<#200000000000000010>）" in text
-            and "**実行者** テスター（@operator・<@100000000000000001>）" in text
+            "**チャンネル** <#200000000000000010>" in text
+            and "**実行者** <@100000000000000001>（@operator）" in text
             for text in found), found
         found = descriptions(fake.run_command(
             "sticky remove", {"channel": chat},
             member=operator, guild=guild))
         assert any(
-            "**チャンネル** chat（<#200000000000000010>）" in text
-            and "**実行者** テスター（@operator・<@100000000000000001>）" in text
+            "**チャンネル** <#200000000000000010>" in text
+            and "**実行者** <@100000000000000001>（@operator）" in text
             for text in found), found
 
         print("log labels ok")
