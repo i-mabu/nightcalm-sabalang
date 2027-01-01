@@ -11,19 +11,11 @@ extension seito_quote {
   fn quote_post_image(text: string, display_name: string, username: string, avatar_url: string, requester_id: string) {
     bot_permission attach_files, embed_links
     guild_only
-    # 💡 make_imageの文字は小さいため、本文は額縁プレートと埋め込みで見せます
-    let base = make_image("generated/quote-base-{timestamp()}.png", {width: 800, height: 450, color: "#1b1e2e", accent: "#8b7fd4", overwrite: true})
-    let card = frame_image(base, "generated/quote-{timestamp()}.png", {width: 800, style: "black", shadow: true, title: truncate_text(text, 100), author: display_name, overwrite: true})
+    # 💡 本家風の名言画像（大きなアバター＋大きな引用文）
+    let card = make_quote_image(avatar_url, "generated/quote-{timestamp()}.png", {text: text, author: display_name, username: username, overwrite: true})
     send channel {
       content "<@{requester_id}> 名言画像ができました。"
       silent
-      embed {
-        title "🖼️ 名言画像"
-        description "「{text}」\n\n— {display_name} (@{username})"
-        color "#8b7fd4"
-        thumbnail avatar_url
-        footer "星燈 | 夜凪 • {now_jst_text()}"
-      }
       attach card
       buttons {
         button quote_delete "削除する" style danger persistent
