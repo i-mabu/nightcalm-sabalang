@@ -1,0 +1,160 @@
+# 📌 seito の分割ファイル: 名言画像（本人の同意ボタン必須）
+# 💡 旧makeitaquoteの後継。他人の発言は、本人が「いいよ」を押したときだけ
+# 💡 画像化します。同意は毎回必要で、恒常許可は持ちません
+extension seito_quote {
+  # 💡 同意待ちの有効期限（秒）。過ぎたら作り直しを依頼します
+  fn quote_request_ttl() {
+    return 86400
+  }
+
+  # 📌 名言画像を生成して投稿します（同意済み・自分の発言だけが到達）
+  fn quote_post_image(text: string, display_name: string, username: string, avatar_url: string, requester_id: string) {
+    bot_permission attach_files, embed_links
+    guild_only
+    # 💡 make_imageの文字は小さいため、本文は額縁プレートと埋め込みで見せます
+    let base = make_image("generated/quote-base-{timestamp()}.png", {width: 800, height: 450, color: "#1b1e2e", accent: "#8b7fd4", overwrite: true})
+    let card = frame_image(base, "generated/quote-{timestamp()}.png", {width: 800, style: "black", shadow: true, title: truncate_text(text, 100), author: display_name, overwrite: true})
+    send channel {
+      content "<@{requester_id}> 名言画像ができました。"
+      silent
+      embed {
+        title "🖼️ 名言画像"
+        description "「{text}」\n\n— {display_name} (@{username})"
+        color "#8b7fd4"
+        thumbnail avatar_url
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+      attach card
+      buttons {
+        button quote_delete "削除する" style danger persistent
+      }
+    }
+  }
+
+  # 📌 右クリック → アプリ →「名言画像にする」
+  context_menu message "名言画像にする" {
+    bot_permission attach_files, embed_links
+    guild_only
+    if member_store.blacklisted {
+      reply ephemeral "ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
+      stop
+    }
+    if target.author.bot {
+      reply ephemeral "Botの発言は名言画像にできません。"
+      stop
+    }
+    let text = trim(target.content)
+    if text == "" {
+      reply ephemeral "本文のないメッセージは名言画像にできません。"
+      stop
+    }
+    if count(text) > 300 {
+      reply ephemeral "300文字を超える発言は名言画像にできません（{count(text)}文字）。"
+      stop
+    }
+    # 💡 自分の発言は同意不要でそのまま作ります
+    if target.author.id == author.id {
+      quote_post_image(text, target.author.display_name, target.author.name, target.author.avatar_url, author.id)
+      reply ephemeral "名言画像を投稿しました。"
+      stop
+    }
+    # 💡 他人の発言は、本人が押せる同意ボタンを出します。
+    # 💡 依頼文は対象本人へのサイレントメンション付きで、本文をそのまま見せます
+    let sent = send channel {
+      content "<@{target.author.id}> さん、<@{author.id}> さんがあなたの発言を名言画像にしたいそうです。"
+      silent
+      embed {
+        title "🖼️ 名言画像の確認"
+        description "「{text}」\n\n作っていい場合は「いいよ」、だめな場合は「だめ」を押してください。押せるのは本人だけです。24時間で期限切れになります。"
+        color "#8b7fd4"
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+      buttons {
+        button quote_ok "いいよ" style success persistent
+        button quote_ng "だめ" style danger persistent
+      }
+    }
+    let requests = guild_store.quote_requests
+    dict_set(requests, sent.id, {requester_id: author.id, target_id: target.author.id, text: text, display_name: target.author.display_name, username: target.author.name, avatar_url: target.author.avatar_url, created_at: timestamp()})
+    guild_store.quote_requests = requests
+    reply ephemeral "本人へ確認を出しました。「いいよ」が押されたら名言画像を投稿します。"
+  }
+
+  # 📌 同意・拒否ボタン（本人だけ）
+  fn quote_resolve(approved: boolean) {
+    bot_permission attach_files, embed_links
+    guild_only
+    let requests = guild_store.quote_requests
+    let request = dict_get(requests, message.id, {})
+    if count(request) == 0 {
+      reply ephemeral "この確認は期限切れか、処理済みです。"
+      return
+    }
+    if author.id != dict_get(request, "target_id", "") {
+      reply ephemeral "このボタンは、発言した本人だけが押せます。"
+      return
+    }
+    dict_remove(requests, message.id)
+    guild_store.quote_requests = requests
+    if timestamp() - dict_get(request, "created_at", 0) > quote_request_ttl() {
+      edit_message message {
+        content "名言画像の確認は期限切れになりました。"
+        embed {
+          title "🖼️ 名言画像の確認"
+          description "24時間が過ぎたため、作りませんでした。"
+          color "#99AAB5"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+      reply ephemeral "期限切れのため、名言画像は作りませんでした。"
+      return
+    }
+    if not approved {
+      edit_message message {
+        content "名言画像は作らないことになりました。"
+        embed {
+          title "🖼️ 名言画像の確認"
+          description "本人が「だめ」を押したため、作りませんでした。"
+          color "#99AAB5"
+          footer "星燈 | 夜凪 • {now_jst_text()}"
+        }
+      }
+      reply ephemeral "了解しました。名言画像は作りません。"
+      return
+    }
+    edit_message message {
+      content "名言画像を作ります。"
+      embed {
+        title "🖼️ 名言画像の確認"
+        description "本人が「いいよ」を押しました。"
+        color "#57F287"
+        footer "星燈 | 夜凪 • {now_jst_text()}"
+      }
+    }
+    quote_post_image(dict_get(request, "text", ""), dict_get(request, "display_name", ""), dict_get(request, "username", ""), dict_get(request, "avatar_url", ""), dict_get(request, "requester_id", ""))
+    reply ephemeral "ありがとうございます。名言画像を投稿しました。"
+  }
+
+  on button quote_ok {
+    bot_permission attach_files, embed_links
+    guild_only
+    quote_resolve(true)
+  }
+
+  on button quote_ng {
+    bot_permission attach_files, embed_links
+    guild_only
+    quote_resolve(false)
+  }
+
+  # 📌 生成画像の削除（投稿した星燈のメッセージだけ）
+  on button quote_delete {
+    bot_permission manage_messages
+    guild_only
+    if message.author.id != bot.id {
+      reply ephemeral "このボタンでは削除できません。"
+      stop
+    }
+    delete_message message
+  }
+}
