@@ -47,7 +47,14 @@ extension tsumugikoto_events {
     if in_vc == false {
       stop
     }
-    if guild_store.ra_channel != "" and channel.id != guild_store.ra_channel {
+    # 💡 対象未設定時は参加中VCのVC内テキストだけを読みます
+    # 💡 （全チャンネルを読む既定は運営チャンネル漏れのため廃止）
+    # 💡 明示設定が古い一時VC等を指す場合は何も読まない安全側です
+    let ra_target = guild_store.ra_channel
+    if ra_target == "" {
+      ra_target = voice.channel.id
+    }
+    if channel.id != ra_target {
       stop
     }
     let settings = effective_settings()

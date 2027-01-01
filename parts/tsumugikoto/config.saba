@@ -124,7 +124,7 @@ extension tsumugikoto_config {
           stop
         }
         let settings = guild_settings()
-        let channel_text = "未設定（VC参加者の発言を全チャンネルで読みます）"
+        let channel_text = "未設定（参加中VCのVC内テキストのみ読みます）"
         if guild_store.ra_channel != "" {
           channel_text = "<#{guild_store.ra_channel}> のみ"
         }
@@ -221,7 +221,7 @@ extension tsumugikoto_config {
           stop
         }
         let settings = guild_settings()
-        let channel_text = "未設定（VC参加者の発言を全チャンネルで読みます）"
+        let channel_text = "未設定（参加中VCのVC内テキストのみ読みます）"
         if guild_store.ra_channel != "" {
           channel_text = "<#{guild_store.ra_channel}> のみ"
         }

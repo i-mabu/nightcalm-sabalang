@@ -2,7 +2,8 @@
 """言ノ葉・紡言の音声まわりを偽Discordで確かめる。
 
 - 話者IDの実在確認と上限、辞書の壊れる入力とページ範囲外
-- 自動読み上げはVC参加者だけ、ミュート切替で誤退出しない
+- 自動読み上げはVC参加者だけ、対象未設定時はVC内テキストだけ、
+  明示対象・古い対象はそのチャンネルだけ、ミュート切替で誤退出しない
 - 文字起こしの告知先・投稿先、停止後の二重開始防止、
   長文結果の分割、全員退出時の破棄
 
@@ -101,15 +102,35 @@ def check_bot(name: str) -> None:
         assert any("そのページはありません" in t
                    for t in texts(result)), texts(result)
 
-        # 💡 自動読み上げはVC参加者だけ
+        # 💡 自動読み上げはVC参加者だけ、対象未設定時はVC内テキストだけ
         fake.run_command("join", {}, member=human, channel=text,
                          guild=guild)
         result = fake.dispatch_message(
-            "テストです", author=human, channel=text, guild=guild)
+            "テストです", author=human, channel=vc, guild=guild)
+        assert "speak" in kinds(result), kinds(result)
+        # 💡 VC参加者でも他チャンネル（運営チャンネル等）は読まない
+        result = fake.dispatch_message(
+            "運営の話", author=human, channel=text, guild=guild)
+        assert "speak" not in kinds(result), kinds(result)
+        result = fake.dispatch_message(
+            "外から", author=outsider, channel=vc, guild=guild)
+        assert "speak" not in kinds(result), kinds(result)
+        # 💡 明示対象チャンネルを設定したらそのチャンネルだけ読む
+        fake.store._data[("guild", GUILD, "ra_channel")] = text.id
+        result = fake.dispatch_message(
+            "対象です", author=human, channel=text, guild=guild)
         assert "speak" in kinds(result), kinds(result)
         result = fake.dispatch_message(
-            "外から", author=outsider, channel=text, guild=guild)
+            "VC内です", author=human, channel=vc, guild=guild)
         assert "speak" not in kinds(result), kinds(result)
+        # 💡 古い一時VC等を指す明示対象は安全側で何も読まない
+        fake.store._data[("guild", GUILD, "ra_channel")] = \
+            "200000000000000999"
+        for target in (text, vc):
+            result = fake.dispatch_message(
+                "読まない", author=human, channel=target, guild=guild)
+            assert "speak" not in kinds(result), kinds(result)
+        fake.store._data[("guild", GUILD, "ra_channel")] = ""
 
         # 💡 ミュート切替では、参加者一覧が空でも誤退出しない
         vc.members = []
