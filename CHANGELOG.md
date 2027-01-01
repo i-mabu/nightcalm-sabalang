@@ -13,6 +13,10 @@
   v0.39.0〜v0.39.2 の `SqliteStore.run_async()` 専用スレッド化と
   `asyncio` / `concurrent.futures` 遅延 import 化に伴う実測比較を
   README英日に追記した。メンバーに見える挙動・投稿は増やしていない。
+  あわせて元日（1/1）に `scripts/test_omikuji_channel.py` が
+  大吉枠の「初日の出」で落ちる日付依存を解消するため、
+  同テストの `FakeDiscord` 時刻を通常日（JST 2026-06-15 12:00）へ
+  固定した（`.saba` 本体の挙動は変更なし）。
 
 - SabaLang本体を v0.33.0 から v0.38.0 へ更新した。
   `sabalang-version.txt` と `requirements.lock.txt` のコミット固定
