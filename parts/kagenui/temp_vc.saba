@@ -164,42 +164,69 @@ extension kagenui_temp_vc {
     }
   }
 
-  # 🎙️ 履歴の索引（ユーザー別・削除日別）を履歴本体から作り直します
-  fn vc_history_rebuild_indexes() {
-    let by_user = {}
-    let by_date = {}
-    for history_id, record in guild_store.vc_temp_history {
-      for entry in dict_get(record, "participants", []) {
-        let user_id = dict_get(entry, "id", "")
-        if user_id != "" {
-          let user_ids = dict_get(by_user, user_id, [])
-          if not (user_ids contains history_id) {
-            append(user_ids, history_id)
-            by_user[user_id] = user_ids
-          }
-        }
+  # 🎙️ 履歴の索引（ユーザー別・削除日別）へ、1件分だけ足します
+  # 💡 全履歴を作り直すと、履歴とVC内テキストが増えたときに
+  # 💡 命令数上限へ当たって一時VCの生成・削除まで止まるため、
+  # 💡 索引は差分で更新します（参加者と投稿者を重複なく集めます）
+  fn vc_history_index_add(history_id: string, record: dict) {
+    let user_ids = {}
+    for entry in dict_get(record, "participants", []) {
+      let user_id = dict_get(entry, "id", "")
+      if user_id != "" {
+        user_ids[user_id] = true
       }
-      # 🎙️ VC内テキストの投稿者もユーザー別索引で引けるようにします
-      for entry in dict_get(record, "messages", []) {
-        let author_id = dict_get(entry, "author_id", "")
-        if author_id != "" {
-          let author_ids = dict_get(by_user, author_id, [])
-          if not (author_ids contains history_id) {
-            append(author_ids, history_id)
-            by_user[author_id] = author_ids
-          }
-        }
+    }
+    # 🎙️ VC内テキストの投稿者もユーザー別索引で引けるようにします
+    for entry in dict_get(record, "messages", []) {
+      let author_id = dict_get(entry, "author_id", "")
+      if author_id != "" {
+        user_ids[author_id] = true
       }
-      let date_key = dict_get(record, "deleted_date", "")
-      if date_key != "" {
-        let date_ids = dict_get(by_date, date_key, [])
-        if not (date_ids contains history_id) {
-          append(date_ids, history_id)
-          by_date[date_key] = date_ids
-        }
+    }
+    let by_user = guild_store.vc_temp_history_by_user
+    for user_id, flag in user_ids {
+      let ids = dict_get(by_user, user_id, [])
+      if not (ids contains history_id) {
+        append(ids, history_id)
+        by_user[user_id] = ids
       }
     }
     guild_store.vc_temp_history_by_user = by_user
+    let date_key = dict_get(record, "deleted_date", "")
+    if date_key != "" {
+      let by_date = guild_store.vc_temp_history_by_date
+      let date_ids = dict_get(by_date, date_key, [])
+      if not (date_ids contains history_id) {
+        append(date_ids, history_id)
+        by_date[date_key] = date_ids
+        guild_store.vc_temp_history_by_date = by_date
+      }
+    }
+  }
+
+  # 🎙️ 失効した履歴の分だけ、索引から外します
+  fn vc_history_index_remove(expired_ids: list) {
+    let by_user = guild_store.vc_temp_history_by_user
+    for user_id, ids in by_user {
+      let kept = []
+      for history_id in ids {
+        if not (expired_ids contains history_id) {
+          append(kept, history_id)
+        }
+      }
+      by_user[user_id] = kept
+    }
+    guild_store.vc_temp_history_by_user = by_user
+    let by_date = guild_store.vc_temp_history_by_date
+    for date_key, ids in by_date {
+      let kept = []
+      for history_id in ids {
+        if not (expired_ids contains history_id) {
+          append(kept, history_id)
+        }
+      }
+      by_date[date_key] = kept
+    }
     guild_store.vc_temp_history_by_date = by_date
   }
 
@@ -218,7 +245,7 @@ extension kagenui_temp_vc {
         dict_remove(history_all, expired_id)
       }
       guild_store.vc_temp_history = history_all
-      vc_history_rebuild_indexes()
+      vc_history_index_remove(expired_ids)
     }
     return count(expired_ids)
   }
@@ -739,8 +766,15 @@ extension kagenui_temp_vc {
     }
     history_all[channel_id] = {kind: history_kind, channel_id: channel_id, channel_name: channel_name, guild_id: guild.id, lobby_id: dict_get(info, "lobby_id", ""), category_id: archived_category, base: dict_get(info, "base", ""), number: dict_get(info, "number", 0), creator_id: dict_get(info, "creator_id", ""), created_at: dict_get(info, "created_at", 0), empty_since: dict_get(info, "empty_since", 0), last_left_at: temp_vc_last_left_at(info), deleted_at: timestamp(), deleted_date: format_datetime(now(), "%Y-%m-%d", "Asia/Tokyo"), delete_reason: reason, grace_seconds: dict_get(info, "grace_seconds", 0), hold: dict_get(info, "hold", false), held_at: dict_get(info, "held_at", 0), held_by: dict_get(info, "held_by", ""), hold_events: dict_get(info, "hold_events", []), snapshots: dict_get(info, "snapshots", []), participants: participants, participants_omitted: dict_get(info, "participants_omitted", 0), messages: dict_get(info, "messages", []), messages_omitted: dict_get(info, "messages_omitted", 0), messages_backfilled_at: dict_get(info, "messages_backfilled_at", 0), messages_backfill_all_at: dict_get(info, "messages_backfill_all_at", 0), messages_backfill_imported: dict_get(info, "messages_backfill_imported", 0), messages_backfill_cursor: dict_get(info, "messages_backfill_cursor", "")}
     guild_store.vc_temp_history = history_all
-    vc_history_rebuild_indexes()
-    vc_history_prune()
+    # 💡 索引と失効の後始末で失敗しても、履歴本体は保存済みです。
+    # 💡 ここで止まると一時VCの生成・削除まで巻き込むため、
+    # 💡 警告だけ残して呼び出し元へ戻ります
+    try {
+      vc_history_index_add(channel_id, history_all[channel_id])
+      vc_history_prune()
+    } catch error {
+      log warn "一時VC履歴の索引更新に失敗しました（履歴本体は保存済みです）: {error.message}"
+    }
     return true
   }
 
