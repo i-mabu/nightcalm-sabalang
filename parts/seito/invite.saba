@@ -1,62 +1,6 @@
-# 📌 seito の分割ファイル: ローカルAIと招待リンク
+# 📌 seito の分割ファイル: 招待リンク
 # 💡 入口ファイルから import される extension です。bot宣言は入口だけに書きます
-extension seito_ai_invite {
-  # 📌 /ai ローカルAI（同一マシンのllamaへallow_localで接続）
-  # 💡 接続先はbot宣言のallow_local "127.0.0.1:8083"（llama-server）。
-  command ai {
-    description "ローカルAIに質問します"
-    guild_only
-    cooldown 10 seconds per user
-
-    option prompt: string {
-      description "AIへの質問・お題"
-      required
-      max_length 500
-    }
-
-    if member_store.blacklisted {
-      reply ephemeral "ローカルAIは利用できません。ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
-      stop
-    }
-    # 💡 本体の自動deferは非ephemeralの「考え中」のため、質問と回答を
-    # 💡 本人だけに見せる目的で明示のdefer ephemeralを残します
-    defer ephemeral
-    try {
-      let model = env("NIGHTCALM_AI_MODEL", "local-model")
-      let response = http_post("http://127.0.0.1:8083/v1/chat/completions", {json: {model: model, stream: false, messages: [{role: "user", content: prompt}]}})
-      if response.ok {
-        let answer = response.json.choices[0].message.content
-        followup ephemeral {
-          embed {
-            title "🤖 ローカルAI"
-            description truncate_text(answer, 3500)
-            color "#5865F2"
-            footer "星燈 | 夜凪 • {now_jst_text()}"
-          }
-        }
-      } else {
-        followup ephemeral {
-          embed {
-            title "🤖 ローカルAI"
-            description "ローカルAIから応答がありませんでした（状態コード {response.status}）。llamaが起動しているか確認してください。"
-            color "#ED4245"
-            footer "星燈 | 夜凪 • {now_jst_text()}"
-          }
-        }
-      }
-    } catch error {
-      log error "ローカルAIへの接続に失敗しました: {error.message}"
-      followup ephemeral {
-        embed {
-          title "🤖 ローカルAI"
-          description truncate_text("ローカルAIに接続できませんでした。llamaが起動しているか確認してください。（{error.message}）", 3500)
-          color "#ED4245"
-          footer "星燈 | 夜凪 • {now_jst_text()}"
-        }
-      }
-    }
-  }
-
+extension seito_invite {
   # 📌 /invite 招待リンクと実績
   command_group invite {
     description "招待リンクを作成し、招待の記録と実績を確認します"
