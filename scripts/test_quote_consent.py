@@ -20,6 +20,7 @@ assert "本人が「だめ」を押したため、作りませんでした" in s
 # 💡 自分の発言だけ同意なし、Botと長文は対象外
 assert "target.author.id == author.id" in source
 assert "target.author.bot" in source
+assert 'target.author.id == ""' in source
 assert "count(text) > 300" in source
 
 print("quote consent OK")

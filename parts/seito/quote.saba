@@ -31,6 +31,11 @@ extension seito_quote {
       reply ephemeral "ブラックリスト対象のため、この機能は利用できません。運営に確認してください。"
       stop
     }
+    # 💡 投稿者を特定できない対象では、壊れた同意確認を出さない
+    if target.author.id == "" {
+      reply ephemeral "発言した人を特定できなかったため、名言画像を作れませんでした。もう一度試してください。"
+      stop
+    }
     if target.author.bot {
       reply ephemeral "Botの発言は名言画像にできません。"
       stop
