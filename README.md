@@ -4,7 +4,7 @@
 
 nightcalm — five bots: Seito （星燈）, Kagenui （影縫）, Tsuyu
 （月結）, Kotonoha （言ノ葉） and Tsumugikoto （紡言） — written in
-[SabaLang](https://github.com/sabalang/sabalang) v0.39.4 and running
+[SabaLang](https://github.com/sabalang/sabalang) v0.40.0 and running
 in production for the Yanagi guild only. The pinned core version
 lives in `sabalang-version.txt` and `requirements.lock.txt`.
 
@@ -153,6 +153,12 @@ the core `saba import-store`: member `scope_id` must be in
 form, check with `--dry-run`, then import (existing values are
 skipped unless `--overwrite`; shared items need `--shared-store`).
 See [README.ja.md](README.ja.md) for details.
+
+## Following v0.40.0
+
+- Core updated to v0.40.0 (`9a00ee60182c54a48dcc5b2fd365bb4b521bedfc`),
+  adding `make_quote_image` for authentic quote cards. Production
+  reflection is pending sample confirmation.
 
 ## Following v0.39.4
 
