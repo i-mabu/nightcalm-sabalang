@@ -58,8 +58,9 @@ def main() -> None:
         assert fields.get("スレッド") == "<#200000000000000001>", embed
         assert fields.get("場所") == "<#200000000000000002>", embed
         # 💡 作った人は表示名＋メンションで出す（名前変更後も辿れる形）
+        # 💡 作った人はメンション（表示名へ展開）＋ハンドルで出す
         assert "<@100000000000000007>" in fields.get("作った人", ""), embed
-        assert "テスター" in fields.get("作った人", ""), embed
+        assert "@tester" in fields.get("作った人", ""), embed
         print("thread parent name ok")
     finally:
         fake.close()

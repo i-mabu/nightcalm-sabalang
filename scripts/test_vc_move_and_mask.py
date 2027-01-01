@@ -69,12 +69,16 @@ def main() -> None:
         result = fake.dispatch_voice_state(
             member, before_channel=vc_a, after_channel=vc_b,
             guild=guild)
-        found = descriptions(result)
-        assert len(found) == 2, f"VC移動ログが2件ではありません: {found}"
-        assert any("**記録側** 入室側" in text and "vc-a" in text
-                   and "vc-b" in text for text in found), found
-        assert any("**記録側** 退出側" in text and "vc-a" in text
-                   and "vc-b" in text for text in found), found
+        move_embeds = [
+            embed for action in result.actions
+            for embed in action.embeds]
+        assert len(move_embeds) == 2, f"VC移動ログが2件ではありません: {move_embeds}"
+        for embed in move_embeds:
+            text = embed.get("description", "")
+            assert embed.get("color") == 0x3498DB, embed
+            assert "記録側" not in text, text
+            assert "<#200000000000000026>" in text, text
+            assert "<#200000000000000027>" in text, text
 
         # 💡 同じジャンル内の移動は送信先が同じため1件だけにする
         vc_a2 = FakeChannel(
@@ -91,7 +95,7 @@ def main() -> None:
             guild=guild)
         found = descriptions(result)
         assert len(found) == 1, f"同送信先で重複しています: {found}"
-        assert "**移動元** vc-a" in found[0] and "**移動先** vc-a2" in found[0], found
+        assert "**移動元** <#200000000000000026>" in found[0] and "**移動先** <#200000000000000028>" in found[0], found
 
         # 💡 削除・編集ログの抜粋で秘匿らしい文字列を伏せる
         fake.run_command(

@@ -88,13 +88,13 @@ def main() -> None:
         text = found[0]
         lines = text.splitlines()
         # 💡 投稿者は表示名・ユーザー名・メンションの順で名前が先に読める
+        # 💡 投稿者はメンション（表示名へ展開）＋ハンドルで重複を避ける
         assert lines[0] == (
-            "**投稿者** 🌙月猫ぜっと🐈‍⬛"
-            "（@tukineko\\_zetto・<@100000000000000002>）"), text
+            "**投稿者** <@100000000000000002>（@tukineko\\_zetto）"), text
         assert lines[1] == (
-            "**チャンネル** 月見・壱（<#200000000000000010>）"), text
+            "**チャンネル** <#200000000000000010>"), text
         assert lines[2].startswith("**投稿時刻** "), text
-        assert "（日本時間）" in lines[2], text
+        assert "（日本時間／記録時刻は下欄）" in lines[2], text
         # 💡 本文は引用ブロックで、補足とは空行と見出しで分かれる
         assert lines[3] == "**本文**", text
         assert lines[4].startswith("> 書けたら [#宵語り]"), text
@@ -102,12 +102,10 @@ def main() -> None:
         assert lines[6] == "**補足**", text
         supplement = "\n".join(lines[7:])
         assert (
-            "**チャンネルメンション** 宵語り"
-            "（<#200000000000000011>）" in supplement), text
+            "**チャンネルメンション** <#200000000000000011>" in supplement), text
         assert "**ロールメンション** 旅人" in supplement, text
         assert (
-            "**メンション** 運営"
-            "（@operator・<@100000000000000001>）" in supplement), text
+            "**メンション** <@100000000000000001>（@operator）" in supplement), text
         assert "チャンネルメンション 1件" not in text, text
 
         # 💡 名前が取れない投稿者は理由を断定せず、IDだけを出す
@@ -145,8 +143,7 @@ def main() -> None:
         found = descriptions(result)
         assert len(found) == 1, found
         assert found[0].splitlines()[0] == (
-            "**投稿者** 🌙月猫ぜっと🐈‍⬛"
-            "（@tukineko\\_zetto・<@100000000000000002>）"), found[0]
+            "**投稿者** <@100000000000000002>（@tukineko\\_zetto）"), found[0]
         assert "メッセージID" not in found[0], found[0]
         assert "**投稿時刻** " in found[0], found[0]
 
@@ -176,7 +173,7 @@ def main() -> None:
             "同名の投稿", author=same, channel=channel, guild=guild)
         found = descriptions(result)
         assert found[0].splitlines()[0] == (
-            "**投稿者** same-name（<@100000000000000004>）"), found[0]
+            "**投稿者** <@100000000000000004>"), found[0]
 
         print("log user names ok")
     finally:

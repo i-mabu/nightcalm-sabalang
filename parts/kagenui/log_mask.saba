@@ -52,39 +52,81 @@ extension kagenui_log_mask {
   }
 
   fn attachment_line(att: attachment) {
+    return attachment_line_with_url(att, false)
+  }
+
+  fn attachment_line_with_url(att: attachment, include_url: boolean) {
     let name = truncate_text(mask_secrets(att.filename), 80)
-    let size = format_bytes(att.size)
-    let line = "・{attachment_kind(att)} {name}（{size}"
+    let shown_name = name
+    let extra_url = ""
+    if include_url and att.url != "" {
+      let safe_url = mask_url(att.url)
+      if starts_with(safe_url, "https://") and index_of(safe_url, ")") < 0 and index_of(safe_url, " ") < 0 {
+        shown_name = "[{name}]({safe_url})"
+      } else {
+        extra_url = safe_url
+      }
+    }
+    let meta = []
+    # ⚠️ sabalang v0.39.2 の IR VM は attachment の .size でフィールド数(19)を返すため、
+    # ⚠️ 19 が返る間は誤表記を避けてサイズを省略します（本体修正後は自動で実サイズを表示）
+    if att.size > 0 and att.size != 19 {
+      append(meta, format_bytes(att.size))
+    }
     if att.width > 0 and att.height > 0 {
-      line = "{line}、{att.width}×{att.height}"
+      append(meta, "{att.width}×{att.height}")
     }
     if att.duration_seconds > 0 {
       let seconds = round_number(att.duration_seconds, 1)
-      line = "{line}、{seconds}秒"
+      append(meta, "{seconds}秒")
     }
     if att.spoiler {
-      line = "{line}、スポイラー"
+      append(meta, "スポイラー")
     }
     if att.id != "" {
-      line = "{line}、添付ID {att.id}"
+      append(meta, "ID {att.id}")
     }
-    line = "{line}）"
+    let line = "・{attachment_kind(att)} {shown_name}"
+    if count(meta) > 0 {
+      line = "{line}（{join(meta, \"・\")}）"
+    }
     if att.description != "" {
       let note = truncate_text(mask_secrets(att.description), 120)
       line = "{line} 説明: {note}"
+    }
+    if extra_url != "" {
+      line = "{line}\n  {extra_url}"
     }
     return line
   }
 
   fn attachment_summary(msg: message) {
+    return attachment_summary_mode(msg, "normal", 0)
+  }
+
+  fn attachment_summary_mode(msg: message, mode: string, reattached_count: number) {
     if msg.attachment_count == 0 {
       return ""
     }
-    let lines = ["**添付**"]
+    let heading = "**添付（{msg.attachment_count}件）**"
+    let include_url = false
+    if mode == "reattached" {
+      if reattached_count > 0 and reattached_count < msg.attachment_count {
+        heading = "**添付（{msg.attachment_count}件・うち{reattached_count}件を再添付↓）**"
+      } else {
+        heading = "**添付（{msg.attachment_count}件・再添付↓）**"
+      }
+    } else {
+      if mode == "failed" {
+        heading = "**添付（{msg.attachment_count}件・再添付失敗・リンクは期限付き）**"
+        include_url = true
+      }
+    }
+    let lines = [heading]
     let shown = 0
     for att in msg.attachments {
       if shown < 5 {
-        append(lines, attachment_line(att))
+        append(lines, attachment_line_with_url(att, include_url))
         shown += 1
       }
     }
@@ -93,26 +135,6 @@ extension kagenui_log_mask {
       append(lines, "・…ほか{rest}件")
     }
     return join(lines, "\n")
-  }
-
-  # 💡 再添付できなかった場合の代替記録です。元の添付URLは署名付きで
-  # 💡 期限がありますが、添付IDと合わせて後から追える形にします
-  fn attachment_url_summary(msg: message) {
-    let lines = []
-    let shown = 0
-    for att in msg.attachments {
-      if shown < 5 and att.url != "" {
-        shown += 1
-        let name = truncate_text(mask_secrets(att.filename), 80)
-        append(lines, "・{name}（添付ID {att.id}）")
-        append(lines, mask_url(att.url))
-      }
-    }
-    if count(lines) == 0 {
-      return ""
-    }
-    let joined = join(lines, "\n")
-    return "**元の添付URL**（署名付き・期限あり）\n{joined}"
   }
 
   # 💡 投稿時に投稿者だけを永続化します（本文は保存しません）。
@@ -622,7 +644,7 @@ extension kagenui_log_mask {
     return files
   }
 
-  fn send_delete_log(text: string, files: list, fallback: string) {
+  fn send_delete_log(text_with_reattach: string, text_failed: string, files: list) {
     bot_permission attach_files
     let target_id = resolved_log_target_id(log_channel_id("message_delete"))
     if target_id != "" {
@@ -633,7 +655,7 @@ extension kagenui_log_mask {
             send target {
               embed {
                 title log_title("message_delete")
-                description clip(text, 4000)
+                description clip(text_with_reattach, 4000)
                 color log_color("message_delete")
                 footer "影縫 | 夜凪 • {now_jst_text()}"
               }
@@ -641,20 +663,16 @@ extension kagenui_log_mask {
             }
           } catch error {
             log warn "削除ログの添付再送に失敗しました: {error.message}"
-            # 💡 代替案: まず情報と元の添付URLを記録し、次に1件ずつ
-            # 💡 再送を試みます（1件の失敗で全部を失わない形です）
-            let note = "{text}\n（添付の再送に失敗したため、情報のみ記録します。続けて1件ずつ再送を試みます）"
-            if fallback != "" {
-              note = "{note}\n{fallback}"
-            }
-            send_log_to(target_id, note, "message_delete")
+            # 💡 代替案: 添付欄をリンク付き版へ差し替えて1回だけ記録し、
+            # 💡 続けて1件ずつ再送を試みます（本文の重複・長文注記を避けます）
+            send_log_to(target_id, text_failed, "message_delete")
             let i = 0
             while i < count(files) {
               let single = []
               append(single, files[i])
               try {
                 send target {
-                  content "再添付（{i + 1}件目）"
+                  content "再添付（{i + 1}/{count(files)}）"
                   attach single
                 }
               } catch retry_error {
@@ -664,7 +682,7 @@ extension kagenui_log_mask {
             }
           }
         } else {
-          send_log_to(target_id, text, "message_delete")
+          send_log_to(target_id, text_failed, "message_delete")
         }
       }
     }

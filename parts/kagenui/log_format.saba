@@ -34,6 +34,16 @@ extension kagenui_log_format {
   }
 
   fn user_label(display_name: string, name: string, user_id: string) {
+    # 💡 Discord上で <@id> が表示名へ展開されるため、表示名は重ねません
+    if user_id != "" {
+      if display_name == "" and name == "" {
+        return "名前不明のユーザー（<@{user_id}>）"
+      }
+      if name != "" and display_name != "" and name != display_name {
+        return "<@{user_id}>（@{plain_label(name)}）"
+      }
+      return "<@{user_id}>"
+    }
     let shown = display_name
     if shown == "" {
       shown = name
@@ -41,17 +51,7 @@ extension kagenui_log_format {
     if shown == "" {
       shown = "名前不明のユーザー"
     }
-    let parts = []
-    if name != "" and name != shown {
-      append(parts, "@{plain_label(name)}")
-    }
-    if user_id != "" {
-      append(parts, "<@{user_id}>")
-    }
-    if count(parts) == 0 {
-      return plain_label(shown)
-    }
-    return "{plain_label(shown)}（{join(parts, \"・\")}）"
+    return plain_label(shown)
   }
 
   fn user_id_label(user_id: string) {
@@ -73,14 +73,25 @@ extension kagenui_log_format {
   }
 
   fn channel_label(name: string, channel_id: string) {
-    let shown = name
-    if shown == "" {
-      shown = "名前不明のチャンネル（削除済み等の可能性）"
+    # 💡 一時VCは退出後に削除され <#id> が「# 不明」になるため名前だけ残します
+    # 💡 存続チャンネルは <#id> のみ出し、表示名の重複を避けます
+    if channel_id != "" {
+      if is_temp_vc(channel_id) and name != "" {
+        return plain_label(name)
+      }
+      let found = find_channel(guild, channel_id)
+      if found exists and not is_temp_vc(channel_id) {
+        return "<#{channel_id}>"
+      }
+      if name != "" {
+        return plain_label(name)
+      }
+      return "名前不明のチャンネル（削除済み等の可能性）"
     }
-    if channel_id == "" {
-      return plain_label(shown)
+    if name != "" {
+      return plain_label(name)
     }
-    return "{plain_label(shown)}（<#{channel_id}>）"
+    return "名前不明のチャンネル（削除済み等の可能性）"
   }
 
   fn quoted_body(text: string) {
@@ -154,13 +165,22 @@ extension kagenui_log_format {
   }
 
   fn log_color(kind: string) {
-    if kind == "member_join" or kind == "invite_join" or kind == "voice_join" {
+    if kind == "voice_join" {
+      return "#2ECC71"
+    }
+    if kind == "voice_leave" {
+      return "#ED4245"
+    }
+    if kind == "voice_move" {
+      return "#3498DB"
+    }
+    if kind == "member_join" or kind == "invite_join" {
       return "#57F287"
     }
     if kind == "member_leave" or kind == "message_delete" or kind == "blacklist_add" {
       return "#ED4245"
     }
-    if kind == "invite_leave" or kind == "voice_leave" or kind == "voice_move" or kind == "temp_vc_grace" or kind == "message_edit" or kind == "role_update" {
+    if kind == "invite_leave" or kind == "temp_vc_grace" or kind == "message_edit" or kind == "role_update" {
       return "#E67E22"
     }
     if kind == "autorole_refused" {

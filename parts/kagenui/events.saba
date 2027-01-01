@@ -184,7 +184,8 @@ extension kagenui_events {
       let supplement = []
       let attachments = attachment_summary(after)
       if attachments != "" {
-        append(supplement, attachments)
+        append(lines, "")
+        append(lines, attachments)
       }
       let embeds = embed_summary(after)
       if embeds != "" {
@@ -283,17 +284,13 @@ extension kagenui_events {
       append(lines, "**メッセージID** {message.id}")
     }
     if posted != "" {
-      append(lines, "**投稿時刻** {posted}（日本時間）")
+      append(lines, "**投稿時刻** {posted}（日本時間／記録時刻は下欄）")
     }
     if excerpt != "" {
       append(lines, "**本文**")
       append(lines, quoted_body(excerpt))
     }
     let supplement = []
-    let attachments = attachment_summary(message)
-    if attachments != "" {
-      append(supplement, attachments)
-    }
     let embeds = embed_summary(message)
     if embeds != "" {
       append(supplement, embeds)
@@ -303,24 +300,36 @@ extension kagenui_events {
       append(supplement, extra)
     }
     let files = cached_delete_files(message)
-    let fallback = attachment_url_summary(message)
-    if count(files) > 0 {
-      append(supplement, "**再添付** ↓ メディア{count(files)}件")
-    } else {
-      if message.attachment_count > 0 and fallback != "" {
-        append(supplement, "**再添付** できませんでした（取得に失敗）")
-        append(supplement, fallback)
+    let att_reattached = attachment_summary_mode(message, "reattached", count(files))
+    let att_failed = attachment_summary_mode(message, "failed", 0)
+    let lines_ok = []
+    let lines_fail = []
+    for line in lines {
+      append(lines_ok, line)
+      append(lines_fail, line)
+    }
+    if att_reattached != "" {
+      if excerpt != "" {
+        append(lines_ok, "")
+        append(lines_fail, "")
       }
+      append(lines_ok, att_reattached)
+      append(lines_fail, att_failed)
     }
     if count(supplement) > 0 {
-      append(lines, "")
-      append(lines, "**補足**")
+      if excerpt != "" or att_reattached != "" {
+        append(lines_ok, "")
+        append(lines_fail, "")
+      }
+      append(lines_ok, "**補足**")
+      append(lines_fail, "**補足**")
       for item in supplement {
-        append(lines, item)
+        append(lines_ok, item)
+        append(lines_fail, item)
       }
     }
     if not suppress_delete_log {
-      send_delete_log(join(lines, "\n"), files, fallback)
+      send_delete_log(join(lines_ok, "\n"), join(lines_fail, "\n"), files)
     }
     # 💡 ログ送信の間に再投稿が進んでいたら、古いIDでは再投稿しません
     let sticky = dict_get(guild_store.sticky_messages, channel.id, {})

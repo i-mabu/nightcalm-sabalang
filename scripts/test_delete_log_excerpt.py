@@ -123,11 +123,12 @@ def main() -> None:
         assert len(found) == 1, f"削除ログが出ていません: {found}"
         text = found[0]
         for expected in (
-                "**添付**", "🖼️ 画像 photo.png", "1.5 MB",
+                "**添付（5件・うち3件を再添付↓）**",
+                "🖼️ 画像 photo.png", "1.5 MB",
                 "800×600", "説明: テスト画像",
                 "🎬 動画 movie.mp4", "1280×720", "12.5秒",
                 "🎵 音声 voice.ogg", "📎 ファイル data.zip",
-                "添付ID 700000000000000001", "再添付"):
+                "ID 700000000000000001"):
             assert expected in text, (
                 f"「{expected}」がありません: {text[:600]}")
         # 💡 上限内のメディアだけ再添付し、その他と巨大動画は除く
@@ -155,8 +156,8 @@ def main() -> None:
         assert len(found) == 1, f"削除ログが出ていません: {found}"
         text = found[0]
         for expected in (
-                "**投稿者** テスター（@poster・<@100000000000000002>）",
-                "**チャンネル** chat（<#200000000000000010>）",
+                "**投稿者** <@100000000000000002>（@poster）",
+                "**チャンネル** <#200000000000000010>",
                 "**埋め込み** 📣 募集",
                 "募集の説明文です", "https://example.com/recruit",
                 "**スタンプ** saba", "**返信元**",
@@ -191,6 +192,7 @@ def main() -> None:
             f"再添付の案内がありません: {found[0][:600]}")
 
         # 💡 再添付できない添付は、元の添付URLと添付IDを代替記録に残す
+        # 💡 再添付できない添付は、1行のリンク付きで代替記録に残す
         huge_only = FakeMessage(
             content="巨大動画", author=author, channel=channel,
             guild=guild, deleted=True, id="400000000000000555",
@@ -205,16 +207,33 @@ def main() -> None:
         assert len(found) == 1, f"削除ログが出ていません: {found}"
         text = found[0]
         for expected in (
-                "🎬 動画 huge.mp4", "854×480", "9.4秒",
-                "添付ID 700000000000000099",
-                "**再添付** できませんでした",
-                "**元の添付URL**",
-                "https://cdn.discordapp.com/attachments/"
-                "111/222/huge.mp4?ex=abc&is=def&hm=ghi"):
+                "**添付（1件・再添付失敗・リンクは期限付き）**",
+                "🎬 動画 [huge.mp4](https://cdn.discordapp.com/attachments/"
+                "111/222/huge.mp4?ex=abc&is=def&hm=ghi)",
+                "854×480", "9.4秒",
+                "ID 700000000000000099"):
             assert expected in text, (
                 f"「{expected}」がありません: {text[:800]}")
+        assert "元の添付URL" not in text, text
+        assert text.count("700000000000000099") == 1, text
         assert attachment_names(result) == [], (
             f"上限超えが再添付されています: {attachment_names(result)}")
+
+        # 💡 本文が画像のみなら空行を挟まず、IR VMの誤値19 Bも出さない
+        image_only = FakeMessage(
+            content="", author=author, channel=channel, guild=guild,
+            deleted=True, id="400000000000000556",
+            attachments=[FakeAttachment(
+                id="700000000000000088", filename="photo.png",
+                size=19, content_type="image/png",
+                width=1179, height=2556)])
+        result = delete(image_only)
+        found = descriptions(result)
+        assert len(found) == 1, found
+        lines = found[0].splitlines()
+        assert "" not in lines, f"画像のみで空行があります: {lines}"
+        assert "19 B" not in found[0], found[0]
+        assert "1179×2556" in found[0], found[0]
 
         # 💡 埋め込みは要点だけ（種別・色・フッター・時刻は出さない）
         detail = FakeMessage(
